@@ -158,9 +158,15 @@ from **potential issues** for future tasks.
 - **Root cause:** the `open3d-cpu` wheel links `libEGL.so.1`, `libGL.so.1`, and
   X/udev/usb runtime libraries even for headless CPU geometry; minimal ROS base
   images do not include those system libraries.
-- **Resolution:** CI installs `libegl1`, `libgl1`, `libx11-6`, `libudev1`, and
-  `libusb-1.0-0` as OS prerequisites. Local Ubuntu desktop/WSL already had them;
-  no Python package change was needed.
+- **Resolution:** CI installs only `libegl1`, `libgl1`, `libx11-6`, `libudev1`,
+  and `libusb-1.0-0` as OS/runtime prerequisites; the official
+  `ros:jazzy-ros-base` image already provides Python 3.12, colcon, rosdep, git,
+  and build tools. Avoiding `python3-venv`/`ros-dev-tools` in CI also removes a
+  dependency on transient Ubuntu security-mirror package updates (observed a
+  404 mirror inconsistency for `python3.12-venv` during a rerun); `setup_env.sh`
+  uses its verified user-local `get-pip.py` fallback instead. Local Ubuntu
+  desktop/WSL already had the runtime libraries; no Python package change was
+  needed.
 
 ## B. Potential issues for future tasks
 

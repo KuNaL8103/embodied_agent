@@ -22,21 +22,16 @@ jobs:
       - name: Install container prerequisites
         run: |
           apt-get update
+          # The official ros:jazzy-ros-base image already provides Python 3.12,
+          # colcon, rosdep, git, cmake, and build tools. Install only the
+          # headless runtime libraries needed by open3d-cpu and rely on
+          # setup_env.sh's get-pip.py fallback for the virtual environment.
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates \
-            git \
-            curl \
-            build-essential \
-            cmake \
-            python3 \
-            python3-venv \
-            python3-pip \
             libegl1 \
             libgl1 \
             libx11-6 \
             libudev1 \
-            libusb-1.0-0 \
-            ros-dev-tools
+            libusb-1.0-0
 
       - name: Checkout repository
         uses: actions/checkout@v4

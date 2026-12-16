@@ -1,0 +1,4 @@
+# Synthetic negative fixture: importing the privileged simulation module is prohibited.
+from embodied_sim.privileged import ground_truth_objects
+
+ground_truth_objects.describe()

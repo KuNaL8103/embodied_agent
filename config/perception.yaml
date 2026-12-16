@@ -1,0 +1,37 @@
+perception:
+  event_driven: true
+  stages:
+    - inventory_pass
+    - targeted_detection
+  inventory_vocabulary: [cube, block, container, cup, fruit, table]
+
+  detection:
+    backend: transformers_grounding_dino
+    model_id: IDEA-Research/grounding-dino-tiny
+    revision: a2bb814dd30d776dcf7e30523b00659f4f141c71
+    cache_subdir: grounding-dino-tiny
+    box_threshold: 0.25
+    text_threshold: 0.25
+    device: cpu
+
+  segmentation:
+    backend: transformers_sam2
+    model_id: facebook/sam2.1-hiera-tiny
+    revision: de431c4043854a71d8101e17995dfe596bf101a5
+    cache_subdir: sam2.1-hiera-tiny
+    device: cpu
+
+  rgbd:
+    color_encoding: rgb8
+    depth_encoding: 32FC1
+    depth_units: meters
+    optical_frame: camera_color_optical_frame
+    invalid_depth_handling: filter_nonfinite_and_nonpositive
+    depth_aligned_with_color: true
+    optional_noise_model: future_task_2
+
+  outputs:
+    scene_graph_topic: /scene/graph
+    debug_image_topic: /perception/debug_image
+    detect_action: /perception/detect
+    update_scene_action: /scene/update

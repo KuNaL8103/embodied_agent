@@ -1,0 +1,14 @@
+# Event-driven perception request (D3). v0 provisional interface.
+string mode              # INVENTORY | TARGETED
+string[] queries         # Category vocabulary for INVENTORY or referring expressions for TARGETED
+string instruction
+bool return_debug_image
+---
+bool success
+builtin_interfaces/Time stamp
+string frame_id
+ObjectDetection[] detections
+string error_message
+---
+string phase
+float32 progress

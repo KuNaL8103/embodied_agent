@@ -1,0 +1,49 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+exclude = [
+    "build",
+    "install",
+    "log",
+    ".venv",
+    ".venv-*",
+    "assets",
+    "models",
+    "artifacts",
+    "docs",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "W", "UP", "B"]
+ignore = []
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "embodied_interfaces",
+    "embodied_sim",
+    "embodied_motion",
+    "embodied_perception",
+    "embodied_scene",
+    "embodied_skills",
+    "embodied_task_planning",
+    "embodied_executive",
+    "embodied_bringup",
+    "embodied_eval",
+    "smoke_common",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["scripts/smoke", "src/embodied_bringup"]
+markers = [
+    "unit: fast CPU-based tests without models or graphical display",
+    "integration: ROS 2 interface and component integration tests",
+    "sim: headless simulation and robotics tests",
+    "models: real pretrained-model inference tests",
+    "gpu: optional GPU tests (opt-in)",
+    "slow: prolonged tests (opt-in)",
+    "mock: tests using mocks or fakes",
+    "architecture: privileged-state boundary and architecture checks",
+]
+addopts = "-ra --strict-markers"

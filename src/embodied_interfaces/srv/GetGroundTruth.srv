@@ -1,0 +1,8 @@
+# Privileged simulator state for evaluation only. Server must exist only in explicit eval_mode.
+string[] object_ids
+---
+bool success
+string[] object_ids
+string[] labels
+geometry_msgs/Pose[] poses
+string message

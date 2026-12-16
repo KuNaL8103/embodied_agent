@@ -1,0 +1,3 @@
+# Synthetic negative fixture: evaluation-only topic names are prohibited.
+SIM_EVAL = "/sim_eval/get_ground_truth"
+EVAL = "/eval/ground_truth"

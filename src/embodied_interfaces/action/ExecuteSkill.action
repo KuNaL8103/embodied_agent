@@ -1,0 +1,14 @@
+# Catalog-only symbolic skill request (D5). The LLM never supplies raw commands.
+string skill_name        # Catalog skill identifier, e.g. reach, grasp, pick, place, push, stack, release, retreat
+string target_object_id
+string reference_object_id
+string placement_relation
+geometry_msgs/Pose target_pose
+bool use_target_pose
+---
+bool success
+string skill_name
+string message
+---
+string phase
+float32 progress

@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Virtual environments and local tooling
+.venv/
+.venv-*/
+.tools/
+.env
+.env.*
+
+# ROS 2 / colcon workspaces
+build/
+install/
+log/
+
+# Local evidence and generated reports
+artifacts/
+
+# Downloaded external assets and model caches (revisions are pinned in scripts)
+assets/external/
+models/
+model_cache/
+hf_cache/
+*.gguf
+
+# Large raw benchmark recordings
+benchmarks/recordings/
+*.bag
+*.mcap
+*.db3
+
+# Secrets and machine-specific configuration
+secrets/
+*.pem
+*.key
+*.p12
+*.token
+
+# Editors and OS files
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

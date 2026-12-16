@@ -1,0 +1,10 @@
+"""Positive fixture: documentation may describe privileged-state restrictions.
+
+The autonomous pipeline must never consume sim ground truth, /sim_eval/ topics,
+or /eval/ services; those names may appear in documentation and comments.
+"""
+
+
+def describe_boundary() -> str:
+    # Comments mentioning ground_truth or embodied_sim.privileged are allowed.
+    return "observation-derived scene graph only"

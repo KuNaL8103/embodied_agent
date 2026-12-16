@@ -1,0 +1,328 @@
+"""Validation helpers for repository YAML configuration and resource profiles.
+
+These checks validate the Task 1 configuration contract only. Runtime component
+configuration will be extended alongside the corresponding implementation tasks.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+PROFILES = ("cpu_only", "gpu_split", "gpu_full")
+HEX_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+class ConfigError(ValueError):
+    """Raised when a repository configuration file violates the documented contract."""
+
+
+def load_yaml(path: Path | str) -> dict[str, Any]:
+    """Load a YAML mapping from disk with actionable error messages."""
+    config_path = Path(path)
+    if not config_path.is_file():
+        raise ConfigError(f"configuration file not found: {config_path}")
+    try:
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in {config_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"top-level YAML mapping expected in {config_path}")
+    return data
+
+
+def _require_keys(mapping: Any, keys: tuple[str, ...], context: str) -> None:
+    if not isinstance(mapping, dict):
+        raise ConfigError(f"{context} must be a mapping")
+    missing = [key for key in keys if key not in mapping]
+    if missing:
+        raise ConfigError(f"{context} is missing required keys: {', '.join(missing)}")
+
+
+def validate_robot_config(config: dict[str, Any]) -> None:
+    _require_keys(
+        config,
+        ("robot", "spatial_convention"),
+        "robot config",
+    )
+    robot = config["robot"]
+    _require_keys(
+        robot,
+        (
+            "name",
+            "source",
+            "menagerie_commit",
+            "model_path",
+            "base_frame",
+            "tcp_frame",
+            "joint_names",
+            "gripper_joints",
+            "actuator_names",
+            "gripper_actuator",
+            "home_keyframe",
+            "license",
+        ),
+        "robot section",
+    )
+    if robot["name"] != "franka_emika_panda":
+        raise ConfigError("robot.name must be franka_emika_panda")
+    if robot["source"] != "mujoco_menagerie":
+        raise ConfigError("robot.source must be mujoco_menagerie")
+    if not HEX_REVISION_RE.match(str(robot["menagerie_commit"])):
+        raise ConfigError("robot.menagerie_commit must be a 40-character commit SHA")
+    if len(robot["joint_names"]) != 7:
+        raise ConfigError("robot.joint_names must list seven arm joints")
+    if len(robot["gripper_joints"]) != 2:
+        raise ConfigError("robot.gripper_joints must list two finger joints")
+    if len(robot["actuator_names"]) != 8:
+        raise ConfigError("robot.actuator_names must list eight actuators")
+    if robot["gripper_actuator"] not in robot["actuator_names"]:
+        raise ConfigError("robot.gripper_actuator must be present in robot.actuator_names")
+    if robot["license"] != "Apache-2.0":
+        raise ConfigError("Franka Menagerie model license must be Apache-2.0")
+
+    spatial = config["spatial_convention"]
+    expected = {
+        "decision_id": "D9",
+        "positive_x": "forward_away_from_robot",
+        "positive_y": "left",
+        "positive_z": "up",
+        "left_relation": "positive_y",
+        "right_relation": "negative_y",
+        "in_front_of": "closer_to_robot",
+        "behind": "farther_from_robot",
+    }
+    for key, value in expected.items():
+        if spatial.get(key) != value:
+            raise ConfigError(f"spatial_convention.{key} must be {value!r}")
+
+
+def validate_simulation_config(config: dict[str, Any]) -> None:
+    _require_keys(
+        config,
+        ("simulation", "perception_triggering"),
+        "simulation config",
+    )
+    sim = config["simulation"]
+    _require_keys(
+        sim,
+        (
+            "backend",
+            "robot",
+            "model_path",
+            "timestep_s",
+            "use_sim_time",
+            "single_actuator_owner",
+            "clock",
+            "joint_states",
+            "camera",
+        ),
+        "simulation section",
+    )
+    if sim["backend"] != "mujoco":
+        raise ConfigError("simulation.backend must be mujoco")
+    if sim["use_sim_time"] is not True:
+        raise ConfigError("simulation.use_sim_time must be true (decision D2)")
+    if sim["single_actuator_owner"] != "sim_node":
+        raise ConfigError("simulation.single_actuator_owner must be sim_node (decision D1)")
+    if sim["clock"].get("topic") != "/clock":
+        raise ConfigError("simulation.clock.topic must be /clock")
+    if sim["joint_states"].get("topic") != "/joint_states":
+        raise ConfigError("simulation.joint_states.topic must be /joint_states")
+    if not isinstance(sim["timestep_s"], (int, float)) or sim["timestep_s"] <= 0:
+        raise ConfigError("simulation.timestep_s must be a positive number")
+    camera = sim["camera"]
+    _require_keys(
+        camera,
+        (
+            "color_topic",
+            "depth_topic",
+            "color_encoding",
+            "depth_encoding",
+            "depth_units",
+            "depth_aligned_with_color",
+        ),
+        "simulation.camera section",
+    )
+    if camera["color_encoding"] != "rgb8":
+        raise ConfigError("simulation.camera.color_encoding must be rgb8")
+    if camera["depth_encoding"] != "32FC1" or camera["depth_units"] != "meters":
+        raise ConfigError("depth must use 32FC1 encoding in meters (decision D10)")
+    if camera["depth_aligned_with_color"] is not True:
+        raise ConfigError("simulation.camera.depth_aligned_with_color must be true")
+
+    trigger = config["perception_triggering"]
+    if trigger.get("continuous_inference") is not False:
+        raise ConfigError("perception_triggering.continuous_inference must be false (decision D3)")
+    if not isinstance(trigger.get("triggers"), list) or not trigger["triggers"]:
+        raise ConfigError("perception_triggering.triggers must be a non-empty list")
+
+
+def validate_perception_config(config: dict[str, Any]) -> None:
+    _require_keys(
+        config,
+        ("perception",),
+        "perception config",
+    )
+    perception = config["perception"]
+    _require_keys(
+        perception,
+        ("event_driven", "stages", "detection", "segmentation", "rgbd"),
+        "perception section",
+    )
+    if perception["event_driven"] is not True:
+        raise ConfigError("perception.event_driven must be true (decision D3)")
+    for stage in ("inventory_pass", "targeted_detection"):
+        if stage not in perception["stages"]:
+            raise ConfigError(f"perception.stages must include {stage!r}")
+    for section, backend in (
+        ("detection", "transformers_grounding_dino"),
+        ("segmentation", "transformers_sam2"),
+    ):
+        block = perception[section]
+        _require_keys(
+            block, ("backend", "model_id", "revision", "cache_subdir"), f"perception.{section}"
+        )
+        if block["backend"] != backend:
+            raise ConfigError(f"perception.{section}.backend must be {backend}")
+        if not HEX_REVISION_RE.match(str(block["revision"])):
+            raise ConfigError(f"perception.{section}.revision must be a 40-character commit SHA")
+    if perception["detection"]["model_id"] != "IDEA-Research/grounding-dino-tiny":
+        raise ConfigError("detection model_id must be IDEA-Research/grounding-dino-tiny")
+    if perception["segmentation"]["model_id"] != "facebook/sam2.1-hiera-tiny":
+        raise ConfigError("segmentation model_id must be facebook/sam2.1-hiera-tiny")
+    rgbd = perception["rgbd"]
+    _require_keys(
+        rgbd, ("depth_encoding", "depth_units", "depth_aligned_with_color"), "perception.rgbd"
+    )
+    if rgbd["depth_encoding"] != "32FC1" or rgbd["depth_units"] != "meters":
+        raise ConfigError("perception.rgbd must use 32FC1 depth in meters")
+    if rgbd["depth_aligned_with_color"] is not True:
+        raise ConfigError("perception.rgbd.depth_aligned_with_color must be true")
+
+
+def validate_profile(config: dict[str, Any], expected_profile: str | None = None) -> None:
+    _require_keys(
+        config,
+        (
+            "profile",
+            "description",
+            "torch_device",
+            "allow_gpu",
+            "max_gpu_models_resident",
+            "sequential_model_residency",
+            "release_models_after_inference",
+            "requires_measured_capacity",
+            "resource_safety",
+            "llm",
+        ),
+        "resource profile",
+    )
+    name = config["profile"]
+    if name not in PROFILES:
+        raise ConfigError(f"unknown resource profile: {name!r}")
+    if expected_profile is not None and name != expected_profile:
+        raise ConfigError(f"profile name {name!r} does not match filename {expected_profile!r}")
+    if not isinstance(config["description"], str) or not config["description"].strip():
+        raise ConfigError("profile.description must be a non-empty string")
+    torch_device = config["torch_device"]
+    if torch_device not in {"cpu", "cuda"}:
+        raise ConfigError("profile.torch_device must be 'cpu' or 'cuda'")
+    max_models = config["max_gpu_models_resident"]
+    if not isinstance(max_models, int) or max_models < 0:
+        raise ConfigError("profile.max_gpu_models_resident must be a non-negative integer")
+    allow_gpu = config["allow_gpu"]
+    if not isinstance(allow_gpu, bool):
+        raise ConfigError("profile.allow_gpu must be a boolean")
+    for bool_key in (
+        "allow_gpu",
+        "sequential_model_residency",
+        "release_models_after_inference",
+        "requires_measured_capacity",
+    ):
+        if not isinstance(config[bool_key], bool):
+            raise ConfigError(f"profile.{bool_key} must be a boolean")
+    if allow_gpu != (torch_device == "cuda"):
+        raise ConfigError("profile.allow_gpu and torch_device are inconsistent")
+    if not allow_gpu and max_models != 0:
+        raise ConfigError("CPU-only profile must set max_gpu_models_resident to 0")
+
+    if name == "cpu_only":
+        if config["torch_device"] != "cpu" or max_models != 0:
+            raise ConfigError("cpu_only profile must use CPU with zero resident GPU models")
+    elif name == "gpu_split":
+        if not config["sequential_model_residency"]:
+            raise ConfigError("gpu_split profile must enable sequential_model_residency")
+        if not config["release_models_after_inference"]:
+            raise ConfigError("gpu_split profile must release models after inference")
+        if max_models != 1:
+            raise ConfigError("gpu_split profile must allow at most one resident GPU model")
+    elif name == "gpu_full":
+        if not config["requires_measured_capacity"]:
+            raise ConfigError("gpu_full profile requires measured hardware capacity")
+        if max_models < 2:
+            raise ConfigError(
+                "gpu_full profile requires capacity for multiple resident GPU models (>= 2)"
+            )
+
+    safety = config["resource_safety"]
+    _require_keys(
+        safety,
+        (
+            "monitor_ram",
+            "monitor_gpu_memory",
+            "monitor_gpu_temperature",
+            "gpu_temperature_limit_c",
+            "abort_on_thermal_limit",
+            "explicit_command_timeouts",
+        ),
+        "resource_safety",
+    )
+    if safety["monitor_ram"] is not True:
+        raise ConfigError("resource_safety.monitor_ram must be true")
+    if safety["explicit_command_timeouts"] is not True:
+        raise ConfigError("resource_safety.explicit_command_timeouts must be true")
+    if allow_gpu:
+        if not safety["monitor_gpu_memory"] or not safety["monitor_gpu_temperature"]:
+            raise ConfigError("GPU profiles must enable GPU memory and temperature monitoring")
+        limit = safety["gpu_temperature_limit_c"]
+        if not isinstance(limit, (int, float)) or limit <= 0:
+            raise ConfigError("GPU profiles require a positive gpu_temperature_limit_c")
+
+    llm = config["llm"]
+    _require_keys(
+        llm,
+        ("backend", "model_family", "preferred_model_tag", "num_gpu", "think"),
+        "llm",
+    )
+    if llm["backend"] != "ollama":
+        raise ConfigError("llm.backend must be ollama")
+    if llm["model_family"] != "qwen3":
+        raise ConfigError("llm.model_family must be qwen3")
+    if not isinstance(llm["num_gpu"], int) or llm["num_gpu"] < 0:
+        raise ConfigError("llm.num_gpu must be a non-negative integer")
+    if name == "cpu_only" and llm["num_gpu"] != 0:
+        raise ConfigError("cpu_only profile requires llm.num_gpu == 0")
+    if llm["think"] is not False:
+        raise ConfigError("llm.think must be false to disable unnecessary thinking output")
+
+
+def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
+    """Validate all repository configs and profiles; return a summary mapping."""
+    root = Path(config_dir)
+    summary: dict[str, str] = {}
+    validate_robot_config(load_yaml(root / "robot.yaml"))
+    summary["robot.yaml"] = "valid"
+    validate_simulation_config(load_yaml(root / "simulation.yaml"))
+    summary["simulation.yaml"] = "valid"
+    validate_perception_config(load_yaml(root / "perception.yaml"))
+    summary["perception.yaml"] = "valid"
+    profiles_dir = root / "profiles"
+    for profile_name in PROFILES:
+        path = profiles_dir / f"{profile_name}.yaml"
+        validate_profile(load_yaml(path), expected_profile=profile_name)
+        summary[f"profiles/{profile_name}.yaml"] = "valid"
+    return summary

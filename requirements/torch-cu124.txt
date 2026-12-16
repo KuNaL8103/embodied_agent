@@ -1,0 +1,4 @@
+# Optional CUDA 12.4 PyTorch build (for future gpu_split/gpu_full validation).
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124

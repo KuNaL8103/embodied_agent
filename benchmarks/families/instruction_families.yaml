@@ -1,0 +1,84 @@
+schema_version: 1
+families:
+- id: single_object_pick_place
+  name: Single-object pick-and-place
+  examples:
+  - Pick up the red cube and place it inside the blue container.
+  focus:
+  - grasp_success_rate
+  - placement_success_rate
+  - overall_task_success_rate
+- id: spatially_conditioned_placement
+  name: Spatially conditioned placement
+  examples:
+  - Move the yellow block to the left of the green block.
+  focus:
+  - spatial_relationship_accuracy
+  - placement_success_rate
+- id: multi_object_sorting
+  name: Multi-object sorting
+  examples:
+  - Separate fruits from other objects.
+  focus:
+  - overall_task_success_rate
+  - constraint_violation_frequency
+- id: size_based_stacking
+  name: Size-based stacking
+  examples:
+  - Stack three blocks in descending order of size.
+  focus:
+  - placement_success_rate
+  - motion_planning_success_rate
+- id: constraint_aware_manipulation
+  name: Constraint-aware manipulation
+  examples:
+  - Clear the table without moving the cup.
+  focus:
+  - constraint_violation_frequency
+  - overall_task_success_rate
+- id: obstacle_aware_manipulation
+  name: Obstacle-aware manipulation
+  examples:
+  - Remove objects obstructing the blue cube and then pick it up.
+  focus:
+  - collision_frequency
+  - motion_planning_success_rate
+  - recovery_success_rate
+- id: pushing
+  name: Pushing
+  examples:
+  - Push the green block into the marked region.
+  focus:
+  - overall_task_success_rate
+  - placement_success_rate
+- id: cluttered_environments
+  name: Cluttered environments
+  examples:
+  - Pick up the red cube from the cluttered table.
+  focus:
+  - collision_frequency
+  - grasp_success_rate
+  - motion_planning_latency
+- id: unseen_object_arrangements
+  name: Previously unseen object arrangements
+  examples:
+  - Move the blue block next to the yellow cube.
+  focus:
+  - performance_on_unseen_arrangements
+  - overall_task_success_rate
+- id: ambiguous_or_impossible_instructions
+  name: Ambiguous or impossible instructions
+  examples:
+  - Move the block.
+  focus:
+  - valid_plan_rate
+  - overall_task_success_rate
+  - constraint_violation_frequency
+- id: failure_injection_and_recovery
+  name: Failure injection and autonomous recovery
+  examples:
+  - Pick up the red cube and place it in the blue container.
+  focus:
+  - recovery_attempt_count
+  - recovery_success_rate
+  - overall_task_success_rate

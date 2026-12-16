@@ -1,0 +1,9 @@
+profile: standard
+description: Broader quantitative evaluation across instruction families.
+episodes: 50
+split: held_out
+seed_selection: First 50 held-out seeds in benchmarks/splits.yaml.
+min_instruction_families: 10
+hardware_feasibility: CPU-only baseline documented; GPU acceleration optional and
+  subject to resource safety rules.
+status: NOT RUN

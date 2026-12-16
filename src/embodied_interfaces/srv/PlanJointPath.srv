@@ -1,0 +1,7 @@
+float64[] start_joint_positions
+float64[] goal_joint_positions
+float64 timeout_sec
+---
+bool success
+trajectory_msgs/JointTrajectory trajectory
+string message

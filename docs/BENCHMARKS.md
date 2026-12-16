@@ -1,0 +1,103 @@
+# Benchmark Architecture — embodied_agent (Task 1 definitions)
+
+**Status of all benchmarks: NOT RUN.** Task 1 defines the evaluation
+architecture, profiles, disjoint splits, instruction families, metrics
+definitions, and ablations. No benchmark episodes have been executed and no
+benchmark results are reported. No numbers below are measured performance claims.
+
+Configuration files:
+
+- `benchmarks/splits.yaml`: deterministic disjoint development/held-out seeds.
+- `benchmarks/profiles/{smoke,standard,extended}.yaml`: episode profiles.
+- `benchmarks/families/instruction_families.yaml`: 11 instruction families.
+
+## 1. Deterministic splits
+
+| Split | Seeds | Count | Allowed use |
+| --- | --- | --- | --- |
+| Development | `1001`–`1060` | 60 | Functional validation, debugging, design decisions; smoke profile draws first 12 |
+| Held-out | `9001`–`9100` | 100 | Held-out evaluation only; **must not be used for parameter tuning or design selection** |
+
+The sets are explicit, deterministic, duplicate-free, and disjoint
+(`tests/test_repository_structure.py` validates disjointness and counts).
+Episodes must record their seed, profile, split, and instruction family. Any
+future benchmark result must report sample sizes, failures, timeouts, and the
+actual experimental configuration; missing/failed episodes remain in denominators
+unless a documented protocol states otherwise.
+
+## 2. Evaluation profiles (defined, NOT RUN)
+
+| Profile | Episodes | Split | Families | Hardware note | Status |
+| --- | --- | --- | --- | --- | --- |
+| Smoke | 12 | Development | ≥6 | CPU-only capable | NOT RUN |
+| Standard | 50 | Held-out | ≥10 | CPU baseline; GPU optional subject to profile | NOT RUN |
+| Extended | 100 | Held-out | ≥10 (all 11 targeted) | Subject to measured hardware capacity and thermal/memory safety | NOT RUN |
+
+## 3. Instruction families (11)
+
+1. Single-object pick-and-place ("Pick up the red cube and place it inside the blue container.")
+2. Spatially conditioned placement ("Move the yellow block to the left of the green block.")
+3. Multi-object sorting ("Separate fruits from other objects.")
+4. Size-based stacking ("Stack three blocks in descending order of size.")
+5. Constraint-aware manipulation ("Clear the table without moving the cup.")
+6. Obstacle-aware manipulation ("Remove objects obstructing the blue cube and then pick it up.")
+7. Pushing ("Push the green block into the marked region.")
+8. Cluttered environments
+9. Previously unseen object arrangements
+10. Ambiguous or impossible instructions
+11. Failure injection and autonomous recovery
+
+## 4. Metric definitions (future measurements; all NOT RUN)
+
+Definitions specify numerator, denominator, and units so future results are
+unambiguous. Unless noted, dataset is the intended episode set; failures and
+timeouts are included in denominators.
+
+| Metric | Definition (numerator / denominator / units) |
+| --- | --- |
+| Detection precision | True-positive detections matching task-relevant objects / all predicted detections, at an explicit IoU threshold; ratio (0–100%). |
+| Detection recall | True-positive detections / all task-relevant ground-truth objects; ratio (0–100%). |
+| Segmentation IoU | Intersection area between predicted mask and ground-truth mask / union area, per object; mean IoU and per-object values (0–1). |
+| 3D localization error | Euclidean distance between estimated object position and independent reference position in meters; mean, median, p95 over localized objects. |
+| Spatial relationship accuracy | Correctly inferred spatial relation triples (subject, predicate, object) / evaluated relation triples; ratio (0–100%). |
+| Valid-plan rate | LLM plans passing deterministic schema and semantic validation / all plan attempts (including repairs unless stratified); ratio (0–100%). |
+| Motion-planning success rate | Queries returning a collision-free validated trajectory within timeout / all planning queries; ratio (0–100%). |
+| Grasp success rate | Attempted grasps achieving a stable geometric grasp as independently verified (no verified grasp) / attempted grasps; ratio. Must not count artificial weld/teleport success. |
+| Placement success rate | Placements satisfying target object/relation/region and release conditions / attempted placements; ratio (0–100%). |
+| Overall task success rate | Episodes satisfying completion criteria as judged by independent evaluator / all intended episodes; ratio (0–100%). |
+| Collision frequency | Unintended robot/object collisions (count) per episode or per 1000 simulation steps; state denominator explicitly. |
+| Constraint-violation frequency | Episodes with at least one violated instruction constraint / all episodes; ratio (0–100%) plus violations per episode. |
+| Recovery attempt count | Number of initiated recovery actions per episode; mean and distribution (count). |
+| Recovery success rate | Recovery attempts restoring progress/success / recovery attempts; ratio (0–100%). |
+| Perception latency | Wall-clock seconds from perception trigger to validated detection/segmentation output; mean, median, p95, max. Measured separately from simulation time. |
+| Motion-planning latency | Wall-clock seconds from request to returned validated path/trajectory; mean/median/p95/max. |
+| LLM inference latency | Wall-clock seconds for local LLM request to complete schema-valid response; mean/median/p95/max; model/quantization/device recorded. |
+| Total task execution time | Wall-clock seconds from accepted instruction to terminal success/failure/cancel/timeout, including inference and recovery; mean/median/p95/max. |
+| Performance on unseen arrangements | Task success rate, localization error, and planning success on held-out/unseen arrangements vs development; ratios and errors as above, reported with sample counts. |
+| CPU usage | Process/system CPU utilization (%) and CPU-seconds per episode; sampling interval and host configuration recorded. |
+| RAM usage | Peak resident set size (MiB) per component/total and system available RAM; measurement method recorded. |
+| GPU memory usage | Peak device memory allocated/used (MiB) per model/component and system total; reported only where GPU telemetry exists, otherwise NOT MEASURED. |
+
+All latencies are wall-clock unless explicitly labeled simulation-time. Thermal
+telemetry and memory measurements must be reported with availability/limitations.
+
+## 5. Future ablations (all NOT RUN)
+
+| ID | Ablation | Comparison | Safety/validity constraint |
+| --- | --- | --- | --- |
+| A1 | Open-loop vs closed-loop execution | Same tasks/plans with and without feedback/outcome verification | Low-level safety stays enabled |
+| A2 | Recovery disabled vs recovery enabled | Same seeded episodes with bounded recovery disabled/enabled | Safe termination remains |
+| A3 | Unvalidated vs deterministically validated LLM plans | Structured plans bypassing only semantic validation vs full validation | Never bypass low-level safety; unsafe plans must be rejected before execution |
+| A4 | Perception-derived localization vs privileged oracle localization | Same pipeline using perception vs explicitly labeled privileged oracle poses | Labeled as an oracle experiment for evaluation/diagnostic comparison only; never leak privileged state into autonomous pipeline |
+| A5 | Direct collision-checked interpolation vs sampling-based OMPL planning | Same scenes/goals with direct interpolation (where collision-checked) vs OMPL | Collision safety enforced in both |
+| A6 | Development arrangements vs held-out arrangements | Same system/config evaluated on disjoint dev/held-out seeds | Held-out must not inform tuning |
+
+## 6. Reporting rules
+
+- Mark unexecuted benchmarks as `NOT RUN`; never populate result tables with
+  placeholder or imaginary numbers.
+- Every result must include profile, split, seed list, instruction families,
+  sample size, failure/timeout counts, software/model revisions, resource
+  profile, hardware, and actual configuration.
+- Reference implementation cannot use privileged simulator state for autonomous
+  perception/planning/execution; evaluator access is separated (D7).

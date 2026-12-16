@@ -1,0 +1,9 @@
+geometry_msgs/Pose target_pose
+float64[] seed_joint_positions
+string frame_id
+---
+bool success
+float64[] joint_positions
+float64 position_error_m
+float64 orientation_error_rad
+string message

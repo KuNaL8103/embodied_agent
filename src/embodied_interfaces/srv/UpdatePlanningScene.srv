@@ -1,0 +1,5 @@
+string scene_graph_json
+bool remove_missing
+---
+bool success
+string message

@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test-build:
+    name: Lint, unit/architecture tests, ROS build and CPU smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ros:jazzy-ros-base
+
+    steps:
+      - name: Install container prerequisites
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates \
+            git \
+            curl \
+            build-essential \
+            cmake \
+            python3 \
+            python3-venv \
+            python3-pip \
+            ros-dev-tools
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create project virtual environment and install pinned dependencies
+        run: ./scripts/setup_env.sh
+
+      - name: Ruff lint checks
+        shell: bash
+        run: |
+          source scripts/env.sh
+          ruff check .
+
+      - name: Ruff formatting checks
+        shell: bash
+        run: |
+          source scripts/env.sh
+          ruff format --check .
+
+      - name: CPU-based unit tests
+        shell: bash
+        run: |
+          source scripts/env.sh
+          pytest -m unit tests
+
+      - name: Architecture boundary checks
+        shell: bash
+        run: |
+          source scripts/env.sh
+          pytest -m architecture tests/architecture
+
+      - name: Build ROS 2 workspace and generate interfaces
+        shell: bash
+        run: |
+          source scripts/env.sh
+          colcon build --symlink-install --event-handlers console_cohesion+
+
+      - name: Run colcon tests
+        shell: bash
+        run: |
+          source scripts/env.sh
+          colcon test --event-handlers console_cohesion+
+
+      - name: Report colcon test results
+        shell: bash
+        run: |
+          source scripts/env.sh
+          colcon test-result --verbose
+
+      - name: ROS 2 integration tests (interfaces + venv-only dependency via ros2 run)
+        shell: bash
+        run: |
+          source scripts/env.sh
+          pytest -m integration tests
+
+      - name: Fetch pinned MuJoCo Menagerie assets
+        run: ./scripts/fetch_assets.sh
+
+      - name: Lightweight headless MuJoCo/Mink smoke test
+        shell: bash
+        run: |
+          source scripts/env.sh
+          python3 scripts/smoke/smoke_03_mink_ik.py
+
+      - name: Lightweight CPU planning and behavior-tree smoke tests
+        shell: bash
+        run: |
+          source scripts/env.sh
+          python3 scripts/smoke/smoke_04_ompl.py
+          python3 scripts/smoke/smoke_08_py_trees.py
+          python3 scripts/smoke/smoke_09_time_parameterization.py

@@ -1,0 +1,9 @@
+string reason
+bool force_refresh
+---
+bool success
+SceneGraph graph
+string error_message
+---
+string phase
+float32 progress

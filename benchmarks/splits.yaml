@@ -1,0 +1,185 @@
+schema_version: 1
+description: Deterministic seed reservations for Task 1 benchmark architecture (no
+  benchmark results executed).
+seed_policy:
+  deterministic: true
+  seeds_must_be_recorded_per_episode: true
+  development_count: 60
+  held_out_count: 100
+evaluation_policy:
+  development: Used for functional validation, debugging, and design decisions.
+  held_out: Reserved exclusively for held-out evaluation; held_out seeds must not
+    be used for parameter tuning or design selection.
+splits:
+  development:
+    description: Development seeds for smoke/functional validation and design iteration.
+    seeds:
+    - 1001
+    - 1002
+    - 1003
+    - 1004
+    - 1005
+    - 1006
+    - 1007
+    - 1008
+    - 1009
+    - 1010
+    - 1011
+    - 1012
+    - 1013
+    - 1014
+    - 1015
+    - 1016
+    - 1017
+    - 1018
+    - 1019
+    - 1020
+    - 1021
+    - 1022
+    - 1023
+    - 1024
+    - 1025
+    - 1026
+    - 1027
+    - 1028
+    - 1029
+    - 1030
+    - 1031
+    - 1032
+    - 1033
+    - 1034
+    - 1035
+    - 1036
+    - 1037
+    - 1038
+    - 1039
+    - 1040
+    - 1041
+    - 1042
+    - 1043
+    - 1044
+    - 1045
+    - 1046
+    - 1047
+    - 1048
+    - 1049
+    - 1050
+    - 1051
+    - 1052
+    - 1053
+    - 1054
+    - 1055
+    - 1056
+    - 1057
+    - 1058
+    - 1059
+    - 1060
+  held_out:
+    description: Held-out evaluation seeds reserved for final quantitative evaluation.
+    seeds:
+    - 9001
+    - 9002
+    - 9003
+    - 9004
+    - 9005
+    - 9006
+    - 9007
+    - 9008
+    - 9009
+    - 9010
+    - 9011
+    - 9012
+    - 9013
+    - 9014
+    - 9015
+    - 9016
+    - 9017
+    - 9018
+    - 9019
+    - 9020
+    - 9021
+    - 9022
+    - 9023
+    - 9024
+    - 9025
+    - 9026
+    - 9027
+    - 9028
+    - 9029
+    - 9030
+    - 9031
+    - 9032
+    - 9033
+    - 9034
+    - 9035
+    - 9036
+    - 9037
+    - 9038
+    - 9039
+    - 9040
+    - 9041
+    - 9042
+    - 9043
+    - 9044
+    - 9045
+    - 9046
+    - 9047
+    - 9048
+    - 9049
+    - 9050
+    - 9051
+    - 9052
+    - 9053
+    - 9054
+    - 9055
+    - 9056
+    - 9057
+    - 9058
+    - 9059
+    - 9060
+    - 9061
+    - 9062
+    - 9063
+    - 9064
+    - 9065
+    - 9066
+    - 9067
+    - 9068
+    - 9069
+    - 9070
+    - 9071
+    - 9072
+    - 9073
+    - 9074
+    - 9075
+    - 9076
+    - 9077
+    - 9078
+    - 9079
+    - 9080
+    - 9081
+    - 9082
+    - 9083
+    - 9084
+    - 9085
+    - 9086
+    - 9087
+    - 9088
+    - 9089
+    - 9090
+    - 9091
+    - 9092
+    - 9093
+    - 9094
+    - 9095
+    - 9096
+    - 9097
+    - 9098
+    - 9099
+    - 9100
+profiles:
+  smoke: benchmarks/profiles/smoke.yaml
+  standard: benchmarks/profiles/standard.yaml
+  extended: benchmarks/profiles/extended.yaml
+instruction_families: benchmarks/families/instruction_families.yaml
+status: NOT RUN

@@ -1,0 +1,184 @@
+# Troubleshooting — embodied_agent
+
+This page distinguishes **issues actually encountered and resolved during Task 1**
+from **potential issues** for future tasks.
+
+## A. Encountered issues (verified root cause + resolution)
+
+### A1. `ensurepip` missing: standard `python3 -m venv --system-site-packages .venv` failed
+
+- **Symptom:** venv creation message "The virtual environment was not created
+  successfully because ensurepip is not available" (`apt install python3.12-venv`
+  needed; no passwordless sudo).
+- **Root cause:** `venv` module exists, `ensurepip` package does not on Ubuntu
+  24.04 without `python3.12-venv`.
+- **Resolution:** `scripts/setup_env.sh` retries with
+  `python3 -m venv --system-site-packages --without-pip .venv`, then bootstraps
+  pip inside `.venv` only using official `https://bootstrap.pypa.io/get-pip.py`.
+  No global install and no sudo. Also implemented fallback in audit (`venv` yes,
+  `ensurepip` no).
+
+### A2. Pre-existing `$HOME/.local` packages and uv Python shadowing
+
+- **Symptom:** `~/.local/bin/python3.12` (uv-managed) appeared before `/usr/bin`
+  in PATH; fresh-shell `colcon build` selected it in CMake's Python discovery,
+  then failed in `rosidl_adapter` with `ModuleNotFoundError: No module named 'em'`.
+- **Root cause:** PATH order + CMake `find_package(Python3)` chose `python3.12`
+  from `~/.local/bin`, which does not see apt ROS Python dependencies like `em`.
+- **Resolution:** `source scripts/env.sh` activates `.venv` (whose `python3.12`
+  links `/usr/bin/python3.12` and has `--system-site-packages`), so
+  `colcon build` selects the project interpreter. `PYTHONNOUSERSITE=1` hides
+  `~/.local` site packages. Documented build command requires sourcing `env.sh`.
+
+### A3. `ros2 run` did not see venv-only dependency despite activated venv
+
+- **Symptom:** `ros2 run embodied_bringup env_probe` failed with
+  `ModuleNotFoundError: No module named 'pydantic'` even after `source scripts/env.sh`.
+- **Root cause:** colcon/ament_python generated console script has shebang
+  `#!/usr/bin/python3`, so ROS executed the system interpreter; activating `.venv`
+  only changes PATH, not the script's absolute interpreter.
+- **Resolution:** `scripts/env.sh` prepends `.venv/lib/python3.12/site-packages`
+  to `PYTHONPATH` and sets `PYTHONNOUSERSITE=1`. The node now uses `/usr/bin/python3`
+  but imports pydantic from the project `.venv`, rclpy from `/opt/ros/jazzy`, and
+  NumPy 1.26.4 from apt `/usr/lib/python3/dist-packages` (no ABI conflict).
+  Proven by smoke test 1 and `tests/test_ros_integration.py`. Isolated inference
+  worker processes remain a fallback if dependency conflicts emerge later.
+
+### A4. `colcon test` ran system pytest 7.4.4 against pytest>=8 config
+
+- **Symptom:** package tests failed with `pyproject.toml: 'minversion' requires
+  pytest-8.0, actual pytest-7.4.4`; interfaces test passed using 8.4.2.
+- **Root cause:** system `/usr/bin/python3` for ament_python tests saw apt pytest
+  7.4.4; venv pytest 8.4.2 was not on its module path.
+- **Resolution:** same PYTHONPATH bridge from A3; `colcon test` now uses pytest
+  8.4.2 for all package tests.
+
+### A5. Global `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET` in shell environment
+
+- **Symptom:** smoke test 1 failed local-discovery assertion; shell inherited
+  `SUBNET` from host/container environment.
+- **Root cause:** `env.sh` preserved inherited value via `${VAR:-LOCALHOST}`.
+- **Resolution:** `scripts/env.sh` explicitly sets
+  `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` (override with
+  `EMBODIED_ROS_DISCOVERY_RANGE`), leaving `ROS_DOMAIN_ID` untouched.
+
+### A6. SAM 2.1 processor required TorchVision
+
+- **Symptom:** `Sam2ImageProcessorFast requires the Torchvision library`.
+- **Root cause:** Transformers' fast SAM2 image processor imports torchvision.
+- **Resolution:** added pinned `torchvision==0.21.0+cpu` to
+  `requirements/torch-cpu.txt` (and `0.21.0+cu124` to the optional CUDA file).
+
+### A7. SAM 2.1 checkpoint model-type warning
+
+- **Symptom:** Transformers warns "using a model of type sam2_video to instantiate
+  a model of type sam2... may yield errors".
+- **Root cause:** `facebook/sam2.1-hiera-tiny` config declares `Sam2VideoModel`
+  architecture; `Sam2Model` is used for single-image prompted segmentation.
+- **Resolution/limitation:** inference produced valid non-empty aligned masks for
+  all detection boxes; warning and workaround documented. Re-evaluate in Task 4
+  if Transformers provides a better-supported image/wrapper API.
+
+### A8. TOPPRA default parametrizer exceeded acceleration constraint
+
+- **Symptom:** default `ParametrizeSpline` time-parameterization sampled
+  acceleration up to ~3.5 rad/s² against a 3.0 rad/s² test limit (and increasing
+  grid density did not guarantee the bound).
+- **Root cause:** spline parameterization interpolation overshoot between
+  constrained grid points / boundary behavior.
+- **Resolution:** use official `TOPPRA(..., parametrizer="ParametrizeConstAccel")`,
+  which produced max acceleration 3.000 rad/s² and velocity 1.210 rad/s within
+  limits. Ruckig also passed evaluation; TOPPRA selected as the single dependency.
+
+### A9. OMPL 2.0.3 nanobind shutdown leak diagnostics
+
+- **Symptom:** stderr prints `nanobind: leaked ...` diagnostics on interpreter exit.
+- **Root cause:** binding reference-counting behavior in official OMPL wheel.
+- **Resolution/limitation:** planning functions correctly and exits code 0; documented
+  as a known wheel limitation. Smoke test validates genuine planning output.
+
+### A10. WSL2 headless rendering vs interactive viewer
+
+- **Symptom:** `MUJOCO_GL=egl` rendering works; optional `mujoco.viewer.launch_passive`
+  with GLFW timed out after 20 s under WSLg (`DISPLAY=:0`) and was terminated.
+- **Root cause:** WSLg/GLFW interactive window behavior; OSMesa library absent.
+- **Resolution/limitation:** headless EGL rendering with Mesa `llvmpipe` is
+  validated and required; interactive viewer check is optional and reported FAIL.
+  No orphan processes remain. Prefer headless rendering for automated tests.
+
+### A11. Ollama archive lacked `zstd` CLI
+
+- **Symptom:** official release asset is `.tar.zst`; no `zstd` binary installed;
+  no sudo.
+- **Resolution:** stream-decompressed with Python `zstandard` into a temporary tar
+  (deleted after extraction), extracted under `$HOME/.local/opt`, symlinked
+  `$HOME/.local/bin/ollama`. Server started bounded with CPU-only environment.
+
+### A12. Ollama cold load latency on CPU
+
+- **Observed:** first CPU inference took ~101 s (load ~84 s) in initial probe;
+  smoke run recorded ~49 s wall (load ~38.8 s, 28 tokens, 8.3 s eval, 3.38 tok/s)
+  for `qwen3:1.7b` Q4_K_M (~1.89 GB loaded RAM, `size_vram=0`).
+- **Resolution:** kept compact 1.7B model for Task 1 smoke; model explicitly
+  unloaded after test (`keep_alive=0`), server stopped. A standalone auto-start
+  rerun (server spawned/terminated by the smoke script, concurrent CPU tests)
+  took 162.08 s wall with load 133.30 s and eval 13.23 s (2.116 tok/s), still
+  CPU-only (`size_vram=0`). Qwen3-4B final choice and latency/memory tuning are
+  deferred to Task 7.
+
+### A13. Model download bandwidth / large HF duplicates
+
+- **Observation:** HF repos contain duplicate `pytorch_model.bin` alongside
+  `model.safetensors` (Grounding DINO ~1.4 GB both). `download_models.sh` uses
+  `snapshot_download` with `allow_patterns` for configs/tokenizer/safetensors to
+  avoid duplicate weights; revisions are pinned.
+
+### A14. Test-only privileged fixtures vs false positives
+
+- **Requirement:** AST checker must not reject comments/docstrings and test-only
+  privileged fixtures must be isolated/documented.
+- **Resolution:** checker ignores module/class/function docstrings and comments;
+  fixtures live in `tests/fixtures/privileged/*.py.txt` with README, outside `src`.
+
+### A15. Ollama startup delay during GPU discovery on WSL2
+
+- **Symptom:** a newly spawned `ollama serve` logged "Listening on 127.0.0.1:11434"
+  but a bounded 30 s readiness poll still failed; logs showed llama-server GPU
+  discovery watchdog timing out ~30 s even with `CUDA_VISIBLE_DEVICES=""`.
+- **Resolution:** `smoke_07_ollama_llm.py` uses a 90 s startup readiness deadline,
+  CPU-only environment/option (`CUDA_VISIBLE_DEVICES=""`, `num_gpu=0`), bounded
+  inference timeout, explicit model unload, and terminates any server it spawned.
+  The service was stopped after Task 1 tests.
+
+## B. Potential issues for future tasks
+
+- **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on
+  Ubuntu 24.04/ROS Jazzy; keep NumPy 1.26.4 matching apt. If a dependency forces
+  NumPy 2.x, isolate it in a worker process and document the deviation.
+- **EGL/OSMesa on other hosts:** If EGL fails in CI/headless hosts, install
+  Mesa EGL/OSMesa runtime libraries or use `MUJOCO_GL=osmesa` where available;
+  do not require GUI. CI avoids rendering smoke tests to keep dependencies light.
+- **NVIDIA GPU passthrough:** `nvidia-smi` works in this WSL2 host, but CUDA
+  PyTorch is not installed/validated. For `gpu_split`/`gpu_full`, install
+  `--torch cu124` only after verifying driver compatibility, memory, thermal
+  telemetry, sequential residency, and release. CPU thermal telemetry is absent;
+  prefer CPU-only validation for heavy workloads.
+- **OMPL Python binding alternatives:** Official `ompl==2.0.3` wheel works on
+  Python 3.12. If a future environment lacks it, evaluate `pyompl` wheel or a
+  narrow C++ planning component before any fallback RRT-Connect implementation.
+- **Local LLM connectivity:** Ollama must listen on loopback; use explicit
+  timeouts, `think:false` for structured tasks, and unload models after use.
+  Keep `CUDA_VISIBLE_DEVICES=""`/`num_gpu:0` for CPU-only runs.
+- **Model memory usage:** Grounding DINO + SAM 2.1 sequential CPU run peaked
+  ~2.47 GiB process RSS; do not load both simultaneously on constrained hosts
+  without measured capacity. Always release models and monitor RAM.
+- **Missing system dependencies:** `python3.12-venv`, `colcon`, `rosdep`, `cmake`,
+  `g++`, `git`, `curl` are required; `setup_env.sh` reports actionable errors if
+  absent. Do not assume sudo access.
+- **RViz Franka description:** No dedicated `franka_description` ROS package
+  found in Task 1; optional visualization gap. If needed, install a verified ROS
+  description or generate URDF/TF consistently with Task 2 MJCF mapping.
+- **`py_trees_ros` absent:** Requires admin apt install (`ros-jazzy-py-trees-ros`);
+  default plan is a thin custom ROS bridge in Task 8 unless installed and verified.
+- **Docker:** Windows Docker Desktop CLI was on PATH but not validated for Linux
+  containers; CI uses official `ros:jazzy-ros-base` container instead.

@@ -1,0 +1,10 @@
+profile: extended
+description: Extended quantitative evaluation across at least 10 instruction families.
+episodes: 100
+split: held_out
+seed_selection: All 100 held-out seeds in benchmarks/splits.yaml.
+min_instruction_families: 10
+instruction_families_required: 10
+hardware_feasibility: Subject to measured hardware capacity and thermal/memory feasibility;
+  may require multiple bounded runs.
+status: NOT RUN

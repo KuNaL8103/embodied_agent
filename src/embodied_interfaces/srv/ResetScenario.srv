@@ -1,0 +1,7 @@
+# Reset the simulation scenario. Only available from simulation/evaluation tooling.
+string scenario_id
+int32 seed
+bool enable_eval_mode
+---
+bool success
+string message

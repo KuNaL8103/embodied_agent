@@ -1,0 +1,4 @@
+# Synthetic negative fixture: the evaluation-only GetGroundTruth service is prohibited.
+from embodied_interfaces.srv import GetGroundTruth
+
+client_type = GetGroundTruth

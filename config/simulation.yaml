@@ -1,0 +1,36 @@
+simulation:
+  backend: mujoco
+  robot: franka_emika_panda
+  model_path: assets/external/mujoco_menagerie/franka_emika_panda/panda.xml
+  timestep_s: 0.002
+  use_sim_time: true
+  single_actuator_owner: sim_node
+  clock:
+    topic: /clock
+    publish_rate_hz: 100
+  joint_states:
+    topic: /joint_states
+    publish_rate_hz: 100
+    qos: best_effort_small_queue
+  camera:
+    color_topic: /camera/color/image_raw
+    depth_topic: /camera/depth/image_raw
+    color_camera_info_topic: /camera/color/camera_info
+    depth_camera_info_topic: /camera/depth/camera_info
+    color_encoding: rgb8
+    depth_encoding: 32FC1
+    depth_units: meters
+    depth_aligned_with_color: true
+    initial_rate_hz: 5.0
+    # Production camera extrinsics/intrinsics are finalized in Task 2.
+    # Task 1 smoke tests use a synthetic tabletop fixture camera.
+  debug_image_topic: /perception/debug_image
+
+perception_triggering:
+  continuous_inference: false
+  triggers:
+    - task_start
+    - after_relevant_manipulation_action
+    - stale_observation
+    - execution_failure
+    - verification_or_recovery_required

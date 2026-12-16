@@ -1,0 +1,14 @@
+# Local LLM structured planning request (v0 provisional interface).
+string mode              # EXTRACT_QUERIES | PLAN | REPAIR
+string instruction
+string scene_graph_json
+string previous_plan_json
+string failure_context
+---
+bool success
+string mode
+string result_json       # Schema-validated JSON; never executable code or raw commands
+string error_message
+---
+string phase
+float32 progress

@@ -1,0 +1,11 @@
+string instruction
+bool allow_clarification_request
+---
+bool success
+string task_id
+string message
+string clarification_question
+---
+string state             # IDLE | RUNNING | SUCCEEDED | FAILED | CANCELED | RECOVERING
+string current_skill
+float32 progress

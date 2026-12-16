@@ -1,0 +1,4 @@
+# Synthetic negative fixture: referencing privileged ground-truth state is prohibited.
+def leak(simulator):
+    ground_truth_pose = simulator.privileged_state
+    return ground_truth_pose

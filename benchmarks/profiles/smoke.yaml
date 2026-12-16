@@ -1,0 +1,9 @@
+profile: smoke
+description: Rapid functional validation of the integrated system.
+episodes: 12
+split: development
+seed_selection: First 12 development seeds in benchmarks/splits.yaml.
+min_instruction_families: 6
+hardware_feasibility: CPU-only capable; opt-in GPU acceleration only if resource profile
+  permits.
+status: NOT RUN

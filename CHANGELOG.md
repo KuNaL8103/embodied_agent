@@ -46,6 +46,10 @@ Task 1 is the initial repository milestone.
 
 - All 10 ROS 2 packages build; custom interfaces generate and are queryable via
   `ros2 interface show`; `colcon test` passes package tests.
+- GitHub Actions CI (`.github/workflows/ci.yml`) verified green on `dev`
+  (run 49868117667, 3m44s); earlier failed CI runs were fixed by adding
+  headless graphics runtime libraries and removing a fragile `python3-venv`
+  apt dependency from the container setup.
 - Environment audit records WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS 2 Jazzy,
   NumPy 1.26.4 ABI baseline, RTX 4050 Laptop 6 GiB GPU, EGL rendering, missing
   CPU thermal telemetry, and user-local Ollama 0.40.22.

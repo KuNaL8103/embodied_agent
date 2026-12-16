@@ -72,6 +72,15 @@ model weight downloads. It installs OS prerequisites inside the container, runs
 `colcon test`, `colcon test-result --verbose`, integration tests, pinned asset
 fetch, and lightweight headless smoke tests 03/04/08/09.
 
+**Verified Task 1 CI run:** GitHub Actions run
+[49868117667](https://github.com/KuNaL8103/embodied_agent/actions/runs/49868117667)
+on commit `93dba7e02e4b2d3e6b628b684b1c81bdf6d337e6` passed all steps in 3m44s
+(container prerequisites, `setup_env.sh` venv/pip bootstrap, Ruff check/format,
+unit tests, architecture checks, colcon build + interface generation, colcon
+tests + test-result report, ROS integration tests, pinned asset fetch, and
+headless Mink/OMPL/py_trees/TOPPRA smoke tests). Subsequent documentation commits
+are re-verified by the same workflow.
+
 ## 4. Actual verified local results (Task 1)
 
 | Check | Result | Details |

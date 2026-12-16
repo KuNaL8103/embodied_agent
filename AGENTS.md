@@ -205,7 +205,8 @@ gitignored `artifacts/task_1/`. `./scripts/audit_env.sh` writes
   architecture, 9 smoke tests all PASS, documentation, CI workflow.
 - **Verified commands:** Ruff check/format, unit/integration/architecture tests,
   `colcon build`, `colcon test` (22 tests, 0 failures/errors), real CPU smoke
-  tests 01–09. See `docs/TESTING.md` for actual counts/evidence.
+  tests 01–09, and GitHub Actions CI green on `dev` (run 49868117667).
+  See `docs/TESTING.md` for actual counts/evidence.
 - **Outstanding blockers:** None critical for Task 1. Optional/unresolved:
   GPU acceleration not validated; CPU thermal telemetry unavailable; WSLg GLFW
   interactive viewer timed out; `py_trees_ros` requires admin apt; no dedicated

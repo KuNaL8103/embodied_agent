@@ -3,6 +3,8 @@
 Training-Free Language-Guided Autonomous Robotic Manipulation and Planning
 Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.
 
+[![CI](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml)
+
 [Repository](https://github.com/KuNaL8103/embodied_agent) · [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Interfaces](docs/INTERFACES.md) · [Testing](docs/TESTING.md) · [Benchmarks](docs/BENCHMARKS.md) · [Roadmap](docs/ROADMAP.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 > **Current milestone: Task 1 COMPLETE (verified foundation).** This repository

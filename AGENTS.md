@@ -143,16 +143,23 @@ gitignored `artifacts/task_1/`. `./scripts/audit_env.sh` writes
 ## Git workflow
 
 - Remote: `https://github.com/KuNaL8103/embodied_agent.git`.
-- Default branch: `main` (bootstrap commit only). Development branch: `dev`
-  (branched from `main`); all Task 1+ work goes to `dev`.
-- Never force-push, rewrite unrelated history, delete branches, bypass branch
-  protection, or create another repository. Preserve unrelated user changes.
+- Default and active development branch: `main`.
+- **All future development takes place on `main`.** Every successfully verified
+  task must be committed and pushed directly to `origin/main`; routine
+  development does not require pull requests.
+- **README.md must be updated after every task** before committing and pushing.
+- Preserve the existing `dev` branch (historical Task 1 branch) without deleting
+  it; `dev` is not the active development branch.
+- Never force-push, rewrite history, delete branches, bypass branch protection,
+  or create another repository. Preserve unrelated user changes.
 - Commit verified work with descriptive conventional commits; stage explicit
   paths only; inspect diff/status, secrets, weights, oversized files before
   committing.
-- Final release merges verified `dev` into `main` during Task 10.
-- CI: `.github/workflows/ci.yml` on `ros:jazzy-ros-base`; verify remote workflow
-  result before claiming CI green.
+- Task 10 creates the final stable release directly from `main`, without
+  requiring a development-branch merge.
+- CI: `.github/workflows/ci.yml` on `ros:jazzy-ros-base` runs on pushes to `main`
+  (the historical `dev` trigger is retained); verify the remote workflow result
+  on `main` before claiming CI green.
 
 ## Documentation rules
 
@@ -205,8 +212,10 @@ gitignored `artifacts/task_1/`. `./scripts/audit_env.sh` writes
   architecture, 9 smoke tests all PASS, documentation, CI workflow.
 - **Verified commands:** Ruff check/format, unit/integration/architecture tests,
   `colcon build`, `colcon test` (22 tests, 0 failures/errors), real CPU smoke
-  tests 01–09, and GitHub Actions CI green on `dev` (run 49868117667).
-  See `docs/TESTING.md` for actual counts/evidence.
+  tests 01–09, and GitHub Actions CI green on `dev` before Task 1 history was
+  fast-forward migrated to `main` (runs 49868117667 and 49869050229). `dev` is
+  preserved; active development is now directly on `main`. See `docs/TESTING.md`
+  for actual counts/evidence.
 - **Outstanding blockers:** None critical for Task 1. Optional/unresolved:
   GPU acceleration not validated; CPU thermal telemetry unavailable; WSLg GLFW
   interactive viewer timed out; `py_trees_ros` requires admin apt; no dedicated
@@ -228,7 +237,8 @@ gitignored `artifacts/task_1/`. `./scripts/audit_env.sh` writes
    relevant technical docs with real measured results only.
 7. Check hygiene: no secrets, weights, build artifacts, oversized files; explicit
    staging; review diff; no force-push.
-8. Commit and push verified work to `dev`; verify remote SHA and actual GitHub
-   Actions CI result; fix and re-verify if CI fails.
+8. Commit and push verified work directly to `origin/main` (no pull request
+   required); verify remote SHA and actual GitHub Actions CI result on `main`;
+   fix and re-verify if CI fails.
 9. Report status (COMPLETE/PARTIAL/BLOCKED) with evidence; never mark incomplete
    work complete.

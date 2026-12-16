@@ -3,7 +3,7 @@
 Training-Free Language-Guided Autonomous Robotic Manipulation and Planning
 Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.
 
-[![CI](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml)
+[![CI](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KuNaL8103/embodied_agent/actions/workflows/ci.yml)
 
 [Repository](https://github.com/KuNaL8103/embodied_agent) · [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Interfaces](docs/INTERFACES.md) · [Testing](docs/TESTING.md) · [Benchmarks](docs/BENCHMARKS.md) · [Roadmap](docs/ROADMAP.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
@@ -146,7 +146,7 @@ for the full audit and details.
 ```bash
 git clone https://github.com/KuNaL8103/embodied_agent.git
 cd embodied_agent
-git checkout dev
+git checkout main
 
 # Isolated project environment (CPU-only default; no sudo pip)
 ./scripts/setup_env.sh
@@ -262,6 +262,17 @@ rendering is verified); GPU-accelerated inference, RViz description, and
 - [ ] Task 10 — Final hardening, documentation and project release
 
 Detailed task deliverables and acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Development workflow
+
+- All future development takes place directly on `main`.
+- Every successfully verified task is committed and pushed directly to
+  `origin/main`; routine development does not require pull requests.
+- `README.md` is updated after every task before committing and pushing.
+- The historical `dev` branch is preserved and not deleted; never force-push or
+  rewrite history.
+- Task 10 creates the final stable release directly from `main`, without
+  requiring a development-branch merge.
 
 ## Known limitations
 

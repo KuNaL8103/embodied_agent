@@ -74,6 +74,10 @@ Task 1 is the initial repository milestone.
 
 ### Changed
 
-- Initial repository bootstrap commit on `main`; Task 1 development work is
-  performed on branch `dev` per repository convention. Final release to `main`
-  is deferred to Task 10.
+- **Git workflow migration:** Task 1 history originally developed on `dev` was
+  fast-forwarded to `main` (no history rewrite; `dev` preserved without deletion).
+  Permanent workflow adopted: all future development takes place directly on
+  `main`; verified tasks are committed and pushed directly to `origin/main`;
+  routine development does not require pull requests; `README.md` is updated
+  after every task; Task 10 creates the final stable release directly from
+  `main` without requiring a development-branch merge.

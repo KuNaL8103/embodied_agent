@@ -67,19 +67,24 @@ colcon test-result --verbose
 
 CI workflow: `.github/workflows/ci.yml` on official `ros:jazzy-ros-base`
 container, `ubuntu-24.04` runner, CPU-only, 45-minute timeout, no secrets, no
-model weight downloads. It installs OS prerequisites inside the container, runs
+model weight downloads. It triggers on pushes to `main` (the historical `dev`
+trigger is retained) and pull requests; routine development does not require pull
+requests. It installs OS prerequisites inside the container, runs
 `scripts/setup_env.sh`, lint/format, unit + architecture tests, `colcon build`,
 `colcon test`, `colcon test-result --verbose`, integration tests, pinned asset
 fetch, and lightweight headless smoke tests 03/04/08/09.
 
-**Verified Task 1 CI run:** GitHub Actions run
+**Verified Task 1 CI runs (pre-migration on `dev`):** GitHub Actions runs
 [49868117667](https://github.com/KuNaL8103/embodied_agent/actions/runs/49868117667)
-on commit `93dba7e02e4b2d3e6b628b684b1c81bdf6d337e6` passed all steps in 3m44s
+(3m44s, commit `93dba7e02e4b2d3e6b628b684b1c81bdf6d337e6`) and
+[49869050229](https://github.com/KuNaL8103/embodied_agent/actions/runs/49869050229)
+(5m49s, commit `7f7b5f8e6396daf5f44a545d9cb7c47fc0abd161`) passed all steps
 (container prerequisites, `setup_env.sh` venv/pip bootstrap, Ruff check/format,
 unit tests, architecture checks, colcon build + interface generation, colcon
 tests + test-result report, ROS integration tests, pinned asset fetch, and
-headless Mink/OMPL/py_trees/TOPPRA smoke tests). Subsequent documentation commits
-are re-verified by the same workflow.
+headless Mink/OMPL/py_trees/TOPPRA smoke tests). Task 1 history was then
+fast-forward migrated from `dev` to `main` without rewriting history; `dev` is
+preserved, and subsequent commits are verified by CI on `main`.
 
 ## 4. Actual verified local results (Task 1)
 

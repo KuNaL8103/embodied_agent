@@ -12,6 +12,17 @@ and benchmark results, limitations, roadmap checklist, and diagrams/demos when
 available). Each task commit must include its README updates. Never advertise
 unimplemented functionality.
 
+## Permanent Git workflow
+
+- All future development takes place directly on `main`.
+- Every successfully verified task must be committed and pushed directly to
+  `origin/main`; routine development does not require pull requests.
+- `README.md` must be updated after every task (see maintenance rule above).
+- Preserve the existing `dev` branch without deleting it.
+- Never force-push or rewrite history.
+- Task 10 creates the final stable release directly from `main`, without
+  requiring a development-branch merge.
+
 ## Task status overview
 
 | Task | Title | Status |
@@ -190,13 +201,14 @@ unimplemented functionality.
 ## Task 10 — Final hardening, documentation and project release
 
 - **Status:** Planned (not started).
-- **Objective:** Final hardening, complete docs, reproducibility audit, and merge
-  verified development work into the default branch (`main`).
-- **Dependencies:** Tasks 1–9; all CI checks green.
+- **Objective:** Final hardening, complete docs, reproducibility audit, and
+  create the final stable release directly from `main` (no development-branch
+  merge required).
+- **Dependencies:** Tasks 1–9; all CI checks green on `main`.
 - **Expected deliverables:** Final documentation/README, security/hygiene audit,
-  packaging/release notes, merged verified release on default branch, final
-  evidence report.
+  packaging/release notes, verified final release on `main`, final evidence
+  report.
 - **Acceptance criteria:** All tests/benchmarks reproducible; no secrets/weights/
-  build artifacts committed; clean working tree; release merged without history
-  rewrite/force-push; README maintenance complete.
+  build artifacts committed; clean working tree; release created directly from
+  `main` without history rewrite/force-push; README maintenance complete.
 - **README maintenance:** Required.

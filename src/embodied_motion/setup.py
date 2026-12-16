@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Kinematics, inverse kinematics, perception-derived planning scene, collision checking, motion planning, trajectory timing, and safety monitoring (scaffold only in Task 1).",
+    description="Kinematics, inverse kinematics, perception-derived planning scene, collision checking, motion planning, trajectory timing, and safety monitoring (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

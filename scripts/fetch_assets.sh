@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch pinned external simulation assets for embodied_agent.
-# Only the Franka Emika Panda model from MuJoCo Menagerie is required in Task 1.
+# Only the Franka Emika Panda model from MuJoCo Menagerie is required for the current foundation.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

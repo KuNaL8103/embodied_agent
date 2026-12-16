@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Launch files, system configuration, visualization, and future user-facing command-line interface (scaffold in Task 1, plus the environment diagnostic probe node).",
+    description="Launch files, system configuration, visualization, and future user-facing command-line interface (package scaffold plus the environment diagnostic probe node).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

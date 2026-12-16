@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_bringup</name>
   <version>0.1.0</version>
-  <description>Launch files, system configuration, visualization, and future user-facing command-line interface (scaffold in Task 1, plus the environment diagnostic probe node).</description>
+  <description>Launch files, system configuration, visualization, and future user-facing command-line interface (package scaffold plus the environment diagnostic probe node).</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 

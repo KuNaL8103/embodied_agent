@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tiered test runner for embodied_agent (Task 1).
-# GPU-intensive or prolonged tests remain opt-in; no GPU test exists yet in Task 1.
+# Tiered test runner for embodied_agent.
+# GPU-intensive or prolonged tests remain opt-in; no GPU tests are implemented in the current baseline.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,7 +22,7 @@ Tiers:
                 (requires scripts/download_models.sh, Ollama service, and qwen3:1.7b).
   all           unit + integration + sim + models + smoke tests 01, 08, 09.
 
---include-gpu   Opt-in GPU marker tests only (none implemented in Task 1; reported NOT RUN).
+--include-gpu   Opt-in GPU marker tests only (none implemented in the current baseline; reported NOT RUN).
 EOF
 }
 
@@ -113,7 +113,7 @@ if [ "${INCLUDE_GPU}" -eq 1 ]; then
   gpu_status=$?
   set -e
   if [ "${gpu_status}" -eq 5 ]; then
-    echo "NOT RUN: no GPU tests are implemented in Task 1 (CPU-only foundation validated)."
+    echo "NOT RUN: no GPU tests are implemented in the current baseline (CPU-only foundation validated)."
   elif [ "${gpu_status}" -ne 0 ]; then
     exit "${gpu_status}"
   fi

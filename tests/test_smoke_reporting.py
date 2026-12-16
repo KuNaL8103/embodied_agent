@@ -1,4 +1,4 @@
-"""Unit tests for Task 1 smoke-test result reporting helpers."""
+"""Unit tests for smoke-test result reporting helpers."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def valid_result(**overrides) -> dict:
         "memory": {"peak_rss_mib": 123.4},
         "status": "PASS",
         "errors": [],
-        "evidence": ["artifacts/task_1/example/result.json"],
+        "evidence": ["artifacts/validation/example/result.json"],
     }
     result.update(overrides)
     return result
@@ -78,7 +78,7 @@ def test_write_result_validates_and_adds_timestamp(tmp_path):
 
 
 def test_aggregate_and_markdown_table(tmp_path):
-    task_dir = tmp_path / "task_1"
+    task_dir = tmp_path / "validation"
     smoke_common.write_result(
         task_dir / "first" / "result.json",
         valid_result(smoke_test="smoke_a", status="PASS", runtime_sec=0.5),
@@ -100,11 +100,11 @@ def test_aggregate_and_markdown_table(tmp_path):
 
 
 def test_aggregate_rejects_invalid_result_file(tmp_path):
-    bad_dir = tmp_path / "task_1" / "broken"
+    bad_dir = tmp_path / "validation" / "broken"
     bad_dir.mkdir(parents=True)
     (bad_dir / "result.json").write_text(json.dumps({"status": "PASS"}), encoding="utf-8")
     with pytest.raises(ValueError, match="invalid result file"):
-        smoke_common.aggregate_results(tmp_path / "task_1")
+        smoke_common.aggregate_results(tmp_path / "validation")
 
 
 def test_smoke_scripts_inventory():

@@ -242,7 +242,7 @@ def investigate_franka_description() -> dict:
         "apt_policy_ros_jazzy_franka_description": None,
         "apt_search_matches": [],
         "menagerie_has_mjcf_not_urdf": True,
-        "note": "Optional investigation only; missing RViz robot description does not block Task 1.",
+        "note": "Optional investigation only; missing RViz robot description does not block the current foundation.",
     }
     if shutil.which("ros2"):
         proc = subprocess.run(

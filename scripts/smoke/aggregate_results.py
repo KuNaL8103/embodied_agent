@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aggregate Task 1 smoke-test result artifacts into JSON and Markdown summaries."""
+"""Aggregate dependency smoke-test result artifacts into JSON and Markdown summaries."""
 
 from __future__ import annotations
 

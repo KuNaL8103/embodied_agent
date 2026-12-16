@@ -1,8 +1,8 @@
 # ROS 2 Interfaces — embodied_agent (v0 provisional)
 
-**Status:** Task 1 defines and compiles provisional v0 custom interfaces and
-documents the planned computation graph. Functional nodes are not implemented
-until later tasks. Interface definitions and rates are design targets, not
+**Status:** The current release defines and compiles provisional v0 custom
+interfaces and documents the planned computation graph. Functional nodes are not
+implemented yet. Interface definitions and rates are design targets, not
 measured performance claims, and may evolve during implementation.
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
@@ -47,13 +47,13 @@ build` and `colcon test` (interface generation test + `ros2 interface show`).
 `GetGroundTruth.srv` is declared for future evaluation tooling only. Autonomous
 packages are statically forbidden from importing/referencing it (see
 `tests/architecture/test_privileged_boundary.py`). Runtime service gating must
-be enforced when `eval_node` is implemented in Task 9.
+be enforced when `eval_node` is implemented in the evaluation integration.
 
 ## 2. Planned ROS 2 computation graph
 
 ### Nodes (provisional ownership)
 
-| Node | Package | Responsibility | Task 1 status |
+| Node | Package | Responsibility | Current status |
 | --- | --- | --- | --- |
 | `sim_node` | `embodied_sim` | Single actuator owner: physics, stepping, rendering, trajectories, gripper, contacts, `/clock` | Planned |
 | `safety_monitor_node` | `embodied_motion` (or designated safety component) | Limits/faults/estop, safety status | Planned |
@@ -64,29 +64,29 @@ be enforced when `eval_node` is implemented in Task 9.
 | `task_planner_node` | `embodied_task_planning` | Local LLM + deterministic validation/repair | Planned |
 | `executive_node` | `embodied_executive` | Behavior-tree supervision/recovery | Planned |
 | `eval_node` | `embodied_eval` | Independent evaluator, privileged only in `eval_mode` | Planned |
-| `env_probe` (diagnostic) | `embodied_bringup` | Environment/venue dependency probe for Task 1 | **Implemented & verified** |
+| `env_probe` (diagnostic) | `embodied_bringup` | Environment dependency diagnostic probe | **Implemented & verified** |
 
 ### Planned topics
 
 | Topic | Message type | Publisher | Target rate / trigger | QoS design | Status |
 | --- | --- | --- | --- | --- | --- |
-| `/clock` | `rosgraph_msgs/msg/Clock` | `sim_node` | ~100 Hz sim time | Reliable/keep-last, standard ROS clock | Planned (Task 2) |
-| `/joint_states` | `sensor_msgs/msg/JointState` | `sim_node` | ~100 Hz | Best-effort, small bounded queue | Planned (Task 2) |
-| `/tf`, `/tf_static` | `tf2_msgs/msg/TFMessage` | `sim_node` / static publishers | TF conventions | Standard TF2 | Planned (Task 2) |
-| `/camera/color/image_raw` | `sensor_msgs/msg/Image` | `sim_node` | Configurable, initially 5–10 Hz target | Sensor-data profile | Planned (Task 2) |
-| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` | `sim_node` | Same timestamp as RGB; encoding `32FC1` meters | Sensor-data profile | Planned (Task 2) |
-| `/camera/color/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` | With RGB frames | Sensor-data profile | Planned (Task 2) |
-| `/camera/depth/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` | With depth frames | Sensor-data profile | Planned (Task 2) |
+| `/clock` | `rosgraph_msgs/msg/Clock` | `sim_node` | ~100 Hz sim time | Reliable/keep-last, standard ROS clock | Planned |
+| `/joint_states` | `sensor_msgs/msg/JointState` | `sim_node` | ~100 Hz | Best-effort, small bounded queue | Planned |
+| `/tf`, `/tf_static` | `tf2_msgs/msg/TFMessage` | `sim_node` / static publishers | TF conventions | Standard TF2 | Planned |
+| `/camera/color/image_raw` | `sensor_msgs/msg/Image` | `sim_node` | Configurable, initially 5–10 Hz target | Sensor-data profile | Planned |
+| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` | `sim_node` | Same timestamp as RGB; encoding `32FC1` meters | Sensor-data profile | Planned |
+| `/camera/color/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` | With RGB frames | Sensor-data profile | Planned |
+| `/camera/depth/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` | With depth frames | Sensor-data profile | Planned |
 | `/safety/status` | `embodied_interfaces/msg/SafetyStatus` | `safety_monitor_node` | On change + periodic heartbeat | Reliable, transient-local where appropriate | Planned |
 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | multiple nodes | Periodic diagnostics | Reliable | Planned |
 | `/scene/graph` | `embodied_interfaces/msg/SceneGraph` | `scene_node` | Event-driven | Reliable, transient-local when appropriate | Planned |
 | `/scene/markers` | `visualization_msgs/msg/MarkerArray` | `scene_node` | Event-driven/visualization | Reliable | Planned |
 | `/perception/debug_image` | `sensor_msgs/msg/Image` | `perception_node` | On demand only | Best-effort | Planned |
 | `/executive/status` | `embodied_interfaces/msg/TaskStatus` | `executive_node` | On change + periodic | Reliable | Planned |
-| `/bt/snapshot` | Behavior-tree snapshot subject to verified `py_trees_ros` compatibility | `executive_node` | On demand | Conditional; `py_trees_ros` unavailable in Task 1 | Planned (Task 8) |
+| `/bt/snapshot` | Behavior-tree snapshot subject to verified `py_trees_ros` compatibility | `executive_node` | On demand | Conditional; `py_trees_ros` unavailable by default | Planned |
 
-`env_probe` uses `/embodied/env_probe` (`std_msgs/msg/String`) only for the Task 1
-diagnostic pub/sub self-handshake.
+`env_probe` uses `/embodied/env_probe` (`std_msgs/msg/String`) only for the
+dependency diagnostic pub/sub self-handshake.
 
 QoS summary: sensor streams (camera images, joint states) use best-effort with
 small bounded queues; `/clock`, safety status, and scene/task status use reliable
@@ -94,7 +94,7 @@ delivery (transient-local where late joiners need the latest state); debug image
 are on-demand best-effort; actions/services use standard reliable ROS 2 QoS with
 bounded execution timeouts, while estop/cancel handling must remain independent
 of inference callbacks. Exact QoS durability/depth values remain provisional until
-implemented and tested in later tasks.
+implemented and tested with future functional integrations.
 
 ### Planned actions and services
 
@@ -124,14 +124,14 @@ world
     └── camera_color_optical_frame
 ```
 
-**Verified Task 1 Menagerie naming deviation:** in the pinned
+**Verified Menagerie naming deviation:** in the pinned
 `franka_emika_panda/panda.xml` (commit `c78175...`), bodies are `link0`..`link7`,
 `hand`, `left_finger`, `right_finger`; joints are `joint1`..`joint7`,
 `finger_joint1`, `finger_joint2`; actuators are `actuator1`..`actuator8`
 (`actuator8` drives tendon `split`); keyframe is `home`. No `panda_link0`,
-`panda_hand_tcp`, or camera frames exist in the raw model. Task 2 must map MJCF
-names to the planned ROS TF frames and define the TCP frame/site. The Task 1 Mink
-smoke uses the actual body frame `hand`.
+`panda_hand_tcp`, or camera frames exist in the raw model. The planned
+simulation integration must map MJCF names to the ROS TF frames and define the
+TCP frame/site. The Mink validation uses the actual body frame `hand`.
 
 Object frames derived from observations may be added for debugging and
 visualization; they must **never** be populated from privileged simulator ground
@@ -144,7 +144,8 @@ truth in autonomous paths.
   = farther from robot. Stored in `config/robot.yaml`.
 - **RGB-D (D10):** depth `32FC1` in meters, aligned with RGB; document
   intrinsics/extrinsics/optical frame; invalid depth (NaN/Inf/non-positive) is
-  filtered; production camera calibration is Task 2. Smoke fixture intrinsics:
+  filtered; production camera calibration is planned for the simulation
+  integration. Validation fixture intrinsics:
   `fx=fy=579.4113`, `cx=320`, `cy=240` for 640x480, `fovy=45°`; MuJoCo camera
   looks along local `-Z`, optical frame `+Z` forward with `+Y` down.
 - **Inference outputs:** JSON schema-validated by Pydantic; no executable code,

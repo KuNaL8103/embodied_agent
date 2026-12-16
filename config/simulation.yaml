@@ -22,8 +22,8 @@ simulation:
     depth_units: meters
     depth_aligned_with_color: true
     initial_rate_hz: 5.0
-    # Production camera extrinsics/intrinsics are finalized in Task 2.
-    # Task 1 smoke tests use a synthetic tabletop fixture camera.
+    # Production camera extrinsics/intrinsics are finalized with production camera integration.
+    # Dependency validation scripts use a synthetic tabletop fixture camera.
   debug_image_topic: /perception/debug_image
 
 perception_triggering:

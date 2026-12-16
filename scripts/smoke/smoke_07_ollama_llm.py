@@ -30,7 +30,7 @@ ENDPOINT = "http://127.0.0.1:11434"
 MODEL = "qwen3:1.7b"
 MODEL_DIR = REPO_ROOT / "models/ollama"
 
-# Verified from https://ollama.com/library/qwen3/tags during the Task 1 audit.
+# Verified from https://ollama.com/library/qwen3/tags during environment validation.
 QWEN3_4B_TAGS = [
     "qwen3:4b",
     "qwen3:4b-fp16",
@@ -68,7 +68,7 @@ class PlacementRelation(StrEnum):
 
 
 class SymbolicAction(BaseModel):
-    """Simple Task 1 smoke schema for one symbolic robotic action (not the full planner)."""
+    """Simple symbolic-action schema for dependency validation (not the full planner)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -338,9 +338,9 @@ def main() -> int:
             "installed_models_before": installed_models_before,
             "model": MODEL,
             "selected_model_rationale": (
-                "Compact Qwen3 model (1.7B class, Q4_K_M) used for CPU-only Task 1 smoke test; "
+                "Compact Qwen3 model (1.7B class, Q4_K_M) used for CPU-only dependency validation; "
                 "Qwen3-4B tags were verified as available but full 4B selection/latency tuning is "
-                "deferred to Task 7."
+                "deferred to local LLM planning integration."
             ),
             "available_verified_qwen3_4b_tags": QWEN3_4B_TAGS,
             "prompt": prompt,

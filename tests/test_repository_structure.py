@@ -14,16 +14,14 @@ pytestmark = pytest.mark.unit
 
 REQUIRED_DOCS = [
     "README.md",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "CHANGELOG.md",
     "LICENSE",
     "docs/ARCHITECTURE.md",
+    "docs/BENCHMARKS.md",
+    "docs/CHANGELOG.md",
+    "docs/INTERFACES.md",
     "docs/ROADMAP.md",
     "docs/SETUP.md",
-    "docs/INTERFACES.md",
     "docs/TESTING.md",
-    "docs/BENCHMARKS.md",
     "docs/TROUBLESHOOTING.md",
 ]
 
@@ -76,6 +74,9 @@ def test_gitignore_excludes_generated_and_large_artifacts():
         "__pycache__/",
         ".pytest_cache/",
         ".ruff_cache/",
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".development/",
     ]:
         assert pattern in lines, f".gitignore missing required pattern: {pattern}"
 

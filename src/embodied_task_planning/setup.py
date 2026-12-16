@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold only in Task 1).",
+    description="Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

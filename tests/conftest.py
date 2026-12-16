@@ -1,4 +1,4 @@
-"""Pytest configuration for repository-level Task 1 tests."""
+"""Pytest configuration for repository-level tests."""
 
 from __future__ import annotations
 

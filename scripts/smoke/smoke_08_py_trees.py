@@ -93,7 +93,7 @@ def main() -> int:
             "installation_requires_admin": True,
             "future_plan": (
                 "Use a thin custom ROS 2 bridge unless ros-jazzy-py-trees-ros is installed "
-                "and verified in the target environment during Task 8."
+                "and verified in the target environment for the behavior-tree executive integration."
             ),
         }
 

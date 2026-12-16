@@ -1,11 +1,12 @@
 # Architecture — embodied_agent
 
-This document defines the Task 1 architecture baseline, its non-negotiable
-constraints, and the planned end-to-end pipeline. **Only the Task 1 foundation is
-implemented**: package scaffolds, provisional v0 ROS interfaces, environment
-tooling, architecture boundary checks, benchmark definitions, and dependency
-smoke tests. Autonomous manipulation, perception integration, planning, and
-behavior-tree execution are **planned**, not yet implemented.
+This document defines the current architecture baseline, its non-negotiable
+constraints, and the planned end-to-end pipeline. **Only the validated foundation
+is implemented in the current release**: package scaffolds, provisional v0 ROS
+interfaces, environment tooling, architecture boundary checks, benchmark
+definitions, and dependency validation. Autonomous manipulation, perception
+integration, planning, and behavior-tree execution are **planned**, not yet
+implemented.
 
 ## 1. System context
 
@@ -31,7 +32,7 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated foundation: **CPU-only**. GPU acceleration is optional and
 must be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (planned future tasks)
+## 2. End-to-end pipeline (planned)
 
 ```mermaid
 flowchart LR
@@ -53,7 +54,7 @@ flowchart LR
     EXEC --> VER[Outcome verification]
     VER -->|failure| REC[Recovery / targeted re-perception / replanning]
     REC --> PER2[Event-driven perception]
-    VER -->|success| DONE[Task complete]
+    VER -->|success| DONE[Instruction complete]
 ```
 
 The LLM never emits executable code, shell commands, raw actuator commands, or
@@ -86,24 +87,24 @@ Full topic/service/action tables are in [INTERFACES.md](INTERFACES.md).
 `motion_service_node` is a debug/test wrapper over motion libraries, not an
 independent actuator owner.
 
-Node implementation status in Task 1:
+Node implementation status:
 
-| Node | Task 1 status |
+| Node | Current status |
 | --- | --- |
-| `sim_node` | Planned (Task 2); package scaffold only |
-| `safety_monitor_node` | Planned (Task 2/3); package scaffold only |
-| `perception_node` | Planned (Task 4); package scaffold only |
-| `scene_node` | Planned (Task 5); package scaffold only |
-| `motion_service_node` | Planned (Task 3); package scaffold only |
-| `skill_server_node` | Planned (Task 6); package scaffold only |
-| `task_planner_node` | Planned (Task 7); package scaffold only |
-| `executive_node` | Planned (Task 8); package scaffold only |
-| `eval_node` | Planned (Task 9); package scaffold only; `embodied_eval` scaffold only |
+| `sim_node` | Planned; package scaffold only |
+| `safety_monitor_node` | Planned; package scaffold only |
+| `perception_node` | Planned; package scaffold only |
+| `scene_node` | Planned; package scaffold only |
+| `motion_service_node` | Planned; package scaffold only |
+| `skill_server_node` | Planned; package scaffold only |
+| `task_planner_node` | Planned; package scaffold only |
+| `executive_node` | Planned; package scaffold only |
+| `eval_node` | Planned; package scaffold only; `embodied_eval` scaffold only |
 | `env_probe` (diagnostic) | **Implemented & verified** in `embodied_bringup`; environment test node only, not robotics functionality |
 
 ## 4. Package boundaries and responsibilities
 
-| Package | Build type | Responsibility | Task 1 status |
+| Package | Build type | Responsibility | Current status |
 | --- | --- | --- | --- |
 | `embodied_interfaces` | `ament_cmake` + `rosidl` | Custom messages/services/actions (v0 provisional) | **Implemented & compiled** |
 | `embodied_sim` | `ament_python` | MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, privileged evaluation boundary | Scaffold |
@@ -113,7 +114,7 @@ Node implementation status in Task 1:
 | `embodied_skills` | `ament_python` | Geometric grasp synthesis and reusable manipulation skills | Scaffold |
 | `embodied_task_planning` | `ament_python` | Local LLM client, structured schemas, referring-expression handling, deterministic validation, plan repair | Scaffold |
 | `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files, system config, visualization, future CLI; Task 1 environment probe node | Scaffold + verified `env_probe` |
+| `embodied_bringup` | `ament_python` | Launch files, system config, visualization, future CLI; environment probe diagnostic node | Scaffold + verified `env_probe` |
 | `embodied_eval` | `ament_python` | Independent benchmark evaluation, privileged verification, metrics, experiment runner, reporting | Scaffold |
 
 ## 5. Architectural decisions
@@ -130,7 +131,7 @@ Each decision has a stable identifier.
   planning, skills, and simulation.
 - **Consequences:** All other components interact through validated ROS 2
   interfaces; logging/debugging cannot command actuators directly.
-- **Limitation:** `sim_node` is not implemented in Task 1; ownership is recorded
+- **Limitation:** `sim_node` is not implemented yet; ownership is recorded
   in `config/simulation.yaml` and interfaces are provisional.
 
 ### D2 — Simulation time
@@ -142,9 +143,9 @@ Each decision has a stable identifier.
   a safe position while expensive inference executes.
 - **Motivation:** Deterministic replay and consistent temporal alignment between
   sensor observations and control.
-- **Consequences:** Task 2 must publish `/clock` before nodes start; tests must
+- **Consequences:** The simulation integration must publish `/clock` before nodes start; tests must
   distinguish sim-time rates from wall-clock latency.
-- **Limitation:** Only the configuration contract and conventions exist in Task 1.
+- **Limitation:** Only the configuration contract and conventions currently exist.
 
 ### D3 — Event-driven perception
 
@@ -157,7 +158,7 @@ Each decision has a stable identifier.
 - **Motivation:** CPU-only feasibility on a laptop and bounded latency.
 - **Consequences:** Perception latency is on-demand and must be measured per
   trigger; stale observations require explicit invalidation.
-- **Limitation:** Only the event-driven configuration/schema is defined in Task 1.
+- **Limitation:** Only the event-driven configuration/schema is currently defined.
 
 ### D4 — Independent planning state
 
@@ -171,7 +172,7 @@ Each decision has a stable identifier.
   autonomous planning free of privileged simulator state.
 - **Consequences:** Planning state updates must flow through
   `/motion/update_planning_scene` using perception-derived scene graph data.
-- **Limitation:** Implemented later in Tasks 3/5; Task 1 only defines the boundary.
+- **Limitation:** Planned for the motion-planning and scene-understanding integrations; the current release defines the boundary.
 
 ### D5 — Reusable manipulation skills
 
@@ -182,8 +183,8 @@ Each decision has a stable identifier.
 - **Motivation:** Deterministic, testable skill logic decoupled from LLM output
   and middleware.
 - **Consequences:** Unknown skill identifiers are rejected deterministically.
-- **Limitation:** Skill algorithms are planned for Task 6; only the action
-  interface skeleton exists in Task 1.
+- **Limitation:** Skill algorithms are planned; only the action interface
+  skeleton exists in the current release.
 
 ### D6 — Deterministic ambiguity handling
 
@@ -194,7 +195,7 @@ Each decision has a stable identifier.
 - **Motivation:** Avoid confidently executing an unintended action.
 - **Consequences:** Planning needs candidate sets and deterministic matching
   rules; clarification surfaces through `ExecuteInstruction.Result`.
-- **Limitation:** Planned for Task 7.
+- **Limitation:** Planned for the local LLM planning integration.
 
 ### D7 — Privileged-state isolation
 
@@ -212,10 +213,10 @@ Each decision has a stable identifier.
 - **Consequences:** Autonomous packages (`embodied_motion`, `embodied_perception`,
   `embodied_scene`, `embodied_skills`, `embodied_task_planning`,
   `embodied_executive`) are statically checked by
-  `tests/architecture/test_privileged_boundary.py` in Task 1. `GetGroundTruth`
+  `tests/architecture/test_privileged_boundary.py` in the current release. `GetGroundTruth`
   is declared in `embodied_interfaces` but its server may only exist in eval mode.
-- **Limitation:** Task 1 has static AST tests only; runtime ROS graph/service
-  gating audits must be added in later tasks with live nodes.
+- **Limitation:** The current release has static AST tests only; runtime ROS
+  graph/service gating audits must be added with live nodes.
 
 ### D8 — Reactive behavior-tree execution
 
@@ -226,10 +227,10 @@ Each decision has a stable identifier.
   high-level task replanning, and safe termination.
 - **Motivation:** Composable, inspectable reactive execution with bounded failure
   handling.
-- **Consequences:** `py_trees_ros` is not installed in Task 1 (requires admin
-  apt install); the design allows a thin custom ROS bridge. Task 1 verifies
-  `py_trees==2.6.0` statuses/ticks.
-- **Limitation:** Executive tree is planned for Task 8.
+- **Consequences:** `py_trees_ros` is not installed by default (requires admin
+  apt install); the design allows a thin custom ROS bridge. The current release
+  validates `py_trees==2.6.0` statuses/ticks.
+- **Limitation:** The executive tree is planned.
 
 ### D9 — Spatial reference convention
 
@@ -243,7 +244,7 @@ Each decision has a stable identifier.
   - "behind" means farther from the robot
 - **Motivation:** Explicit, reproducible semantics independent of camera view.
 - **Consequences:** Stored in `config/robot.yaml` and validated by tests.
-- **Limitation:** Task 5 planner inputs must include this frame/convention explicitly.
+- **Limitation:** Scene-understanding and planner inputs must include this frame/convention explicitly.
 
 ### D10 — RGB-D convention
 
@@ -254,10 +255,11 @@ Each decision has a stable identifier.
   rather than adding `cv_bridge` ABI risk.
 - **Motivation:** Prevent scale/alignment ambiguity and avoid unnecessary ABI
   dependencies.
-- **Consequences:** Task 1 validation proves metric back-projection using
-  MuJoCo depth and a synthetic fixture camera; Task 2 implements production
-  camera publishing.
-- **Limitation:** Production camera calibration/extrinsics are finalized in Task 2.
+- **Consequences:** Current validation proves metric back-projection using
+  MuJoCo depth and a synthetic fixture camera; the simulation integration will
+  implement production camera publishing.
+- **Limitation:** Production camera calibration/extrinsics are finalized with
+  production camera integration.
 
 ### D11 — Inference isolation
 
@@ -267,10 +269,11 @@ Each decision has a stable identifier.
 - **Motivation:** CPU/GPU inference latency can be tens of seconds on a laptop;
   blocking the control loop is unsafe.
 - **Consequences:** Resource profiles enforce sequential residency/GPU release;
-  Task 1 smoke tests measure inference separately from control dependencies.
+  Current dependency validation measures inference separately from control dependencies.
   Future architecture may use isolated worker processes if shared-venv
   dependencies ever conflict.
-- **Limitation:** Runtime worker separation is implemented in Tasks 4/7/8.
+- **Limitation:** Runtime worker separation is implemented with perception,
+  planning, and executive integrations.
 
 ### D12 — Minimal dependency architecture
 
@@ -279,10 +282,11 @@ Each decision has a stable identifier.
   middleware unless a documented engineering requirement justifies them.
 - **Motivation:** Lower complexity and dependency surface for a reproducible
   CPU-capable framework.
-- **Consequences:** No MoveIt 2/ros2_control added for Task 1; TOPPRA selected
+- **Consequences:** No MoveIt 2/ros2_control is added in the current foundation; TOPPRA selected
   as the single trajectory-timing dependency; `open3d-cpu` selected; headless
   OpenCV.
-- **Limitation:** Direct integration components are implemented in Tasks 2–6.
+- **Limitation:** Direct integration components are implemented with future
+  functional integrations.
 
 ## 6. Control loop and inference isolation (planned)
 
@@ -295,17 +299,17 @@ Each decision has a stable identifier.
 - Expensive perception/LLM calls hold the arm in a safe posture and publish
   status/heartbeat; cancellation and estop paths never wait on model inference.
 
-## 7. Safety architecture (planned + Task 1 foundations)
+## 7. Safety architecture (planned; current foundations)
 
 - `safety_monitor_node` will monitor joint limits, velocities, following error,
   collisions, and resource/thermal guards (`/safety/status`), and expose
   `/safety/trigger_estop` and `/safety/reset` services.
-- Validated tasks: Task 1 smoke tests bound runtime, terminate subprocesses,
+- Validation scripts bound runtime, terminate subprocesses,
   unload local LLM model after inference, and record memory/GPU/thermal
   observations. No prolonged GPU stress or benchmark workload was executed.
 - LLM output is never directly executable; deterministic validation, skill
   preconditions, collision checks, and simulation constraints are authoritative.
-- Future tasks must not add live-scene weld constraints or teleport objects to
+- Future work must not add live-scene weld constraints or teleport objects to
   fake manipulation success.
 
 ## 8. Recovery architecture (planned)
@@ -314,7 +318,7 @@ Recovery is reactive and bounded: behavior-tree conditions detect failures;
 targeted re-perception refreshes scene state; motion replanning and alternative
 grasp generation are attempted within retry budgets; high-level replanning can
 request `PlanTask` mode `REPAIR`; all paths support cancellation and safe
-return/termination. Task 1 verifies only the underlying behavior-tree library.
+return/termination. The current release verifies only the underlying behavior-tree library.
 
 ## 9. Compatibility-driven deviations and verified findings
 
@@ -324,9 +328,9 @@ return/termination. Task 1 verifies only the underlying behavior-tree library.
    `link0`..`link7`, `hand`, `left_finger`, `right_finger`; joints `joint1`..`joint7`,
    `finger_joint1`, `finger_joint2`; actuators `actuator1`..`actuator8`
    (actuator8 drives tendon `split`); keyframe `home`. It does **not** define
-   `panda_link0`, `panda_hand_tcp`, or ROS TF frames. Task 2 must add/map the
-   documented TF hierarchy and TCP site; Task 1 Mink smoke uses the real body
-   frame `hand`.
+   `panda_link0`, `panda_hand_tcp`, or ROS TF frames. The planned simulation
+   integration must add/map the documented TF hierarchy and TCP site; the Mink
+   validation uses the real body frame `hand`.
 2. **ROS Python / venv interaction:** `colcon`/`ament_python` installed scripts
    have `#!/usr/bin/python3` shebangs. Activating `.venv` alone was insufficient:
    `ros2 run` failed to import venv-only `pydantic`. Solution: `scripts/env.sh`
@@ -343,36 +347,39 @@ return/termination. Task 1 verifies only the underlying behavior-tree library.
    import and run on Python 3.12. TOPPRA is selected for path time
    parameterization of geometric paths. Using `ParametrizeConstAccel` is required
    for the smoke test limit check (the default `ParametrizeSpline` overshot the
-   test acceleration limit); final timing design continues in Task 3.
+   test acceleration limit); final timing design continues in the motion-planning
+   integration.
 5. **Open3D headless:** `open3d-cpu==0.20.0` selected; points, outlier removal,
    and plane segmentation work headlessly; no GUI required.
 6. **py_trees_ros:** Not importable in the non-admin environment (apt candidate
-   `ros-jazzy-py-trees-ros` exists). `py-trees==2.6.0` verified. Task 8 will use a
-   thin custom ROS bridge unless the ROS package is installed and verified.
+   `ros-jazzy-py-trees-ros` exists). `py-trees==2.6.0` verified. The behavior-tree
+   executive integration will use a thin custom ROS bridge unless the ROS
+   package is installed and verified.
 7. **Rendering backend:** `MUJOCO_GL=egl` rendered genuine RGB and depth in WSL2
    using Mesa `llvmpipe` (software rasterizer). `libOSMesa` is absent. The
    optional interactive GLFW viewer probe timed out under WSLg and was terminated;
    headless offscreen rendering is unaffected. GPU-accelerated rendering was not
-   required/validated in Task 1.
+   required/validated in the current validation.
 8. **CPU-only foundation validation:** `torch==2.6.0+cpu` and
    `torchvision==0.21.0+cpu` installed; Grounding DINO Tiny and SAM 2.1 Hiera Tiny
    ran genuine CPU inference; `torch.cuda.is_available()` was false. CUDA wheel
    specifications exist for future optional GPU profiles but were not installed or
-   validated in Task 1.
+   validated in the current validation.
 9. **Local LLM:** Ollama `0.40.22` installed user-locally (no sudo). Qwen3-4B
    tags (`qwen3:4b`, `4b-instruct`, etc.) were verified available; the compact
    `qwen3:1.7b` was pulled for CPU smoke testing and produced a Pydantic-valid
    symbolic action with `think: false` and `num_gpu: 0`, `size_vram == 0`. Final
-   model choice/tuning is Task 7.
+   model choice and tuning are planned for the local LLM planning integration.
 10. **RViz Franka description:** No dedicated `franka_description` ROS package
     was found in the configured apt cache/installed packages; MoveIt sample
     resources are not adopted (D12). This optional visualization gap does not
-    block Task 1; Task 2 can document a TF/URDF mapping if needed.
+    block the current foundation; the simulation integration can document a
+    TF/URDF mapping if needed.
 11. **No MoveIt 2 / ros2_control:** Deliberately excluded per D12.
 
-## 10. Proposed vs implemented (Task 1)
+## 10. Proposed vs implemented (current release)
 
-| Area | Proposed | Implemented & verified in Task 1 |
+| Area | Proposed | Implemented & verified |
 | --- | --- | --- |
 | ROS packages | 10 packages | 10 buildable scaffolds + compiled v0 interfaces |
 | ROS nodes | 9 functional nodes | None of the 9; only diagnostic `env_probe` |

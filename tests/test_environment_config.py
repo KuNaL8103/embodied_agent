@@ -1,4 +1,4 @@
-"""Unit tests for pure environment configuration helpers (Task 1 scaffolding)."""
+"""Unit tests for pure environment configuration helpers."""
 
 from __future__ import annotations
 

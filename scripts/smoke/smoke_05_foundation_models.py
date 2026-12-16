@@ -350,7 +350,7 @@ def main() -> int:
             "masks": segmentation_details,
             "note": (
                 "Transformers loads the sam2.1-hiera-tiny checkpoint (config architecture Sam2VideoModel) "
-                "through Sam2Model for single-image prompted segmentation; a config/model-type warning "
+                "through Sam2Model for single-image box-conditioned segmentation; a config/model-type warning "
                 "was observed and inference produced valid masks."
             ),
         }

@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_sim</name>
   <version>0.1.0</version>
-  <description>MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, and isolated privileged evaluation interfaces (scaffold only in Task 1).</description>
+  <description>MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, and isolated privileged evaluation interfaces (scaffold; functionality planned).</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 

@@ -1,5 +1,5 @@
 schema_version: 1
-description: Deterministic seed reservations for Task 1 benchmark architecture (no
+description: Deterministic seed reservations for evaluation benchmark architecture (no
   benchmark results executed).
 seed_policy:
   deterministic: true

@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Independent benchmark evaluation, privileged verification, metric computation, experiment runner, and reporting (scaffold only in Task 1).",
+    description="Independent benchmark evaluation, privileged verification, metric computation, experiment runner, and reporting (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

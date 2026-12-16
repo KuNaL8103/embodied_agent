@@ -1,6 +1,6 @@
 """Validation helpers for repository YAML configuration and resource profiles.
 
-These checks validate the Task 1 configuration contract only. Runtime component
+These checks validate the current configuration contract only. Runtime component
 configuration will be extended alongside the corresponding implementation tasks.
 """
 

@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_skills</name>
   <version>0.1.0</version>
-  <description>Geometric grasp synthesis and reusable manipulation skills (scaffold only in Task 1).</description>
+  <description>Geometric grasp synthesis and reusable manipulation skills (scaffold; functionality planned).</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 

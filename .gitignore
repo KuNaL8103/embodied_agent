@@ -52,3 +52,8 @@ secrets/
 *.swo
 .idea/
 .vscode/
+
+# Private development instructions and internal planning (never commit)
+AGENTS.md
+CLAUDE.md
+.development/

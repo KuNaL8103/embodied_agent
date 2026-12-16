@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, and isolated privileged evaluation interfaces (scaffold only in Task 1).",
+    description="MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, and isolated privileged evaluation interfaces (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

@@ -63,7 +63,7 @@ def main() -> int:
         mujoco.mj_forward(model, data)
 
         q_home = np.array(model.key_qpos[0][: model.nq], dtype=float)
-        frame_name = "hand"  # Actual Menagerie body name; ROS TF panda_hand is mapped in Task 2.
+        frame_name = "hand"  # Actual Menagerie body name; ROS TF panda_hand is mapped by the planned ROS 2 integration.
         frame_type = "body"
         position_cost = 1.0
         orientation_cost = 1.0

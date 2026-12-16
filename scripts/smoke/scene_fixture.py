@@ -1,6 +1,6 @@
-"""Synthetic tabletop fixture for Task 1 dependency smoke tests.
+"""Synthetic tabletop fixture for dependency smoke tests.
 
-This is deliberately a minimal fixture (not the Task 2 tabletop environment).
+This is deliberately a minimal fixture (not the production simulation environment).
 It includes the real MuJoCo Menagerie Franka Panda model plus simple colored
 objects and a container so rendering, detection, segmentation and RGB-D
 reconstruction can be exercised on a genuine scene.

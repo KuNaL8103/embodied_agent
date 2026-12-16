@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="RGB-D reconstruction, 3D localization, object tracking, geometric estimation, spatial relationships, and structured scene graphs (scaffold only in Task 1).",
+    description="RGB-D reconstruction, 3D localization, object tracking, geometric estimation, spatial relationships, and structured scene graphs (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

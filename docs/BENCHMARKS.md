@@ -1,9 +1,10 @@
-# Benchmark Architecture — embodied_agent (Task 1 definitions)
+# Benchmark Architecture — embodied_agent
 
-**Status of all benchmarks: NOT RUN.** Task 1 defines the evaluation
-architecture, profiles, disjoint splits, instruction families, metrics
-definitions, and ablations. No benchmark episodes have been executed and no
-benchmark results are reported. No numbers below are measured performance claims.
+**Status of all benchmarks: NOT RUN.** The current foundation defines the
+evaluation architecture, profiles, disjoint splits, instruction families, metric
+definitions, and planned ablations. No benchmark episodes have been executed and
+no benchmark results are reported. No numbers below are measured performance
+claims.
 
 Configuration files:
 
@@ -81,16 +82,16 @@ timeouts are included in denominators.
 All latencies are wall-clock unless explicitly labeled simulation-time. Thermal
 telemetry and memory measurements must be reported with availability/limitations.
 
-## 5. Future ablations (all NOT RUN)
+## 5. Planned ablations (all NOT RUN)
 
-| ID | Ablation | Comparison | Safety/validity constraint |
-| --- | --- | --- | --- |
-| A1 | Open-loop vs closed-loop execution | Same tasks/plans with and without feedback/outcome verification | Low-level safety stays enabled |
-| A2 | Recovery disabled vs recovery enabled | Same seeded episodes with bounded recovery disabled/enabled | Safe termination remains |
-| A3 | Unvalidated vs deterministically validated LLM plans | Structured plans bypassing only semantic validation vs full validation | Never bypass low-level safety; unsafe plans must be rejected before execution |
-| A4 | Perception-derived localization vs privileged oracle localization | Same pipeline using perception vs explicitly labeled privileged oracle poses | Labeled as an oracle experiment for evaluation/diagnostic comparison only; never leak privileged state into autonomous pipeline |
-| A5 | Direct collision-checked interpolation vs sampling-based OMPL planning | Same scenes/goals with direct interpolation (where collision-checked) vs OMPL | Collision safety enforced in both |
-| A6 | Development arrangements vs held-out arrangements | Same system/config evaluated on disjoint dev/held-out seeds | Held-out must not inform tuning |
+| Ablation | Comparison | Safety/validity constraint |
+| --- | --- | --- |
+| Open-loop vs closed-loop execution | Same tasks/plans with and without feedback/outcome verification | Low-level safety stays enabled |
+| Recovery disabled vs recovery enabled | Same seeded episodes with bounded recovery disabled/enabled | Safe termination remains |
+| Unvalidated vs deterministically validated LLM plans | Structured plans bypassing only semantic validation vs full validation | Never bypass low-level safety; unsafe plans must be rejected before execution |
+| Perception-derived localization vs privileged oracle localization | Same pipeline using perception vs explicitly labeled privileged oracle poses | Labeled as an oracle experiment for evaluation/diagnostic comparison only; never leak privileged state into autonomous pipeline |
+| Direct collision-checked interpolation vs sampling-based OMPL planning | Same scenes/goals with direct interpolation (where collision-checked) vs OMPL | Collision safety enforced in both |
+| Development arrangements vs held-out arrangements | Same system/config evaluated on disjoint dev/held-out seeds | Held-out must not inform tuning |
 
 ## 6. Reporting rules
 

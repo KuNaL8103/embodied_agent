@@ -1,4 +1,4 @@
-"""Unit tests for resource-profile definitions and validation (Task 1)."""
+"""Unit tests for resource-profile definitions and validation."""
 
 from __future__ import annotations
 

@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_motion</name>
   <version>0.1.0</version>
-  <description>Kinematics, inverse kinematics, perception-derived planning scene, collision checking, motion planning, trajectory timing, and safety monitoring (scaffold only in Task 1).</description>
+  <description>Kinematics, inverse kinematics, perception-derived planning scene, collision checking, motion planning, trajectory timing, and safety monitoring (scaffold; functionality planned).</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 

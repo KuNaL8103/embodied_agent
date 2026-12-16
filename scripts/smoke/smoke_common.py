@@ -1,4 +1,4 @@
-"""Shared result schema and reporting helpers for Task 1 dependency smoke tests."""
+"""Shared result schema and reporting helpers for dependency smoke tests."""
 
 from __future__ import annotations
 

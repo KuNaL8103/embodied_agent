@@ -1,214 +1,183 @@
-# Development Roadmap — embodied_agent
+# Technical Roadmap — embodied_agent
 
-The project consists of exactly 10 planned development tasks. Task 1 is complete
-and verified; Tasks 2–10 are planned and not yet started in this repository.
+This roadmap describes the project's validated foundation and planned technical
+capabilities. Planned capabilities are not yet implemented; the current release
+is a validated environment, interface, architecture, and dependency foundation.
 
-## Mandatory README maintenance rule
+## Status overview
 
-Every future development task **must update `README.md` before committing and
-pushing** (current status, completed features, stack, architecture, install/build/
-launch/usage commands, repository structure, testing instructions, verified test
-and benchmark results, limitations, roadmap checklist, and diagrams/demos when
-available). Each task commit must include its README updates. Never advertise
-unimplemented functionality.
+| Capability area | Status |
+| --- | --- |
+| Environment, workspace scaffolding, interfaces, and dependency validation | **Validated** |
+| Configurable tabletop simulation and ROS 2 integration | Planned |
+| Kinematics, collision-aware motion planning, and safety monitoring | Planned |
+| Event-driven open-vocabulary perception workers | Planned |
+| 3D scene understanding and spatial reasoning | Planned |
+| Reusable geometric manipulation skills | Planned |
+| Local LLM symbolic planning and deterministic validation | Planned |
+| Reactive behavior-tree executive and autonomous recovery | Planned |
+| Integrated evaluation and quantitative benchmarking | Planned |
+| Release hardening and final documentation | Planned |
 
-## Permanent Git workflow
+## Validated foundation (current release)
 
-- All future development takes place directly on `main`.
-- Every successfully verified task must be committed and pushed directly to
-  `origin/main`; routine development does not require pull requests.
-- `README.md` must be updated after every task (see maintenance rule above).
-- Preserve the existing `dev` branch without deleting it.
-- Never force-push or rewrite history.
-- Task 10 creates the final stable release directly from `main`, without
-  requiring a development-branch merge.
+Implemented and verified in the current repository:
 
-## Task status overview
+- Reproducible CPU-only Ubuntu 24.04 / ROS 2 Jazzy / Python 3.12 environment
+  tooling with pinned dependencies, environment audit, venv/ROS module bridge,
+  and localhost discovery configuration.
+- Ten buildable ROS 2 packages under `src/`, including `embodied_interfaces`
+  with compiled provisional v0 messages, services, and actions.
+- Diagnostic `env_probe` node proving `ros2 run` access to venv-only
+  dependencies and clean ROS 2 pub/sub shutdown.
+- Robot, simulation, perception, and resource-profile configuration with
+  validation tests for `cpu_only`, `gpu_split`, and `gpu_full`.
+- Static AST privileged-boundary checks with isolated positive/negative
+  fixtures preventing autonomous packages from referencing privileged evaluator
+  or simulator state.
+- Evaluation architecture: deterministic disjoint development/held-out seeds,
+  smoke/standard/extended profiles, 11 instruction families, metric definitions,
+  and planned ablation configurations. All benchmark results remain **NOT RUN**.
+- CPU-only dependency and functional validation for ROS 2 integration, MuJoCo +
+  Franka Panda simulation/rendering, Mink IK, OMPL planning, Grounding DINO Tiny
+  + SAM 2.1 Hiera Tiny inference, Open3D reconstruction, local Ollama/Qwen3
+  structured output, py_trees behavior trees, and TOPPRA timing.
+- GitHub Actions CI on `ros:jazzy-ros-base` covering lint/format, unit and
+  architecture tests, ROS interface generation, `colcon build`/`colcon test`,
+  integration tests, and lightweight CPU headless validation.
 
-| Task | Title | Status |
-| --- | --- | --- |
-| 1 | Repository initialization, environment audit, architecture and CI | **COMPLETE (verified)** |
-| 2 | MuJoCo Franka Panda simulation and ROS 2 integration | Planned |
-| 3 | Kinematics, collision-aware motion planning and control | Planned |
-| 4 | Open-vocabulary visual perception | Planned |
-| 5 | 3D scene understanding and spatial reasoning | Planned |
-| 6 | Autonomous geometric manipulation skills | Planned |
-| 7 | Local LLM task reasoning and symbolic planning | Planned |
-| 8 | Behavior tree execution and autonomous recovery | Planned |
-| 9 | Full-system integration and quantitative benchmarking | Planned |
-| 10 | Final hardening, documentation and project release | Planned |
+## Planned capabilities
 
----
+### Configurable tabletop simulation and ROS 2 integration
 
-## Task 1 — Repository initialization, environment audit, architecture and CI
+- **Objective:** Build the MuJoCo tabletop simulation owned by `sim_node`,
+  integrated with ROS 2 Jazzy simulation time, robot/camera interfaces, and TF.
+- **Dependencies:** Validated environment, pinned MuJoCo Menagerie Franka Panda
+  model, `embodied_interfaces`, `embodied_sim`, ROS 2 Jazzy `rclpy`,
+  `rosgraph_msgs`, `sensor_msgs`, `tf2_ros`.
+- **Expected deliverables:** Configurable tabletop scenario; `sim_node` as
+  single actuator owner; `/clock`, `/joint_states`, RGB/depth/camera_info
+  topics; `use_sim_time` behavior; camera intrinsics, extrinsics, and optical
+  frame; mapping of actual MJCF bodies (`link0`, …) to ROS TF frames including
+  `panda_hand_tcp`; joint trajectory and gripper action execution; scenario
+  reset service; privileged evaluation interfaces enabled only in `eval_mode`;
+  headless rendering tests.
+- **Validation requirements:** Deterministic simulation time; 1000+ step
+  stability; aligned `32FC1` metric RGB-D publication; enforced single actuator
+  ownership; verified TF frames; no live-scene weld or teleportation; ROS
+  integration tests; GPU optional.
 
-- **Status:** COMPLETE (verified locally and CI — see completion report/TESTING).
-- **Objective:** Establish and validate the technical foundation: repository
-  hygiene, environment audit, reproducible ROS 2 Jazzy + Python 3.12 virtual
-  environment with venv-dependency proof, 10 package scaffolds, provisional v0
-  interfaces, architecture decisions D1–D12, privileged boundary tests, benchmark
-  architecture, mandatory dependency smoke tests, documentation, and CI.
-- **Dependencies:** Existing empty GitHub repository; Ubuntu 24.04 LTS; ROS 2
-  Jazzy; Python 3.12; network access for pinned assets/models; no GPU required.
-- **Deliverables:**
-  - `scripts/audit_env.sh`, `setup_env.sh`, `env.sh`, `fetch_assets.sh`,
-    `download_models.sh`, `run_tests.sh`, `scripts/smoke/*`
-  - `artifacts/env_audit.json` and `artifacts/task_1/` evidence (gitignored)
-  - `config/*.yaml`, `config/profiles/{cpu_only,gpu_split,gpu_full}.yaml`
-  - `src/embodied_*` (10 packages) with compiled v0 custom interfaces
-  - `tests/` unit, architecture boundary, integration, and fixture tests
-  - `benchmarks/splits.yaml`, profiles, instruction families
-  - `docs/ARCHITECTURE.md`, `SETUP.md`, `INTERFACES.md`, `TESTING.md`,
-    `BENCHMARKS.md`, `TROUBLESHOOTING.md`, `ROADMAP.md`
-  - `README.md`, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md`, `LICENSE`
-  - `.github/workflows/ci.yml` verified green
-- **Acceptance criteria:** A1–A28 satisfied (see completion report and
-  `docs/TESTING.md`); all 9 smoke-test categories pass; CPU-only foundation
-  validated; optional GPU/viewer/RViz checks do not block unless mandatory.
-- **Known limitations delivered:** Functional robotics nodes are not implemented;
-  `py_trees_ros` unavailable without admin; interactive WSLg viewer timed out;
-  GPU acceleration not validated; OMPL 2.0.3 emits shutdown leak diagnostics.
-- **README maintenance:** Completed; Task 1 status, smoke evidence, and docs are
-  reflected in `README.md`.
+### Kinematics, collision-aware motion planning, and safety monitoring
 
-## Task 2 — MuJoCo Franka Panda simulation and ROS 2 integration
+- **Objective:** Provide Mink-based inverse kinematics, an isolated planning
+  model, collision checking, OMPL motion planning, TOPPRA trajectory timing, and
+  safety monitoring.
+- **Dependencies:** Simulation state and interfaces, MuJoCo, Mink, OMPL, TOPPRA,
+  SciPy, `embodied_motion`.
+- **Expected deliverables:** `motion_service_node` debug/test wrapper; IK
+  service; joint path planning service; planning-scene update service; safety
+  monitor and estop services; trajectory execution feedback; tests using only
+  perception-derived planning-scene inputs.
+- **Validation requirements:** Isolated planning never mutates live simulation;
+  collision-aware paths respect joint limits; measured IK errors; validated
+  velocity/acceleration limits; responsive safety stop/cancellation;
+  deterministic seeded tests; no MoveIt 2 or `ros2_control` unless justified.
 
-- **Status:** Planned (not started).
-- **Objective:** Build the real MuJoCo tabletop simulation owned by `sim_node`,
-  ROS 2 Jazzy integration, simulated clock, robot/camera interfaces, and TF.
-- **Dependencies:** Task 1 environment, pinned MuJoCo Menagerie Frank Panda,
-  `embodied_interfaces`, `embodied_sim`, ROS 2 Jazzy `rclpy`, `rosgraph_msgs`,
-  `sensor_msgs`, `tf2_ros`.
-- **Expected deliverables:** Tabletop scenario fixture; `sim_node` single actuator
-  owner; `/clock`, `/joint_states`, RGB/depth/camera_info topics; `use_sim_time`
-  behavior; camera intrinsics/extrinsics/optical frame; TF hierarchy mapping
-  actual MJCF bodies (`link0`, ...) to ROS frames including `panda_hand_tcp`;
-  joint trajectory and gripper action execution; reset scenario service;
-  activation only in eval_mode for privileged interfaces; headless rendering
-  tests.
-- **Acceptance criteria:** Deterministic sim time; 1000+ step stability; real RGB-D
-  publication with aligned 32FC1 metric depth; single actuator ownership enforced;
-  TF frames verified; no weld/teleport cheats; ROS integration tests; GPU optional.
-- **README maintenance:** Required: update status/features/commands/interfaces.
+### Event-driven open-vocabulary perception workers
 
-## Task 3 — Kinematics, collision-aware motion planning and control
-
-- **Status:** Planned (not started).
-- **Objective:** Kinematics/Mink IK, isolated planning model, collision checking,
-  OMPL motion planning, TOPPRA trajectory timing, and safety monitoring.
-- **Dependencies:** Task 2 simulation state and interfaces; MuJoCo, Mink, OMPL,
-  TOPPRA, SciPy, `embodied_motion`.
-- **Expected deliverables:** `motion_service_node` debug/test wrapper; IK service;
-  joint path planning service; planning scene update service; safety monitor and
-  estop services; trajectory execution feedback; tests using perception-only
-  planning scene inputs (no privileged state).
-- **Acceptance criteria:** Isolated planning never mutates live sim; collision-
-  aware paths respect joint limits; measured IK errors; velocity/acceleration
-  limits; safety stop/cancel responsive; deterministic seeded tests; no MoveIt 2
-  or ros2_control unless justified.
-- **README maintenance:** Required.
-
-## Task 4 — Open-vocabulary visual perception
-
-- **Status:** Planned (not started).
-- **Objective:** Event-driven CPU-capable perception with Grounding DINO Tiny and
-  SAM 2.1 Hiera Tiny in isolated inference workers.
-- **Dependencies:** Task 2 camera topics; Task 1 pinned models; Transformers,
-  PyTorch CPU, OpenCV headless, `embodied_perception`.
+- **Objective:** Provide CPU-capable, event-driven perception with Grounding
+  DINO Tiny and SAM 2.1 Hiera Tiny in isolated inference workers.
+- **Dependencies:** Camera topics from simulation integration, pinned models,
+  Transformers, PyTorch CPU, OpenCV headless, `embodied_perception`.
 - **Expected deliverables:** `perception_node`; `/perception/detect` action;
-  inventory + targeted detection; debug image on demand; inference worker
-  isolation/callback groups; resource profiles; model loading/unloading; schema-
-  validated detection outputs.
-- **Acceptance criteria:** Real detections/segmentations with measured latency and
-  memory; no continuous camera-rate inference; no blocking of control/estop;
-  CPU-only profile works; GPU optional; no training/fine-tuning; no ground truth
-  inputs.
-- **README maintenance:** Required.
+  inventory and targeted detection stages; on-demand debug images; inference
+  worker isolation and callback groups; resource-profile-aware model lifecycle;
+  schema-validated detection outputs.
+- **Validation requirements:** Real detections/segmentations with measured
+  latency and memory; no continuous camera-rate inference; no blocking of
+  control, safety, or estop paths; CPU-only profile works; GPU optional; no
+  training/fine-tuning; no ground-truth inputs.
 
-## Task 5 — 3D scene understanding and spatial reasoning
+### 3D scene understanding and spatial reasoning
 
-- **Status:** Planned (not started).
-- **Objective:** RGB-D reconstruction, object localization/tracking, spatial
-  relation inference, and structured scene graphs.
-- **Dependencies:** Tasks 2/4 outputs; Open3D CPU; NumPy; `embodied_scene`.
+- **Objective:** Implement RGB-D reconstruction, object localization and
+  tracking, spatial relation inference, and structured scene graphs.
+- **Dependencies:** Camera and perception outputs, Open3D CPU, NumPy,
+  `embodied_scene`.
 - **Expected deliverables:** `scene_node`; `/scene/update` action;
-  `/scene/graph`; `/scene/markers`; `/scene/get_graph`; object frames from
-  estimated poses; deterministic spatial relations under D9 convention.
-- **Acceptance criteria:** Metric reconstruction; finite poses; tracking; scene
-  graph schema; ambiguity candidate information preserved; no privileged pose
-  leakage; visualization markers; tests.
-- **README maintenance:** Required.
+  `/scene/graph`; `/scene/markers`; `/scene/get_graph`; object frames derived
+  from estimated poses; deterministic spatial relations under the documented
+  robot-base convention.
+- **Validation requirements:** Metric reconstruction; finite poses; tracking;
+  scene-graph schema conformance; ambiguity candidate information preserved; no
+  privileged pose leakage; visualization markers; tests.
 
-## Task 6 — Autonomous geometric manipulation skills
+### Reusable geometric manipulation skills
 
-- **Status:** Planned (not started).
-- **Objective:** Reusable ROS-independent grasp generation and manipulation skills.
-- **Dependencies:** Tasks 2/3/5; `embodied_skills`.
+- **Objective:** Implement geometric grasp generation and reusable,
+  ROS-independent manipulation skills behind a thin ROS action interface.
+- **Dependencies:** Simulation, motion, and scene capabilities;
+  `embodied_skills`.
 - **Expected deliverables:** Geometric grasp synthesis; parameterized reach,
-  grasp, pick, place, push, stack, release, retreat skills; `/skills/execute`
-  action server; skill preconditions/outcome feedback.
-- **Acceptance criteria:** Skills operate through legitimate robot/sensor state;
-  no artificial live-scene attachment/teleportation; collision-aware motions;
-  deterministic tests; measured skill success on fixture scenarios.
-- **README maintenance:** Required.
+  grasp, pick, place, push, stack, release, and retreat skills;
+  `/skills/execute` action server; skill preconditions and outcome feedback.
+- **Validation requirements:** Skills operate from legitimate robot/sensor state;
+  no artificial live-scene attachment or teleportation; collision-aware motions;
+  deterministic tests; measured skill success on controlled scenarios.
 
-## Task 7 — Local LLM task reasoning and symbolic planning
+### Local LLM symbolic planning and deterministic validation
 
-- **Status:** Planned (not started).
-- **Objective:** Local Ollama/Qwen3 structured symbolic planning with deterministic
-  validation, ambiguity handling, and repair.
-- **Dependencies:** Task 5 scene graph; Ollama; Pydantic v2; `embodied_task_planning`.
+- **Objective:** Implement local Ollama/Qwen3 structured symbolic planning with
+  deterministic schema/semantic validation, ambiguity handling, and plan repair.
+- **Dependencies:** Scene graph output, Ollama, Pydantic v2,
+  `embodied_task_planning`.
 - **Expected deliverables:** `task_planner_node`; `/planner/plan_task` action
   (`EXTRACT_QUERIES`, `PLAN`, `REPAIR`); schemas; catalog-only skill validation;
-  deterministic ambiguity rejection/clarification; schema/semantic validation;
-  plan repair; model selection/benchmark refinement (Qwen3-4B family tags verified).
-- **Acceptance criteria:** LLM never emits executable code/raw commands; invalid
-  plans rejected deterministically; ambiguity handled; CPU-only feasible; local
-  endpoint only; latency/memory measured; no cloud/paid APIs.
-- **README maintenance:** Required.
+  deterministic ambiguity rejection or clarification; schema and semantic
+  validation; plan repair; model selection and latency/memory refinement.
+- **Validation requirements:** LLM never emits executable code or raw commands;
+  invalid plans rejected deterministically; ambiguity handled; CPU-only
+  feasibility; local endpoint only; measured latency/memory; no cloud or paid
+  APIs.
 
-## Task 8 — Behavior tree execution and autonomous recovery
+### Reactive behavior-tree executive and autonomous recovery
 
-- **Status:** Planned (not started).
-- **Objective:** Reactive behavior-tree executive with verification, cancellation,
-  and bounded recovery.
-- **Dependencies:** Tasks 3/4/5/6/7; py_trees or verified py_trees_ros bridge;
-  `embodied_executive`.
+- **Objective:** Implement reactive behavior-tree execution with verification,
+  cancellation, and bounded recovery.
+- **Dependencies:** Motion, perception, scene, skill, and planning capabilities;
+  py_trees or a verified `py_trees_ros` bridge; `embodied_executive`.
 - **Expected deliverables:** `executive_node`; `/executive/execute_instruction`
   action; `/executive/status`; behavior-tree supervision; reactive conditions;
   precondition checks; outcome verification; cancellation; bounded retries;
   targeted re-perception; alternative grasps; motion replanning; high-level plan
   repair; safe termination; optional `/bt/snapshot`.
-- **Acceptance criteria:** Reactive recovery tested deterministically; criteria
-  from Task 1 D8; no blocking inference; bounded runtime; no fake success.
-- **README maintenance:** Required.
+- **Validation requirements:** Reactive recovery verified deterministically; no
+  blocking inference in control/safety paths; bounded runtime; no fabricated
+  success conditions.
 
-## Task 9 — Full-system integration and quantitative benchmarking
+### Integrated evaluation and quantitative benchmarking
 
-- **Status:** Planned (not started).
-- **Objective:** Integrate full pipeline and execute defined benchmark protocol.
-- **Dependencies:** Tasks 2–8; benchmark splits/profiles/families from Task 1;
-  `embodied_eval`.
-- **Expected deliverables:** `eval_node` (eval_mode only); privileged evaluator
-  separated from autonomous paths; experiment runner; metrics computation;
-  reporting; executed smoke/standard/extended benchmark results where feasible.
-- **Acceptance criteria:** Disjoint development/held-out seeds respected; all
-  metrics defined with denominators/units; results report sample size, failures,
-  timeouts, configurations; ablations A1–A6 where feasible; no fabricated
-  metrics; GPU/thermal safety respected.
-- **README maintenance:** Required.
+- **Objective:** Integrate the complete pipeline and execute the defined
+  evaluation protocol with a separated evaluator.
+- **Dependencies:** All functional capabilities; benchmark splits, profiles,
+  families, and metrics from the current foundation; `embodied_eval`.
+- **Expected deliverables:** `eval_node` available only in `eval_mode`;
+  privileged evaluator separated from autonomous paths; experiment runner;
+  metric computation; reporting; executed smoke/standard/extended benchmark
+  results where hardware-feasible.
+- **Validation requirements:** Disjoint development/held-out seeds respected;
+  all metrics reported with denominators/units; sample sizes, failures,
+  timeouts, and configurations recorded; planned ablations executed where
+  feasible; no fabricated metrics; GPU/thermal safety respected.
 
-## Task 10 — Final hardening, documentation and project release
+### Release hardening and final documentation
 
-- **Status:** Planned (not started).
-- **Objective:** Final hardening, complete docs, reproducibility audit, and
-  create the final stable release directly from `main` (no development-branch
-  merge required).
-- **Dependencies:** Tasks 1–9; all CI checks green on `main`.
-- **Expected deliverables:** Final documentation/README, security/hygiene audit,
-  packaging/release notes, verified final release on `main`, final evidence
-  report.
-- **Acceptance criteria:** All tests/benchmarks reproducible; no secrets/weights/
-  build artifacts committed; clean working tree; release created directly from
-  `main` without history rewrite/force-push; README maintenance complete.
-- **README maintenance:** Required.
+- **Objective:** Finalize reproducibility audits, packaging, documentation, and
+  a stable release.
+- **Dependencies:** All validated capabilities; CI green on `main`.
+- **Expected deliverables:** Final documentation and README, security/hygiene
+  audit, packaging/release notes, verified final release on `main`, and final
+  evidence report.
+- **Validation requirements:** Reproducible tests/benchmarks; no secrets,
+  weights, or build artifacts committed; clean working tree; release without
+  history rewrite or force-push; documentation complete.

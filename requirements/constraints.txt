@@ -1,4 +1,4 @@
-# Verified transitive constraints for the Task 1 CPU environment.
+# Verified transitive constraints for the validated CPU environment.
 huggingface-hub==0.36.2
 tokenizers==0.22.2
 safetensors==0.8.0

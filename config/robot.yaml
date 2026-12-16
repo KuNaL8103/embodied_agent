@@ -4,7 +4,7 @@ robot:
   menagerie_commit: c78175e250ba36b0c131b8886bdce64eb77bb22a
   model_path: assets/external/mujoco_menagerie/franka_emika_panda/panda.xml
   # Planned ROS TF frame names. Menagerie MJCF bodies are link0..link7/hand;
-  # Task 2 maps them to the documented ROS TF hierarchy.
+  # The planned ROS 2 integration maps them to the documented TF hierarchy.
   base_frame: panda_link0
   tcp_frame: panda_hand_tcp
   joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]

@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_task_planning</name>
   <version>0.1.0</version>
-  <description>Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold only in Task 1).</description>
+  <description>Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold; functionality planned).</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 

@@ -1,4 +1,4 @@
-"""ROS 2 environment diagnostic node used by the Task 1 dependency smoke test.
+"""ROS 2 environment diagnostic node used by the dependency smoke test.
 
 This is an environment/installation probe, not a robotics capability node. It
 verifies rclpy initialization, publisher/subscriber communication, clean

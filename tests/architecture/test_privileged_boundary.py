@@ -1,4 +1,4 @@
-"""Architecture boundary tests for privileged simulator/evaluator state (Task 1).
+"""Architecture boundary tests for privileged simulator/evaluator state.
 
 These are static AST checks only. Runtime ROS graph audits are deferred to later
 tasks that introduce live nodes and privileged evaluation interfaces.

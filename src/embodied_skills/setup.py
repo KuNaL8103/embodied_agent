@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Geometric grasp synthesis and reusable manipulation skills (scaffold only in Task 1).",
+    description="Geometric grasp synthesis and reusable manipulation skills (scaffold; functionality planned).",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

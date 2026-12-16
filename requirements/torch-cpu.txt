@@ -1,4 +1,4 @@
-# CPU-only PyTorch build (validated foundation profile in Task 1).
+# CPU-only PyTorch build (validated foundation profile).
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.6.0+cpu
 torchvision==0.21.0+cpu

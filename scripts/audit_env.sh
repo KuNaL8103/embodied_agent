@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Environment audit for embodied_agent (Task 1).
+# Environment audit for embodied_agent.
 # Writes machine-readable results to artifacts/env_audit.json and a text
-# summary to artifacts/task_1/env_audit_summary.txt.
+# summary under the artifacts directory.
 # The audit is read-only with respect to the operating system and ROS install.
 set -uo pipefail
 

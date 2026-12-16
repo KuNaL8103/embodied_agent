@@ -1,3 +1,3 @@
-"""Geometric grasp synthesis and reusable manipulation skills (scaffold only in Task 1)."""
+"""Geometric grasp synthesis and reusable manipulation skills (scaffold; functionality planned)."""
 
 __version__ = "0.1.0"

@@ -1,4 +1,4 @@
-"""Static AST checker enforcing the Task 1 privileged-state boundary (D7).
+"""Static AST checker enforcing the privileged-state boundary (D7).
 
 Scope: autonomous packages must not import privileged simulator/evaluator modules or
 reference privileged ground-truth object state and evaluation-only interfaces.

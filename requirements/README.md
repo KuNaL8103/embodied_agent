@@ -1,6 +1,6 @@
 # Python dependency specifications
 
-- `base.txt`: pinned runtime libraries verified for Task 1 (robotics, perception, geometry, planning, local LLM schema, behavior trees, analysis).
+- `base.txt`: pinned runtime libraries verified for Ubuntu 24.04 / Python 3.12 / ROS 2 Jazzy (robotics, perception, geometry, planning, local LLM schema, behavior trees, analysis).
 - `torch-cpu.txt`: CPU-only PyTorch wheel from the official PyTorch CPU index (validated profile).
 - `torch-cu124.txt`: optional CUDA 12.4 PyTorch wheel for future GPU profile validation.
 - `dev.txt`: pinned `pytest` and `ruff`.

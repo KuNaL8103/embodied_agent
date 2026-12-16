@@ -1,4 +1,4 @@
-"""Unit tests for repository YAML configuration validation (Task 1)."""
+"""Unit tests for repository YAML configuration validation."""
 
 from __future__ import annotations
 

@@ -150,6 +150,18 @@ from **potential issues** for future tasks.
   inference timeout, explicit model unload, and terminates any server it spawned.
   The service was stopped after Task 1 tests.
 
+### A16. `open3d-cpu` import needs `libEGL.so.1` in minimal containers
+
+- **Symptom:** first GitHub Actions run on `ros:jazzy-ros-base` failed during
+  dependency verification with `ImportError: libEGL.so.1: cannot open shared
+  object file` when importing `open3d`.
+- **Root cause:** the `open3d-cpu` wheel links `libEGL.so.1`, `libGL.so.1`, and
+  X/udev/usb runtime libraries even for headless CPU geometry; minimal ROS base
+  images do not include those system libraries.
+- **Resolution:** CI installs `libegl1`, `libgl1`, `libx11-6`, `libudev1`, and
+  `libusb-1.0-0` as OS prerequisites. Local Ubuntu desktop/WSL already had them;
+  no Python package change was needed.
+
 ## B. Potential issues for future tasks
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on

@@ -9,7 +9,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 os.environ["ROS_DOMAIN_ID"] = "77"
+
+# Keep unit-test collection independent of a built ROS workspace and optional
+# integration dependencies; integration suites are skipped until these exist.
+pytest.importorskip("rclpy")
+pytest.importorskip("control_msgs.action")
+pytest.importorskip("embodied_interfaces.srv")
 
 import numpy as np
 import rclpy

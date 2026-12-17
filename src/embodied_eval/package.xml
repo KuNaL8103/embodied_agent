@@ -3,12 +3,14 @@
 <package format="3">
   <name>embodied_eval</name>
   <version>0.1.0</version>
-  <description>Independent benchmark evaluation, privileged verification, metric computation, experiment runner, and reporting (scaffold; functionality planned).</description>
+  <description>Independent benchmark evaluation utilities: scenario/state hashing, versioned JSONL trace recording, deterministic seed identities, and evaluator-side ground-truth service client.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

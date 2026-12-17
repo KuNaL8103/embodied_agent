@@ -1,0 +1,25 @@
+name: object_library_showcase
+description: One instance of each procedural library category in a wide tabletop workspace.
+workspace:
+  x: [0.24, 0.74]
+  y: [-0.40, 0.40]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.24, max_radius_m: 0.80}
+placement: {max_attempts: 3000, clearance_m: 0.012}
+objects:
+  - {category: cube, count: 1, color: red, size_m: [0.045, 0.045, 0.045]}
+  - {category: rectangular_block, count: 1, color: green, size_m: [0.07, 0.04, 0.035]}
+  - {category: cylinder, count: 1, color: blue, radius_m: 0.024, height_m: 0.075}
+  - {category: apple, count: 1, color: red, radius_m: 0.033}
+  - {category: orange, count: 1, color: orange, radius_m: 0.035}
+  - {category: elongated_fruit, count: 1, color: yellow, radius_m: 0.022, half_length_m: 0.040}
+  - {category: cup, count: 1, color: white, outer_radius_m: 0.04, height_m: 0.08}
+  - {category: irregular_composite, count: 1, color: purple, scale_m: 0.04}
+containers:
+  - {category: container, position_m: [0.61, -0.27], outer_size_m: [0.15, 0.15, 0.075], color: blue}
+trays:
+  - {category: tray, position_m: [0.61, 0.27], outer_size_m: [0.18, 0.14, 0.022], color: light_gray}
+obstacles:
+  - {position_m: [0.50, 0.0], size_m: [0.06, 0.06, 0.10], color: dark_gray}
+camera: {randomize: true, position_jitter_m: 0.04, target_jitter_m: 0.03}
+lighting: {randomize: true, intensity_jitter: 0.15}

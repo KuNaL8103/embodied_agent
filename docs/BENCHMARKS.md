@@ -1,10 +1,11 @@
 # Benchmark Architecture — embodied_agent
 
-**Status of all benchmarks: NOT RUN.** The current foundation defines the
-evaluation architecture, profiles, disjoint splits, instruction families, metric
-definitions, and planned ablations. No benchmark episodes have been executed and
-no benchmark results are reported. No numbers below are measured performance
-claims.
+**Status of all benchmarks: NOT RUN.** The repository defines the evaluation
+architecture, profiles, disjoint splits, instruction families, metric
+definitions, and planned ablations, and implements simulation/evaluation trace
+utilities. No benchmark episodes have been executed and no benchmark results are
+reported. Simulation component measurements are reported separately in
+[TESTING.md](TESTING.md) and the README; they are not benchmark results.
 
 Configuration files:
 
@@ -102,3 +103,23 @@ telemetry and memory measurements must be reported with availability/limitations
   profile, hardware, and actual configuration.
 - Reference implementation cannot use privileged simulator state for autonomous
   perception/planning/execution; evaluator access is separated (D7).
+
+
+## 7. Simulation component measurements (not benchmark results)
+
+The simulation integration includes locally measured component metrics
+(physics throughput, real-time factor, control jitter, offscreen rendering
+latency, camera publication rate/observation age, trajectory tracking,
+gripper response, cancellation/e-stop latency, and controlled contact-physics
+fixture outcomes). These are documented in [TESTING.md](TESTING.md) Section 5
+and in the repository README. They are not autonomous task benchmark results:
+perception, scene understanding, LLM planning, skills, executive, and the full
+benchmark runner remain planned, and all benchmark profiles/metrics above
+remain **NOT RUN**.
+
+Independent evaluation tooling added alongside simulation includes canonical
+scenario/configuration/physical-state hashing, scenario/episode identities,
+versioned JSONL trace recording (`embodied_eval.trace`), interruption-safe
+per-episode evidence preservation under `artifacts/simulation/`, resumable
+bounded-batch recording support, and an evaluator-side client for the
+eval-mode-gated `/sim_eval/get_ground_truth` service.

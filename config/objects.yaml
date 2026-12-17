@@ -1,0 +1,95 @@
+schema_version: 1
+description: Procedural tabletop object library for MuJoCo simulation scenes.
+defaults:
+  density_kg_m3: 500.0
+  friction: [0.8, 0.005, 0.0001]
+  solref: [0.004, 1.0]
+  solimp: [0.9, 0.95, 0.001]
+  margin_m: 0.0
+colors:
+  red: [0.85, 0.10, 0.10, 1.0]
+  blue: [0.10, 0.25, 0.85, 1.0]
+  green: [0.10, 0.65, 0.20, 1.0]
+  yellow: [0.90, 0.80, 0.10, 1.0]
+  orange: [0.95, 0.45, 0.05, 1.0]
+  purple: [0.50, 0.20, 0.70, 1.0]
+  cyan: [0.10, 0.70, 0.75, 1.0]
+  pink: [0.90, 0.45, 0.65, 1.0]
+  brown: [0.50, 0.30, 0.15, 1.0]
+  white: [0.90, 0.90, 0.90, 1.0]
+  dark_gray: [0.25, 0.25, 0.28, 1.0]
+  light_gray: [0.65, 0.65, 0.68, 1.0]
+  table_wood: [0.52, 0.38, 0.26, 1.0]
+categories:
+  cube:
+    kind: box
+    edge_m: [0.040, 0.060]
+    density_kg_m3: 500.0
+    color_palette: [red, blue, green, yellow, orange, purple, cyan]
+  rectangular_block:
+    kind: box
+    length_m: [0.060, 0.090]
+    width_m: [0.030, 0.050]
+    height_m: [0.030, 0.050]
+    density_kg_m3: 500.0
+    color_palette: [red, blue, green, yellow, orange, brown]
+  cylinder:
+    kind: cylinder
+    radius_m: [0.020, 0.030]
+    height_m: [0.060, 0.090]
+    density_kg_m3: 500.0
+    color_palette: [red, blue, green, yellow, purple, cyan]
+  apple:
+    kind: sphere
+    radius_m: [0.030, 0.038]
+    density_kg_m3: 600.0
+    color_palette: [red, green, yellow]
+  orange:
+    kind: sphere
+    radius_m: [0.032, 0.040]
+    density_kg_m3: 600.0
+    color_palette: [orange]
+  elongated_fruit:
+    kind: capsule
+    radius_m: [0.020, 0.025]
+    half_length_m: [0.035, 0.050]
+    density_kg_m3: 600.0
+    color_palette: [yellow, green, orange]
+  cup:
+    kind: hollow_cup
+    outer_radius_m: [0.035, 0.045]
+    height_m: [0.070, 0.095]
+    wall_thickness_m: 0.006
+    density_kg_m3: 600.0
+    color_palette: [white, blue, red, yellow]
+  irregular_composite:
+    kind: composite
+    scale_m: [0.035, 0.050]
+    density_kg_m3: 500.0
+    color_palette: [purple, cyan, orange, green]
+  container:
+    kind: open_box
+    width_m: [0.16, 0.24]
+    depth_m: [0.16, 0.24]
+    height_m: [0.070, 0.095]
+    wall_thickness_m: 0.008
+    density_kg_m3: 550.0
+    color_palette: [blue, green, red, light_gray]
+  tray:
+    kind: tray
+    width_m: [0.20, 0.28]
+    depth_m: [0.14, 0.20]
+    height_m: [0.018, 0.025]
+    wall_thickness_m: 0.006
+    density_kg_m3: 550.0
+    color_palette: [light_gray, blue, white]
+  obstacle:
+    kind: obstacle
+    width_m: [0.05, 0.10]
+    depth_m: [0.05, 0.10]
+    height_m: [0.06, 0.14]
+    density_kg_m3: 700.0
+    color_palette: [dark_gray, brown]
+  target_region:
+    kind: visual_region
+    color_palette: [green, blue, yellow]

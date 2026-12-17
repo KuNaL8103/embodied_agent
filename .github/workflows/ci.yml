@@ -81,14 +81,20 @@ jobs:
           source scripts/env.sh
           colcon test-result --verbose
 
-      - name: ROS 2 integration tests (interfaces + venv-only dependency via ros2 run)
+      - name: ROS 2 integration tests (non-rendering simulation and interface checks)
         shell: bash
         run: |
           source scripts/env.sh
-          pytest -m integration tests
+          pytest -m "integration and not render" tests
 
       - name: Fetch pinned MuJoCo Menagerie assets
         run: ./scripts/fetch_assets.sh
+
+      - name: Headless simulation-core tests (non-rendering)
+        shell: bash
+        run: |
+          source scripts/env.sh
+          pytest -m "sim and not render" tests
 
       - name: Lightweight headless MuJoCo/Mink smoke test
         shell: bash

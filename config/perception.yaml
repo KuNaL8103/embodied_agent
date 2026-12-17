@@ -28,7 +28,7 @@ perception:
     optical_frame: camera_color_optical_frame
     invalid_depth_handling: filter_nonfinite_and_nonpositive
     depth_aligned_with_color: true
-    optional_noise_model: future_task_2
+    optional_noise_model: supported_in_simulation_camera
 
   outputs:
     scene_graph_topic: /scene/graph

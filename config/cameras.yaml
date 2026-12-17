@@ -1,0 +1,20 @@
+cameras:
+  external_rgbd:
+    camera_name: tabletop_camera
+    frame_id: camera_link
+    optical_frame_id: camera_color_optical_frame
+    parent_frame: world
+    position_m: [1.15, -0.48, 0.88]
+    target_m: [0.46, 0.0, 0.30]
+    up_m: [0.0, 0.0, 1.0]
+    fovy_deg: 45.0
+    resolution: [640, 480]
+    near_m: 0.01
+    far_m: 80.0
+    max_range_m: 5.0
+    rate_hz: 1.0
+    depth:
+      noise_std_m: 0.0
+      dropout_probability: 0.0
+      seed_offset: 0
+  default_camera: external_rgbd

@@ -1,9 +1,9 @@
 # Testing and Validation — embodied_agent
 
-The current foundation has been validated with locally executed commands and
-genuine dependency and functional validation. Functional autonomous manipulation
-is not yet implemented; the benchmark suite and GPU-accelerated profiles remain
-**NOT RUN**.
+The repository has verified simulation/ROS 2 integration locally and in
+CPU-only CI. Autonomous manipulation, perception nodes, scene graph, planning
+services, LLM planner, executive, and benchmark execution are **not yet
+implemented**; all benchmark results remain **NOT RUN**.
 
 ## 1. Test categories and pytest markers
 
@@ -11,14 +11,15 @@ Configured in `pyproject.toml` (`--strict-markers`):
 
 | Marker | Meaning | Current contents |
 | --- | --- | --- |
-| `unit` | Fast CPU tests without models/display | Python helpers, config/profile validation, package metadata, smoke reporting, repo structure, plus architecture-marked tests |
-| `architecture` | Privileged-state boundary checks | AST checker positive/negative cases + scan of six autonomous packages |
-| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | `tests/test_ros_integration.py` (interface generation + venv dependency via `ros2 run env_probe`) |
-| `sim` | Headless simulation/robotics tests | Reserved for future simulation integration; current simulation validation lives in `scripts/smoke/smoke_02…04,06` |
-| `models` | Real pretrained-model inference | Reserved for future perception integration; current model validation is `scripts/smoke/smoke_05_foundation_models.py` (and local LLM smoke 07) |
-| `gpu` | Opt-in GPU tests | None implemented in the current baseline; `--include-gpu` reports NOT RUN if no tests exist |
+| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, plus architecture-marked tests |
+| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks |
+| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`) |
+| `sim` | Headless simulation tests | Simulation core (model, stability, motion, gripper, safety, reset/replay, TF), physics-validation fixture smoke, RGB-D calibration (also `render`) |
+| `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety; requires headless EGL |
+| `models` | Real pretrained-model inference | Reserved for perception integration; current validation is `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07 |
+| `gpu` | Opt-in GPU tests | None implemented in the current baseline; opt-in only |
 | `slow` | Prolonged tests (opt-in) | None in the current baseline |
-| `mock` | Tests using mocks/fakes | Marker registered; not needed in the current baseline |
+| `mock` | Tests using mocks/fakes | Rendering-worker queue unit test uses a fake renderer |
 
 ## 2. Commands
 
@@ -29,9 +30,12 @@ source scripts/env.sh
 ruff check .
 ruff format --check .
 
-# Root tests (run after colcon build for integration tests)
+# Root suites (run after colcon build where ROS actions/services are launched)
 pytest -m unit tests
 pytest -m architecture tests/architecture
+pytest -m "sim and not render" tests
+pytest -m render tests
+pytest -m "integration and not render" tests
 pytest -m integration tests
 
 # ROS 2 packages and interfaces
@@ -46,96 +50,166 @@ colcon test-result --verbose
 ./scripts/run_tests.sh --tier sim
 ./scripts/run_tests.sh --tier models
 ./scripts/run_tests.sh --tier all
+
+# Simulation validation tooling (local evidence under gitignored artifacts/)
+python3 scripts/measure_sim_performance.py
+python3 scripts/generate_simulation_demos.py
+python3 scripts/validate_grasp_physics.py --category cube --seeds 1001,1002,1003,1004,1005 \
+  --mode direct --attempt-type calibration --batch-size 5
+python3 scripts/validate_grasp_physics.py --category cube --start 1021 --count 20 \
+  --mode ros --attempt-type final --batch-size 5 --rtf 1.0
 ```
 
-## 3. Test tiers and where they run
+`scripts/validate_grasp_physics.py` in ROS mode launches `sim_node` with
+`eval_mode:=true` itself unless `--attach` is passed; it runs at most five
+episodes per batch by default, writes each episode immediately, and supports
+`--run-id`/`--resume` to continue interrupted runs without overwriting evidence.
+
+## 3. Test tiers and CI coverage
 
 | Tier / check | GitHub Actions CI | Local validation | Requirements |
 | --- | --- | --- | --- |
 | Ruff check + format check | Yes | Yes | Project venv |
 | Unit tests (`pytest -m unit`) | Yes | Yes | Project venv |
-| Architecture boundary checks (`pytest -m architecture`) | Yes (also included in unit) | Yes | Project venv |
+| Architecture checks (`pytest -m architecture`) | Yes (also in unit) | Yes | Project venv |
 | ROS interface generation + 10-package `colcon build` | Yes | Yes | ROS 2 Jazzy, project venv |
 | `colcon test` + `colcon test-result` | Yes | Yes | ROS 2 Jazzy, built workspace |
-| ROS integration pytest (`pytest -m integration`) | Yes | Yes | Built workspace, sourced `env.sh` |
+| Non-rendering integration tests (`-m "integration and not render"`) | Yes | Yes | Built workspace, `env.sh`; launches `sim_node` with camera_rate=0 |
+| Headless non-rendering simulation tests (`-m "sim and not render"`) | Yes | Yes | Menagerie assets fetch, MuJoCo; no display/EGL context created |
+| Rendering/calibration/ROS RGB-D tests (`-m render`) | No (keeps CI lightweight; requires EGL runtime) | Yes | Assets, EGL (`llvmpipe` locally), PIL/NumPy |
 | Headless Mink IK smoke (03) | Yes | Yes | Menagerie assets fetch, no display |
-| OMPL / py_trees / time-param smoke (04, 08, 09) | Yes | Yes | Project venv (no assets/models) |
-| MuJoCo RGB-D render smoke (02) | No (keeps CI lightweight; needs EGL) | Yes | Assets, EGL |
-| Open3D RGB-D reconstruction smoke (06) | No (uses rendering) | Yes | Assets, EGL, Open3D |
+| OMPL / py_trees / time-param smoke (04, 08, 09) | Yes | Yes | Project venv |
+| MuJoCo RGB-D render smoke (02) | No | Yes | Assets, EGL |
+| Open3D RGB-D reconstruction smoke (06) | No | Yes | Assets, EGL, Open3D |
 | Real HF models smoke (05) | No (no model weight downloads in CI) | Yes | Pinned HF snapshots, CPU PyTorch, ~2.5 GiB peak RSS |
-| Ollama local LLM smoke (07) | No (no Ollama/model download in CI) | Yes | User-local Ollama server + `qwen3:1.7b` |
+| Ollama local LLM smoke (07) | No | Yes | User-local Ollama server + `qwen3:1.7b` |
+| Contact-physics validation fixture (direct and ROS) | Fixture smoke only via non-rendering sim tests | Full calibration/final runs locally | Assets, MuJoCo, Mink, `sim_node` |
 | GPU tests | No | NOT RUN (optional) | GPU + CUDA wheels + telemetry |
 
 CI workflow: `.github/workflows/ci.yml` on official `ros:jazzy-ros-base`
 container, `ubuntu-24.04` runner, CPU-only, 45-minute timeout, no secrets, no
-model weight downloads. It triggers on pushes to `main` and pull requests. It
-installs OS prerequisites inside the container, runs
-`scripts/setup_env.sh`, lint/format, unit + architecture tests, `colcon build`,
-`colcon test`, `colcon test-result --verbose`, integration tests, pinned asset
-fetch, and lightweight headless smoke tests 03/04/08/09.
-
-**Validated CI runs:** GitHub Actions workflow runs pass all steps:
-[49884107502](https://github.com/KuNaL8103/embodied_agent/actions/runs/49884107502)
-on `main` (2m11s) and earlier validation runs
-[49868117667](https://github.com/KuNaL8103/embodied_agent/actions/runs/49868117667)
-(3m44s) and
-[49869050229](https://github.com/KuNaL8103/embodied_agent/actions/runs/49869050229)
-(5m49s) passed container prerequisites, `setup_env.sh` venv/pip bootstrap, Ruff
-check/format, unit tests, architecture checks, colcon build + interface
-generation, colcon tests + test-result report, ROS integration tests, pinned
-asset fetch, and headless Mink/OMPL/py_trees/TOPPRA validation. CI triggers on
-pushes to `main` and pull requests.
+model weight downloads. It runs `scripts/setup_env.sh`, lint/format, unit and
+architecture tests, `colcon build`, `colcon test`, `colcon test-result`,
+non-rendering integration tests, pinned asset fetch, headless non-rendering
+simulation tests, and lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote
+CI status for the current commit is verified on `main` before reporting
+completion.
 
 ## 4. Verified local results
 
 | Check | Result | Details |
 | --- | --- | --- |
 | `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7) |
-| `ruff format --check .` | PASS | All files formatted (Ruff 0.17.7) |
-| `pytest -m unit tests` | PASS | **79 passed**, 2 deselected (`tests/test_environment_config.py`, `test_config_validation.py`, `test_resource_profiles.py`, `test_package_metadata.py`, `test_smoke_reporting.py`, `test_repository_structure.py`, and architecture tests marked unit) |
-| `pytest -m architecture tests/architecture` | PASS | **10 passed** (repository scan + positive/negative fixtures/cases) |
-| `pytest -m integration tests` | PASS | **2 passed** (ROS env + generated interfaces; `ros2 run env_probe` venv dependency proof) |
-| `colcon build --symlink-install` | PASS | **10 packages finished**; `embodied_interfaces` generated via `rosidl`; built after sourcing `scripts/env.sh` |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** per `colcon test-result` (interface generation test + 9 package scaffold test suites) |
-| `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; imports verified; no global installs |
-| Environment audit | PASS | `artifacts/env_audit.json`; WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS Jazzy, Ollama 0.40.22 with `qwen3:1.7b` detected |
+| `ruff format --check .` | PASS | All files formatted |
+| `pytest -m unit tests` | PASS | **130 passed** |
+| `pytest -m architecture tests/architecture` | PASS | **15 passed** (privileged boundary fixtures/checks + runtime/actuator/import/fixture isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **12 passed** |
+| `pytest -m render tests` | PASS | **7 passed** (local EGL; includes camera calibration and ROS RGB-D publication) |
+| `pytest -m sim tests` | PASS | **17 passed** (includes render subset) |
+| `pytest -m "integration and not render" tests` | PASS | **9 passed** (2 foundation ROS tests + 5 non-render `sim_node` tests + 2 eval-mode tests) |
+| `pytest -m integration tests` | PASS | **11 passed** (local EGL for 2 rendering integration tests) |
+| `colcon build --symlink-install` | PASS | **10 packages finished**; configuration/scenario/launch/RViz data installed |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
+| Full root pytest (`pytest tests`, collected once) | PASS | **158 passed** locally (includes render/EGL tests) |
+| `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
+| Environment audit | PASS | WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS Jazzy, NumPy 1.26.4, EGL headless rendering, CPU thermal telemetry unavailable |
 
-Detail: `colcon test-result` reports 22 test entries = 1 CTest entry wrapping the
-interface pytest run + 3 interface test functions + 9 Python package test files
-× 2 tests each = 22. Direct root `pytest` without `-m` runs 81 tests (79 unit +
-2 integration): **81 passed**. No failures/errors/skips were present.
+Do not sum overlapping selections (architecture tests are also part of `unit`;
+`render` tests are also part of `sim` and `integration`) to produce a larger
+total. `pytest tests` (no marker filter) runs all non-overlapping collected tests
+once; see the local final run log in the completion report/artifacts.
 
-## 5. Dependency compatibility and functional validation results
+## 5. Simulation, calibration, and validation results
 
-Evidence is written under the local gitignored `artifacts/` tree (subfolders
-named below); an aggregated summary is also produced there.
+### RGB-D geometric calibration
 
-| # | Validation | Dependency / backend | Status | Actual result summary | Runtime | Evidence (local) |
+Measured with the real configured camera (`640x480`, `fovy=45°`) and the
+calibration board scene; evidence:
+`artifacts/simulation/measurements/camera_calibration.json`.
+
+| Metric | Measured |
+| --- | --- |
+| Intrinsics | `fx=fy=579.4112549695428`, `cx=319.5`, `cy=239.5` |
+| Max analytical calibration error (configured geometry/TF) | `2.12e-13 mm` |
+| Max rendered depth error at pixel centers | `0.000124 mm` |
+| Max pixel quantization error | `1.504 mm` |
+| Max total noise-free back-projection error | **`1.504 mm`** (target ≤ 2 mm) |
+| RGB–depth marker alignment | 1716 sampled marker pixels all back-project inside known 6×6×5 cm box bounds |
+| Metric depth semantics | Rendered plane at 0.99 m has constant z-depth ≈ 0.990 m; background beyond 5 m maps to invalid 0.0 |
+
+### Controlled contact-physics validation
+
+Frozen thresholds (`config/validation.yaml`, config hash recorded in
+`artifacts/simulation/grasp_validation/thresholds_frozen.json`): minimum actual
+lift 0.10 m (commanded 0.15 m), hold 1.0 s sim, max object–gripper relative
+displacement 0.02 m, ≥1 gripper–object contact with summed normal force ≥0.5 N,
+nominal safety throughout, arm final error ≤0.03 rad, post-episode reset.
+
+| Run | Seeds | Mode | Attempts | Successes | Rate | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | ROS 2 + Python integration | ROS 2 Jazzy, `rclpy`, venv bridge, CPU | **PASS** | 10 packages listed; 3 custom interfaces shown; `ros2 run embodied_bringup env_probe` succeeded in 2.040 s wall; pydantic 2.14.4 imported from `.venv` while node interpreter was `/usr/bin/python3` (shebang `#!/usr/bin/python3`); rclpy from `/opt/ros/jazzy`; clean shutdown; NumPy 1.26.4 apt | 8.643 s | `ros_integration/` |
-| 2 | MuJoCo + Franka Panda | MuJoCo 4.0.1, Menagerie commit `c78175e…`, CPU physics + EGL (`llvmpipe`) | **PASS** | Model loaded (13 joints incl. 7 arm + 2 fingers + 4 free objects, 8 actuators); 1000 steps → t=2.000 s finite, 28,009 steps/s; RGB 640x480 uint8 avg 182.70 ms; depth float32 metric avg 27.01 ms; depth 0.667–76.076 m; colored fixture objects visible; peak RSS 491.28 MiB; optional GLFW viewer probe FAIL (20 s timeout, terminated) | 32.213 s | `sim/` |
-| 3 | Mink IK | Mink 1.4.0, MuJoCo 4.0.1, `daqp`, frame `hand`, CPU | **PASS** | Offset reachable target reached in 2 iterations (9.80 ms): position error 0.2701 mm, orientation error 5.976e-5 rad; all joints within limits; finite | 4.111 s | `mink/` |
-| 4 | OMPL motion planning | Official OMPL 2.0.3 wheel, RRT-Connect, 7-DOF, CPU | **PASS** | Path found in 2.92 ms with 7 states, length 2.581 rad; 164 validity-checker calls; explicit invalid obstacle midpoint rejected; 126 interpolated segment samples checked, 0 invalid; endpoints match; bounds respected | 0.031 s | `ompl/` |
-| 5 | Foundation-model inference | Transformers 4.57.6, Grounding DINO Tiny rev `a2bb814d…`, SAM 2.1 Hiera Tiny rev `de431c40…`, torch 2.6.0+cpu, CPU only | **PASS** | 5 deduplicated detections (blue container 0.872, red cube 0.796, yellow block 0.685, green block 0.684, table 0.673); DINO load 1.79 s, inference 42.55 s; SAM 2.1 load 0.33 s, inference 16.65 s; all 5 masks non-empty and aligned (mask areas 16155, 1987, 1934, 2840, 104812 px); sequential load/release; peak RSS 2470.05 MiB; CPU-only (`cuda.is_available=False`) | 84.778 s | `perception/` |
-| 6 | Open3D RGB-D reconstruction | `open3d-cpu` 0.20.0, CPU headless | **PASS** | 228,113 workspace metric points from RGB-D; 16,661 statistical outliers removed (211,452 kept); plane RANSAC 100,450 inliers, z mean 0.26069 m, std 0.00039 m, 0.78 mm from known tabletop plane z=0.26 m; 100,058 table-region inliers; known red cube points 99.90% within +2 cm box; PLY saved (16,165 points, 388,108 bytes) | 5.399 s | `open3d/` |
-| 7 | Ollama local LLM structured output | Ollama 0.40.22, local loopback `127.0.0.1:11434`, Qwen3 `qwen3:1.7b` Q4_K_M, Pydantic 2.14.4, CPU | **PASS** | Schema-guided `/api/chat` with `think:false`, `num_gpu:0`: returned `{"skill":"pick","target_object":"red cube","reference_object":"blue container","relation":null}`; Pydantic validated; 4 invalid cases rejected (extra field, unknown skill, empty target, invalid relation); wall 49.23 s (load 38.84 s, eval 8.30 s, 28 tokens, 3.375 tok/s) in first run with pre-started service; standalone auto-start rerun spawned/terminated its own server, wall 162.08 s under concurrent CPU test load (load 133.30 s, eval 13.23 s, 2.116 tok/s); `size_vram=0` (CPU-only); model size 1,886,629,395 bytes; unloaded after (`/api/ps` empty); GPU memory used 0 MiB before/after; script peak RSS 36.12/35.61 MiB; 4B tags verified available | 56.406 s first; 186.865 s auto-start rerun | `ollama/` |
-| 8 | Behavior-tree compatibility | `py-trees` 2.6.0, CPU; `py_trees_ros` checked | **PASS** | Sequence(memory=True)[Success, Selector(memory=False)[Failure, Success]] → SUCCESS on two ticks; leaf tick counts = 2 each; failing sequence → FAILURE with later child untouched; all-fail selector → FAILURE; `py_trees_ros` not importable (apt candidate `2.6.0-1noble.20261105.102359`, needs admin) | 0.847 s | `py_trees/` |
-| 9 | Trajectory time parameterization | TOPPRA 0.6.11 (selected), Ruckig 0.19.4 evaluated, CPU | **PASS** | TOPPRA with `ParametrizeConstAccel` on 7-DOF 3-waypoint spline: duration 0.8716 s; 201 samples; timestamps strictly increasing; finite; endpoints consistent; max vel 1.2101 rad/s (limit 1.5), max accel 3.0000 rad/s² (limit 3.0, 1% numerical tolerance); Ruckig also passed point-to-point check (duration 1.1696 s) but was removed after selecting TOPPRA; no dedicated Franka ROS description found | 4.879 s eval run; 8.681 s rerun after Ruckig removal | `time_parameterization/` |
+| Calibration cube | 1001–1005 | direct fixture | 5 | 5 | 100% | lift 0.1495–0.1504 m |
+| Calibration cylinder | 1001–1005 | direct fixture | 5 | 5 | 100% | lift 0.1464–0.1474 m |
+| Final cube | 1021–1040 | genuine ROS actions/services | 20 | 20 | 100% | lift 0.1496–0.1506 m; rel max 0.0008 m; final err max 0.019 rad |
+| Final cylinder | 1041–1060 | genuine ROS actions/services | 20 | 20 | 100% | lift 0.1468–0.1485 m; rel max 0.0032 m; final err max 0.018 rad |
+
+All final attempts preserved evidence under
+`artifacts/simulation/grasp_validation/final/`; calibration and earlier
+exploratory attempts remain separately under
+`artifacts/simulation/grasp_validation/calibration/` and
+`artifacts/simulation/explore/`. No final attempts failed; no attempts were
+discarded or replaced. The fixture is explicitly disclosed as controlled
+ground-truth validation, not autonomous perception-guided manipulation.
+
+### Simulation and controller measurements
+
+Evidence: `artifacts/simulation/measurements/simulation_performance.json` and
+`artifacts/simulation/demos/`. Measured locally on CPU-only WSL2 host (Mesa
+`llvmpipe`; CPU temperature telemetry unavailable; GPU unused):
+
+| Measurement | Value |
+| --- | --- |
+| Physics timestep / control period | 0.002 s / 0.01 s sim |
+| Direct physics stepping (no rendering) | 7,800–10,920 steps/s; 15.6–21.8× unthrottled real-time factor across runs |
+| ROS node wall control frequency (rtf=1) | 99.48 Hz (camera off), 99.35 Hz (1 Hz 640×480), 99.50 Hz (2 Hz 320×240) |
+| Real-time factor achieved (6 s windows) | 1.000 (camera off), 0.974 (1 Hz 640×480), 0.963 (2 Hz 320×240) |
+| Control jitter mean / max | 0.031 / 0.257 ms (camera off); 0.245 / 4.25 ms (1 Hz 640×480); 0.300 / 4.57 ms (2 Hz 320×240) |
+| Offscreen render 640×480 | RGB 151.98 ms mean (124.3–203.4 ms); depth 16.86 ms mean (12.1–23.8 ms); combined 170.92 ms mean |
+| Camera publication achieved | 1.00 Hz at 640×480 (1 Hz requested); 1.98 Hz at 320×240 (2 Hz requested); 0 render failures; queue depth ≤1 |
+| Observation age (1 Hz 640×480) | 0.20 s sim / 0.204 s wall |
+| E-stop latency | 12.7–14.0 ms with camera active; 12.8 ms camera off |
+| Cancellation latency | 19.4–20.2 ms with camera active; 15.1 ms camera off |
+| Trajectory action demonstration | RMSE 0.00233 rad; max error 0.00558 rad; final error 0.00482 rad; duration 2.49 s sim / 2.52 s wall; succeeded |
+| Empty gripper close 0.08→0.0 m | 0.35 s sim; final width 0.00274 m; width error 0.00274 m; reached goal |
+| Intermediate gripper 0.04 m | 0.28 s sim; final width 0.03729 m; width error 0.00271 m; reached goal |
+| Cube contact stall | width 0.04995 m; effort ~2.50 N; stalled=true; reached_goal=false |
+| `sim_node` CPU / RSS | 21–139% of one core depending on camera rendering; 414–633 MiB RSS |
+| Direct simulation peak RSS | ~324 MiB |
+
+### Foundation dependency validation (historical, preserved)
+
+Earlier foundation validation remains valid for ROS/Python integration, MuJoCo
+rendering, Mink IK (0.2701 mm), OMPL RRT-Connect, Grounding DINO Tiny + SAM 2.1
+Hiera Tiny CPU inference, Open3D reconstruction, Ollama/Qwen3 structured output,
+py_trees, and TOPPRA; details and historical timings are recorded in
+`docs/SETUP.md` and the original smoke result scripts under
+`scripts/smoke/`. They are dependency validations, not complete-system
+benchmark results.
 
 ## 6. Known test limitations
 
-- **Architecture tests are static (AST) only** in the current release. They
-  prove the current scaffold autonomous packages do not import/reference
-  privileged modules, `GetGroundTruth`, `/sim_eval/` or `/eval/` interfaces, and
-  that the checker detects negative fixtures while ignoring comments/docstrings.
-  They do **not** establish runtime ROS graph/service isolation; runtime audits
-  must be added once nodes exist.
-- **Validation scripts verify dependencies and foundation capabilities**, not a
-  complete manipulation system. No benchmark episodes were executed (all
-  benchmarks NOT RUN).
-- **Optional GPU checks were not run**: CUDA PyTorch is not installed; CPU-only
+- Rendering/calibration and ROS RGB-D rendering integration tests require
+  headless EGL and run locally, not in lightweight CI. Non-rendering simulation
+  core, fixture smoke, and simulation ROS interfaces/actions/safety tests run in
+  CI.
+- Architecture checks combine AST static analysis with runtime ROS graph/service
+  and telemetry audits; this is an architectural boundary, not a complete
+  security sandbox.
+- Validation scripts verify components/dependencies, not a complete autonomous
+  manipulation system. No benchmark episodes were executed (all benchmarks NOT
+  RUN).
+- Optional GPU checks were not run: CUDA PyTorch is not installed; CPU-only
   profile validated. Interactive viewer failure is environment-specific (WSLg).
-- **Real model tests require downloaded weights** (gitignored) and were run
-  individually with bounded timeouts; they are intentionally excluded from CI.
+- Real model tests require downloaded weights (gitignored) and were run
+  individually with bounded timeouts; intentionally excluded from CI.
 - `py_trees_ros` and a dedicated Franka ROS description are unavailable in the
-  current non-admin environment; documented as future/optional.
+  current non-admin environment; documented as optional/future.

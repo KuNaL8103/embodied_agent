@@ -9,12 +9,14 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/embodied_bringup/launch", ["launch/sim.launch.py"]),
+        ("share/embodied_bringup/rviz", ["rviz/sim.rviz"]),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Launch files, system configuration, visualization, and future user-facing command-line interface (package scaffold plus the environment diagnostic probe node).",
+    description="Launch files, RViz configuration, system configuration, and environment diagnostic probe node for the embodied_agent simulation and robotics stack.",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

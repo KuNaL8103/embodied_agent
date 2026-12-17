@@ -1,0 +1,19 @@
+# Controlled contact-physics validation fixture thresholds (frozen before final runs).
+contact_physics_fixture:
+  approach_clearance_m: 0.12
+  grasp_depth_below_top_m: 0.025
+  lift_height_m: 0.15
+  hold_duration_s: 1.0
+  min_actual_lift_m: 0.10
+  max_relative_displacement_m: 0.02
+  min_contact_force_sum_n: 0.5
+  min_contact_count: 1
+  pre_grasp_duration_s: 1.2
+  approach_duration_s: 0.8
+  lift_duration_s: 1.0
+  home_settle_s: 0.30
+  gripper_open_width_m: 0.08
+  gripper_close_width_m: 0.0
+  max_final_arm_error_rad: 0.03
+  require_nominal_safety: true
+  require_goal_success: true

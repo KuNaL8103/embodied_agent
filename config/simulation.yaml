@@ -3,8 +3,14 @@ simulation:
   robot: franka_emika_panda
   model_path: assets/external/mujoco_menagerie/franka_emika_panda/panda.xml
   timestep_s: 0.002
+  control_period_s: 0.01
   use_sim_time: true
   single_actuator_owner: sim_node
+  default_rtf: 1.0
+  default_scenario: basic_pick_place
+  default_seed: 1001
+  eval_mode_default: false
+
   clock:
     topic: /clock
     publish_rate_hz: 100
@@ -12,7 +18,14 @@ simulation:
     topic: /joint_states
     publish_rate_hz: 100
     qos: best_effort_small_queue
+  tf:
+    dynamic_publish_rate_hz: 100
+    world_frame: world
+    table_frame: table
+    camera_frame: camera_link
+    camera_optical_frame: camera_color_optical_frame
   camera:
+    name: external_rgbd
     color_topic: /camera/color/image_raw
     depth_topic: /camera/depth/image_raw
     color_camera_info_topic: /camera/color/camera_info
@@ -21,9 +34,31 @@ simulation:
     depth_encoding: 32FC1
     depth_units: meters
     depth_aligned_with_color: true
-    initial_rate_hz: 5.0
-    # Production camera extrinsics/intrinsics are finalized with production camera integration.
-    # Dependency validation scripts use a synthetic tabletop fixture camera.
+    initial_rate_hz: 1.0
+    queued_frames: 1
+    drop_stale_frames: true
+  diagnostics:
+    topic: /diagnostics
+    publish_rate_hz: 1.0
+  safety:
+    status_topic: /safety/status
+    publish_rate_hz: 20.0
+    stop_policy: hold_measured_position
+  actions:
+    follow_joint_trajectory: /arm_controller/follow_joint_trajectory
+    gripper_command: /gripper_controller/gripper_cmd
+  services:
+    reset_scenario: /sim/reset_scenario
+    trigger_estop: /safety/trigger_estop
+    reset_safety: /safety/reset
+    get_ground_truth: /sim_eval/get_ground_truth
+  reset:
+    preserve_monotonic_clock: true
+    increment_generation: true
+  rendering:
+    dedicated_worker: true
+    backend_env: egl
+    latest_frame_only: true
   debug_image_topic: /perception/debug_image
 
 perception_triggering:

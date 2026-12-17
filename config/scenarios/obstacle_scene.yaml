@@ -1,0 +1,17 @@
+name: obstacle_scene
+description: Objects arranged around a fixed tabletop obstacle.
+workspace:
+  x: [0.30, 0.70]
+  y: [-0.36, 0.36]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.28, max_radius_m: 0.72}
+placement: {max_attempts: 600, clearance_m: 0.02}
+objects:
+  - {category: cube, count: 1, color: red}
+  - {category: cylinder, count: 1, color: blue}
+obstacles:
+  - {position_m: [0.50, 0.02], size_m: [0.07, 0.16, 0.10], color: dark_gray}
+target_regions:
+  - {name: goal_region, center_m: [0.60, 0.20], size_m: [0.10, 0.10], color: yellow}
+camera: {randomize: false, position_jitter_m: 0.03, target_jitter_m: 0.02}
+lighting: {randomize: false, intensity_jitter: 0.1}

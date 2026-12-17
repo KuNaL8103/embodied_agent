@@ -65,11 +65,13 @@ def test_ament_python_package_files_and_import(package):
     assert module.__version__ == "0.1.0"
 
 
-def test_only_environment_probe_entry_point_is_defined():
+def test_expected_console_entry_points_are_defined():
     bringup_setup = (SRC / "embodied_bringup" / "setup.py").read_text(encoding="utf-8")
     assert "env_probe = embodied_bringup.env_probe:main" in bringup_setup
+    sim_setup = (SRC / "embodied_sim" / "setup.py").read_text(encoding="utf-8")
+    assert "sim_node = embodied_sim.sim_node:main" in sim_setup
     for package in PYTHON_PACKAGES:
-        if package == "embodied_bringup":
+        if package in ("embodied_bringup", "embodied_sim"):
             continue
         setup_text = (SRC / package / "setup.py").read_text(encoding="utf-8")
         assert "console_scripts" in setup_text

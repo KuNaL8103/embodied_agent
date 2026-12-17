@@ -168,6 +168,91 @@ dependency validation** from **potential issues** for future work.
   desktop/WSL already had the runtime libraries; no Python package change was
   needed.
 
+## A2. Simulation and ROS 2 integration issues encountered and resolved
+
+### 17. Menagerie material name collisions with object colors
+
+- **Symptom:** composing object materials named `green`/`white` with the pinned
+  `panda.xml` failed with `XML Error: repeated name 'green' in material`.
+- **Root cause:** the Menagerie Panda asset already defines materials named
+  `white`, `black`, `green`, and `light_blue`.
+- **Resolution:** procedural scene materials are prefixed (`mat_<color>`,
+  `mat_region_<name>`), leaving pinned source assets untouched.
+
+### 18. `diagnostic_msgs/DiagnosticStatus.level` Python type
+
+- **Symptom:** publishing diagnostics aborted with
+  `Assertion 'PyBytes_Check(field)' failed` in rosidl conversion.
+- **Root cause:** `byte`/`octet` fields are represented in Python as single-byte
+  `bytes` objects (e.g., `b'\x00'`), not integers.
+- **Resolution:** `sim_node` sets `level = bytes([level])`.
+
+### 19. Camera pixel-center convention and projection validation
+
+- **Symptom:** initial projection check using `cx=W/2`, `cy=H/2`, and
+  `fx=fx=width/2/tan(fovy/2)` produced systematic offsets.
+- **Root cause:** MuJoCo uses vertical `fovy` (so focal length scales with
+  height) and pixel indices are centered at integer coordinates, giving
+  `fx=fy=0.5*H/tan(fovy/2)` and `cx=(W-1)/2`, `cy=(H-1)/2`.
+- **Resolution:** calibration uses these formulas; rendered-depth back-projection
+  total error measured 1.504 mm (dominated by pixel quantization), rendered
+  depth error ≤0.0002 mm. MuJoCo depth is already metric z-depth along the
+  camera axis; no second depth conversion is applied.
+
+### 20. Cylinder grasp palm collision
+
+- **Symptom:** controlled validation lifted 5 cm cubes reliably but a
+  top-down grasp at the center of an 8 cm cylinder triggered a
+  `robot_object_contact` safety stop (palm collision with the cylinder top).
+- **Root cause:** the hand collision mesh palm bottom lies ~0.0376 m above the
+  TCP; a centered grasp on a tall cylinder placed the object top above that
+  clearance.
+- **Resolution:** the fixture places the TCP 0.025 m below the object top, giving
+  ~12 mm palm clearance for both 5 cm cubes and 8 cm cylinders; contact remains
+  gripper–object and safety stays nominal.
+
+### 21. Scenario reset restored old controller hold targets
+
+- **Symptom:** after `ResetScenario` during active motion, home joint positions
+  drifted away from the configured home pose and subsequent safety reset could
+  report "robot is not in a safe stopped state".
+- **Root cause:** controllers were reset to the pre-reset moving state before
+  the new world was built; their hold targets still referenced the old pose.
+- **Resolution:** `SimWorld.reset` resets controllers against the new initial
+  joint state after rebuilding the world, cancels active goals with a reset
+  status, and re-applies hold if an e-stop remains latched.
+
+### 22. ROS shutdown ordering and invalid-context publish errors
+
+- **Symptom:** on SIGINT the physics thread sometimes published after rclpy had
+  invalidated the context, and renderer teardown could exit with a signal.
+- **Root cause:** default rclpy signal handlers shut down the context before the
+  node stopped its threads/rendering worker.
+- **Resolution:** `sim_node.main` installs SIGINT/SIGTERM handlers after
+  `rclpy.init`, runs a bounded `spin_once` loop, cancels active goals, stops the
+  physics thread and closes the rendering worker before destroying the node and
+  shutting down rclpy. Shutdown now exits cleanly with code 0.
+
+### 23. Rendering-worker lifecycle with resets
+
+- **Symptom:** repeated scenario resets with active rendering risked stale
+  frames and GL context lifecycle problems.
+- **Root cause:** renderer context and worker lifetime tied to old model
+  generation.
+- **Resolution:** scenario reset increments a reset generation, drops pending
+  stale-generation requests, closes the old worker outside the physics lock,
+  and starts a fresh worker with the new model and generation getter. Tests
+  verify no pre-reset observations enter the post-reset stream.
+
+### 24. Renderer startup only needed when camera enabled
+
+- **Symptom:** even with `camera_rate=0`, creating a rendering worker incurred
+  EGL context startup cost and ~300 MiB extra memory.
+- **Resolution:** `sim_node` skips creating the rendering worker when
+  `camera_rate <= 0`; rendering diagnostics report worker not alive in that
+  mode. With camera disabled, measured `sim_node` RSS is ~414 MiB versus
+  ~633 MiB with 640×480 rendering.
+
 ## B. Potential issues for future tasks
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on

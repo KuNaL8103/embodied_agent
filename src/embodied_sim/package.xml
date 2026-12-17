@@ -3,12 +3,21 @@
 <package format="3">
   <name>embodied_sim</name>
   <version>0.1.0</version>
-  <description>MuJoCo simulation, scenario generation, robot interface, camera rendering, simulation time, actuator ownership, and isolated privileged evaluation interfaces (scaffold; functionality planned).</description>
+  <description>MuJoCo Franka Panda tabletop simulation, seeded scenario generation, calibrated RGB-D camera rendering, TF/ROS 2 integration, trajectory and gripper controllers, contact safety monitoring, and privileged evaluation boundary.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

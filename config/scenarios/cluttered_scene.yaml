@@ -1,0 +1,22 @@
+name: cluttered_scene
+description: Cluttered tabletop with mixed object shapes, a tray, and a container.
+workspace:
+  x: [0.30, 0.70]
+  y: [-0.36, 0.36]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.28, max_radius_m: 0.72}
+placement: {max_attempts: 800, clearance_m: 0.015}
+objects:
+  - {category: cube, count: 1, color: red}
+  - {category: cylinder, count: 1, color: blue}
+  - {category: apple, count: 1, color: red}
+  - {category: orange, count: 1, color: orange}
+  - {category: rectangular_block, count: 1, color: green}
+containers:
+  - {category: container, position_m: [0.58, -0.21], outer_size_m: [0.16, 0.16, 0.075], color: blue}
+trays:
+  - {category: tray, position_m: [0.46, 0.22], outer_size_m: [0.22, 0.16, 0.024], color: light_gray}
+target_regions:
+  - {name: goal_region, center_m: [0.62, 0.20], size_m: [0.10, 0.10], color: green}
+camera: {randomize: true, position_jitter_m: 0.04, target_jitter_m: 0.03}
+lighting: {randomize: true, intensity_jitter: 0.15}

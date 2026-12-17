@@ -3,18 +3,97 @@ robot:
   source: mujoco_menagerie
   menagerie_commit: c78175e250ba36b0c131b8886bdce64eb77bb22a
   model_path: assets/external/mujoco_menagerie/franka_emika_panda/panda.xml
-  # Planned ROS TF frame names. Menagerie MJCF bodies are link0..link7/hand;
-  # The planned ROS 2 integration maps them to the documented TF hierarchy.
-  base_frame: panda_link0
-  tcp_frame: panda_hand_tcp
+  license: Apache-2.0
+  attribution: MuJoCo Menagerie franka_emika_panda model (Google DeepMind, Apache-2.0)
+
+  # MuJoCo MJCF names (pinned Menagerie model).
   joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
   gripper_joints: [finger_joint1, finger_joint2]
   actuator_names:
     [actuator1, actuator2, actuator3, actuator4, actuator5, actuator6, actuator7, actuator8]
+  arm_actuators: [actuator1, actuator2, actuator3, actuator4, actuator5, actuator6, actuator7]
   gripper_actuator: actuator8
+  gripper_tendon: split
   home_keyframe: home
-  license: Apache-2.0
-  attribution: MuJoCo Menagerie franka_emika_panda model (Google DeepMind, Apache-2.0)
+
+  # ROS 2 canonical names (joint_states and FollowJointTrajectory goals).
+  ros_joint_names:
+    [panda_joint1, panda_joint2, panda_joint3, panda_joint4, panda_joint5, panda_joint6, panda_joint7]
+  ros_gripper_joints: [panda_finger_joint1, panda_finger_joint2]
+
+  # MJCF body name -> ROS TF frame name.
+  base_frame: panda_link0
+  tcp_frame: panda_hand_tcp
+  body_frame_map:
+    link0: panda_link0
+    link1: panda_link1
+    link2: panda_link2
+    link3: panda_link3
+    link4: panda_link4
+    link5: panda_link5
+    link6: panda_link6
+    link7: panda_link7
+    hand: panda_hand
+    left_finger: panda_leftfinger
+    right_finger: panda_rightfinger
+
+  # Home keyframe pose from the pinned MJCF model.
+  home_qpos_arm_rad: [0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853]
+  home_qpos_gripper_m: [0.04, 0.04]
+
+  # TCP is located on the hand +z axis at the fingertip-pad center.
+  # Standard Franka Panda hand flange-to-TCP offset is 0.1034 m.
+  tcp_offset_in_hand_m: [0.0, 0.0, 0.1034]
+  tcp_source: "Franka Panda panda_hand_tcp transform (xyz 0 0 0.1034 m) aligned with Menagerie fingertip pad geometry"
+
+  # Physical robot limits from the Franka Emika Panda datasheet / Franka Control
+  # Interface documentation. Position limits match the MJCF joint ranges.
+  physical_limits:
+    source: "Franka Emika Panda datasheet (joint position/velocity limits) and Franka Control Interface joint limits"
+    joint_position_limits_rad:
+      - [-2.8973, 2.8973]
+      - [-1.7628, 1.7628]
+      - [-2.8973, 2.8973]
+      - [-3.0718, -0.0698]
+      - [-2.8973, 2.8973]
+      - [-0.0175, 3.7525]
+      - [-2.8973, 2.8973]
+    joint_velocity_limits_rad_s: [2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61]
+    joint_acceleration_limits_rad_s2: [15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0]
+    joint_effort_limits_nm: [87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0]
+
+  # Parallel-jaw gripper interface. Public position is the total finger
+  # displacement (finger_joint1 + finger_joint2) in meters, range [0.0, 0.08].
+  # The physical inner pad gap equals position + closed_pad_gap_m.
+  gripper:
+    position_convention: total_finger_displacement_m
+    min_width_m: 0.0
+    max_width_m: 0.08
+    closed_pad_gap_m: 0.003
+    actuator_ctrl_range: [0.0, 255.0]
+    max_tendon_force_n: 100.0
+    position_tolerance_m: 0.003
+    stall_velocity_m_s: 0.003
+    stall_window_s: 0.15
+    default_timeout_s: 3.0
+    # 0.0 requests the full configured actuator force; positive values cap the
+    # tendon force command (Newtons) during closing/opening.
+    default_max_effort_n: 0.0
+
+  # Simulation-specific feedback controller settings (distinct from physical robot limits).
+  controller:
+    control_period_s: 0.01
+    outer_position_gain: 0.5
+    outer_integral_gain: 2.0
+    outer_integral_limit_rad: 0.1
+    outer_correction_limit_rad: 0.1
+    default_path_tolerance_rad: 0.15
+    default_goal_tolerance_rad: 0.03
+    goal_time_tolerance_s: 2.0
+    max_execution_timeout_s: 30.0
+    start_tolerance_rad: 0.02
+    feedback_publish_period_s: 0.05
+    max_joint_step_hold_rad: 0.2
 
 spatial_convention:
   decision_id: D9

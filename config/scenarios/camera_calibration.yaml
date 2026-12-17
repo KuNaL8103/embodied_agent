@@ -1,0 +1,14 @@
+name: camera_calibration
+description: Static calibration board and colored marker box for RGB-D geometric validation.
+workspace:
+  x: [0.28, 0.72]
+  y: [-0.36, 0.36]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.20, max_radius_m: 0.75}
+placement: {max_attempts: 100, clearance_m: 0.02}
+objects: []
+obstacles:
+  - {position_m: [0.54, 0.0], size_m: [0.22, 0.22, 0.03], color: dark_gray}
+  - {position_m: [0.34, -0.22], size_m: [0.06, 0.06, 0.05], color: red}
+camera: {randomize: false, position_jitter_m: 0.02, target_jitter_m: 0.01}
+lighting: {randomize: false, intensity_jitter: 0.1}

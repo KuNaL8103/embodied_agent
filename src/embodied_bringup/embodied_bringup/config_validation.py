@@ -325,4 +325,162 @@ def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
         path = profiles_dir / f"{profile_name}.yaml"
         validate_profile(load_yaml(path), expected_profile=profile_name)
         summary[f"profiles/{profile_name}.yaml"] = "valid"
+    validate_cameras_config(load_yaml(root / "cameras.yaml"))
+    summary["cameras.yaml"] = "valid"
+    validate_objects_config(load_yaml(root / "objects.yaml"))
+    summary["objects.yaml"] = "valid"
+    validate_validation_config(load_yaml(root / "validation.yaml"))
+    summary["validation.yaml"] = "valid"
+    scenarios_dir = root / "scenarios"
+    for path in sorted(scenarios_dir.glob("*.yaml")):
+        validate_scenario_file(load_yaml(path), expected_name=path.stem)
+        summary[f"scenarios/{path.name}"] = "valid"
     return summary
+
+
+def validate_cameras_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("cameras",), "cameras config")
+    cameras = config["cameras"]
+    if not isinstance(cameras, dict):
+        raise ConfigError("cameras must be a mapping")
+    default_camera = config.get("default_camera") or cameras.get("default_camera")
+    if default_camera not in cameras or not isinstance(cameras[default_camera], dict):
+        raise ConfigError("cameras.default_camera must reference a camera profile")
+    for name, camera in cameras.items():
+        if not isinstance(camera, dict):
+            continue
+        _require_keys(
+            camera,
+            (
+                "camera_name",
+                "frame_id",
+                "optical_frame_id",
+                "position_m",
+                "target_m",
+                "fovy_deg",
+                "resolution",
+                "near_m",
+                "far_m",
+                "max_range_m",
+                "rate_hz",
+                "depth",
+            ),
+            f"cameras.{name}",
+        )
+        resolution = camera["resolution"]
+        if not isinstance(resolution, list) or len(resolution) != 2 or min(resolution) <= 0:
+            raise ConfigError(f"cameras.{name}.resolution must be positive [width, height]")
+        if not 1.0 <= float(camera["fovy_deg"]) < 179.0:
+            raise ConfigError(f"cameras.{name}.fovy_deg is out of range")
+        if float(camera["near_m"]) <= 0 or float(camera["near_m"]) >= float(camera["far_m"]):
+            raise ConfigError(f"cameras.{name} near/far clipping is invalid")
+        if float(camera["rate_hz"]) < 0.0:
+            raise ConfigError(f"cameras.{name}.rate_hz must be non-negative")
+        depth = camera["depth"]
+        _require_keys(depth, ("noise_std_m", "dropout_probability"), f"cameras.{name}.depth")
+        if float(depth["noise_std_m"]) < 0.0 or not (
+            0.0 <= float(depth["dropout_probability"]) <= 1.0
+        ):
+            raise ConfigError(f"cameras.{name}.depth noise/dropout values are invalid")
+
+
+def validate_objects_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("colors", "categories", "defaults"), "objects config")
+    colors = config["colors"]
+    if not isinstance(colors, dict) or not colors:
+        raise ConfigError("objects.colors must be a non-empty mapping")
+    for name, rgba in colors.items():
+        if not isinstance(rgba, list) or len(rgba) != 4:
+            raise ConfigError(f"objects.colors.{name} must be RGBA")
+        if any(not 0.0 <= float(v) <= 1.0 for v in rgba):
+            raise ConfigError(f"objects.colors.{name} values must be in [0, 1]")
+    categories = config["categories"]
+    if not isinstance(categories, dict) or not categories:
+        raise ConfigError("objects.categories must be a non-empty mapping")
+    supported_kinds = {
+        "box",
+        "cylinder",
+        "sphere",
+        "capsule",
+        "hollow_cup",
+        "composite",
+        "open_box",
+        "tray",
+        "obstacle",
+        "visual_region",
+    }
+    for name, category in categories.items():
+        if not isinstance(category, dict) or category.get("kind") not in supported_kinds:
+            raise ConfigError(f"objects.categories.{name} has unsupported kind")
+        palette = category.get("color_palette", [])
+        if not palette or any(color not in colors for color in palette):
+            raise ConfigError(f"objects.categories.{name}.color_palette references unknown color")
+        if float(category.get("density_kg_m3", 500.0)) <= 0.0:
+            raise ConfigError(f"objects.categories.{name}.density_kg_m3 must be positive")
+    defaults = config["defaults"]
+    _require_keys(defaults, ("density_kg_m3", "friction", "solref", "solimp"), "objects.defaults")
+    friction = defaults["friction"]
+    if not isinstance(friction, list) or len(friction) != 3 or float(friction[0]) <= 0.0:
+        raise ConfigError("objects.defaults.friction must be three positive components")
+    if float(friction[0]) > 1.5:
+        raise ConfigError("objects.defaults.friction is unrealistically high")
+
+
+def validate_validation_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("contact_physics_fixture",), "validation config")
+    block = config["contact_physics_fixture"]
+    _require_keys(
+        block,
+        (
+            "approach_clearance_m",
+            "grasp_depth_below_top_m",
+            "lift_height_m",
+            "hold_duration_s",
+            "min_actual_lift_m",
+            "max_relative_displacement_m",
+            "min_contact_force_sum_n",
+            "pre_grasp_duration_s",
+            "approach_duration_s",
+            "lift_duration_s",
+            "home_settle_s",
+        ),
+        "validation.contact_physics_fixture",
+    )
+    for key in (
+        "approach_clearance_m",
+        "grasp_depth_below_top_m",
+        "lift_height_m",
+        "hold_duration_s",
+        "min_actual_lift_m",
+        "max_relative_displacement_m",
+        "min_contact_force_sum_n",
+        "pre_grasp_duration_s",
+        "approach_duration_s",
+        "lift_duration_s",
+    ):
+        if float(block[key]) <= 0.0:
+            raise ConfigError(f"validation.contact_physics_fixture.{key} must be positive")
+    if float(block["min_actual_lift_m"]) > float(block["lift_height_m"]):
+        raise ConfigError("minimum actual lift cannot exceed commanded lift height")
+    if float(block["home_settle_s"]) < 0.0:
+        raise ConfigError("home_settle_s must be non-negative")
+
+
+def validate_scenario_file(config: dict[str, Any], expected_name: str | None = None) -> None:
+    _require_keys(config, ("name", "workspace", "objects", "placement"), "scenario config")
+    if expected_name is not None and config["name"] != expected_name:
+        raise ConfigError(f"scenario name {config['name']!r} does not match {expected_name!r}")
+    workspace = config["workspace"]
+    _require_keys(workspace, ("x", "y", "table_z"), f"scenario {config['name']}.workspace")
+    for axis in ("x", "y"):
+        bounds = workspace[axis]
+        if not isinstance(bounds, list) or len(bounds) != 2 or bounds[0] >= bounds[1]:
+            raise ConfigError(f"scenario {config['name']} workspace.{axis} must be [min, max]")
+    if not isinstance(config["objects"], list):
+        raise ConfigError(f"scenario {config['name']}.objects must be a list")
+    placement = config["placement"]
+    _require_keys(
+        placement, ("max_attempts", "clearance_m"), f"scenario {config['name']}.placement"
+    )
+    if int(placement["max_attempts"]) <= 0 or float(placement["clearance_m"]) < 0.0:
+        raise ConfigError(f"scenario {config['name']} placement parameters are invalid")

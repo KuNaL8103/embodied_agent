@@ -1,8 +1,8 @@
 # Setup and Verified Environment — embodied_agent
 
 This document records the sanitized environment audit, verified dependency
-versions, reproducible setup procedures, resource profiles, and verified
-rendering configuration. Machine-specific evidence is stored in the gitignored
+versions, reproducible setup procedures, resource profiles, simulation launch
+usage, and verified rendering configuration. Machine-specific evidence is stored in the gitignored
 `artifacts/` directory (`artifacts/env_audit.json` and local validation evidence);
 no usernames, credentials, or machine-specific secrets are recorded here.
 
@@ -61,7 +61,7 @@ marked as evaluation-only/optional. No versions are invented.
 | SciPy | 1.12.0 | https://scipy.org/ | BSD-3-Clause | Imported; Mink/TOPPRA dependency | venv package |
 | PyYAML | 6.0.1 | https://pyyaml.org/ | MIT | Config parsing/validation tests | apt-provided in local env |
 | MuJoCo | 4.0.1 | https://github.com/google-deepmind/mujoco | Apache-2.0 | Panda model load, 1000 steps, RGB/depth rendering | CPU physics; EGL llvmpipe |
-| MuJoCo Menagerie | commit `c78175e250ba36b0c131b8886bdce64eb77bb22a` | https://github.com/google-deepmind/mujoco_menagerie | Per-model; `franka_emika_panda` Apache-2.0 | Loaded actual Franka Panda model | Assets under gitignored `assets/external/`; TF mapping planned for simulation integration |
+| MuJoCo Menagerie | commit `c78175e250ba36b0c131b8886bdce64eb77bb22a` | https://github.com/google-deepmind/mujoco_menagerie | Per-model; `franka_emika_panda` Apache-2.0 | Loaded actual Franka Panda model in `sim_node`; verified joint/body/actuator/TF mappings and contact physics | Assets under gitignored `assets/external/`; source assets unmodified |
 | Mink | 1.4.0 | https://github.com/kevinzakka/mink | Apache-2.0 | IK smoke: 0.270 mm pos, 5.98e-5 rad ori, limits respected | Solver backend `daqp` |
 | OMPL | 2.0.3 (official PyPI wheel) | https://ompl.kavrakilab.org/ | BSD-3-Clause | 7-DOF RRT-Connect smoke with obstacle region | Nanobind leak diagnostics at shutdown; exit code 0 |
 | TOPPRA | 0.6.11 | https://github.com/hungpham2511/toppra | MIT | Selected timing dependency; monotonic 0.872 s trajectory within limits using `ParametrizeConstAccel` | Boundary conditions/refinement continue in motion-planning integration |
@@ -70,6 +70,7 @@ marked as evaluation-only/optional. No versions are invented.
 | py_trees | 2.6.0 (`py-trees`) | https://github.com/splintered-reality/py_trees | BSD-3-Clause | Sequence/Selector/status/tick smoke | Core dependency selected |
 | py_trees_ros | Not installed | https://github.com/splintered-reality/py_trees_ros | BSD-3-Clause | Import check failed; apt candidate exists (`ros-jazzy-py-trees-ros`) | Requires admin apt install; thin custom ROS bridge planned unless verified later |
 | Open3D CPU | 0.20.0 (`open3d-cpu`) | https://www.open3d.org/ | MIT | Headless RGB-D back-projection, outlier removal, plane segmentation, PLY write | No GUI needed; selected over full Open3D |
+| ROS 2 control/TF/diagnostics packages | Jazzy apt (`control_msgs`, `tf2_ros`, `diagnostic_msgs`, `rosgraph_msgs`, `sensor_msgs`, `geometry_msgs`) | https://docs.ros.org/en/jazzy/ | Apache-2.0/BSD | `sim_node` actions, TF broadcasters, diagnostics, RGB-D publication | Already present in verified ROS Jazzy installation; no `ros2_control`/MoveIt 2 |
 | OpenCV | 4.11.0.86 (`opencv-python-headless`) | https://opencv.org/ | Apache-2.0 | Headless import/wheels | Headless only |
 | Pillow | 10.2.0 | https://python-pillow.org/ | MIT-CMU | Image I/O for smoke evidence | apt-provided in local env |
 | PyTorch | 2.6.0+cpu | https://pytorch.org/ | BSD-3-Clause | CPU-only Grounding DINO/SAM 2.1 inference | CUDA variant `2.6.0+cu124` specified in requirements but **not installed/validated** |
@@ -195,10 +196,11 @@ source scripts/env.sh
 colcon build --symlink-install
 ```
 
-Builds 10 packages including `embodied_interfaces` via `ament_cmake`/`rosidl`.
-`colcon build` requires the project venv active on the audited host because
-`~/.local/bin/python3.12` otherwise shadows `/usr/bin/python3.12` in CMake's
-Python discovery.
+Builds 10 packages including `embodied_interfaces` via `ament_cmake`/`rosidl`,
+and installs simulation configuration/scenario YAML, `sim.launch.py`, and the
+optional RViz config into package share directories. `colcon build` requires the
+project venv active on the audited host because `~/.local/bin/python3.12`
+otherwise shadows `/usr/bin/python3.12` in CMake's Python discovery.
 
 ### 3.7 Test commands
 
@@ -207,7 +209,11 @@ source scripts/env.sh
 ruff check .
 ruff format --check .
 pytest -m unit tests
-pytest -m integration tests          # after colcon build
+pytest -m architecture tests/architecture
+pytest -m "sim and not render" tests
+pytest -m render tests             # local EGL rendering tests
+pytest -m "integration and not render" tests   # after colcon build
+pytest -m integration tests          # includes local EGL rendering tests
 colcon test
 colcon test-result --verbose
 ./scripts/run_tests.sh --tier unit
@@ -215,6 +221,41 @@ colcon test-result --verbose
 ```
 
 See [TESTING.md](TESTING.md) for tiers, observed counts, and evidence.
+
+### 3.8 Launch the simulation
+
+```bash
+source scripts/env.sh
+ros2 launch embodied_bringup sim.launch.py \
+    scenario:=basic_pick_place \
+    seed:=1001 \
+    headless:=true \
+    viewer:=false \
+    eval_mode:=false \
+    rtf:=1.0 \
+    camera_rate:=1.0
+```
+
+Supported launch arguments: `scenario` (any file in `config/scenarios/`),
+`seed` (development seeds 1001–1060; example 1001), `headless`, `viewer`,
+`eval_mode` (false default; gates `/sim_eval/get_ground_truth`), `rtf`,
+`camera_rate` (0 disables rendering), `camera_width`, `camera_height`, and
+`rviz` (optional TF/image visualization). Publication/action/service semantics
+are documented in [INTERFACES.md](INTERFACES.md). `source scripts/env.sh` sets
+`EMBODIED_AGENT_ROOT`, so launch from any working directory still resolves the
+gitignored pinned Menagerie assets under the repository root; package share
+resources provide configuration/scenario/launch defaults.
+
+### 3.9 Simulation configuration files
+
+| File | Purpose |
+| --- | --- |
+| `config/robot.yaml` | Verified Menagerie/ROS joint, body, actuator, frame mappings; physical Franka limits with source; TCP offset; gripper width/force limits/convention; simulation-specific controller settings |
+| `config/simulation.yaml` | Timestep/control period, topics, QoS, safety/reset/action/service names, rendering worker settings, default scenario/seed/rtf |
+| `config/cameras.yaml` | Fixed external RGB-D camera pose/target, `fovy`, resolution, clipping/max range, rate, optional depth noise/dropout (disabled by default) |
+| `config/objects.yaml` | Procedural object categories, dimensions, colors/materials, density, friction/solver defaults |
+| `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
+| `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |
 
 ## 4. Resource profiles
 
@@ -231,22 +272,36 @@ temperature telemetry is unavailable; CPU-only is the validated profile.
 ## 5. Verified rendering configuration
 
 - Backend: headless EGL (`MUJOCO_GL=egl`) on Mesa `llvmpipe` software rasterizer
-  in WSL2; OSMesa library absent; optional GLFW viewer probe timed out and was
-  killed after 20 s (WSLg limitation, not a blocker for the current foundation).
-- Synthetic fixture scene: `scripts/smoke/scene_fixture.py` includes the pinned
-  Menagerie Panda and adds a table, red cube, yellow block, green block, blue
-  container, lights, and fixed camera. This is not the production tabletop simulation environment.
-- Resolution: 640x480. Camera: `pos="1.15 -0.55 0.85"`, looking at
-  `(0.48, 0.0, 0.30)`, `fovy=45°`.
-- Verified intrinsics: `fx=fy=579.4113 px`, `cx=320`, `cy=240`.
+  in WSL2; OSMesa library absent; optional GLFW viewer probe timed out
+  historically (WSLg limitation). `sim.launch.py` accepts `viewer`/`headless`
+  and continues headless with a warning if the interactive viewer is requested.
+- Configured external camera (`config/cameras.yaml`): `camera_name:
+  tabletop_camera`, frame `camera_link`, optical frame
+  `camera_color_optical_frame`, position `(1.15, -0.48, 0.88)`, target
+  `(0.46, 0.0, 0.30)`, `fovy=45°`, resolution 640×480, near 0.01 m, far 80 m,
+  max valid depth 5 m, default rate 1 Hz. Depth noise/dropout default to 0.
+- Verified intrinsics: `fx=fy=579.4112549695428 px`, `cx=319.5`, `cy=239.5`
+  (pixel-center convention `cx=(W-1)/2`, `cy=(H-1)/2`).
 - MuJoCo camera convention: looks along local `-Z`; local `+X` right, `+Y` up,
-  `+Z` backward. Optical frame conversion: `x` right, `y` down, `z` forward.
-- Depth: MuJoCo Renderer depth is float32 metric along the viewing axis for the
-  validation fixture; the ROS interface contract for the planned simulation
-  integration is `32FC1` in meters aligned with RGB. Production camera
-  calibration and message publishing are planned with that integration.
-- Measured latency (10-frame average after warmup): RGB 182.70 ms, depth
-  27.01 ms. Peak process RSS for the simulation smoke: 491.28 MiB.
+  `+Z` backward. `camera_link` (REP-103): `+x` forward, `+y` left, `+z` up.
+  Optical frame (REP-104): `x` right, `y` down, `z` forward, fixed rotation
+  quaternion `(-0.5, 0.5, -0.5, 0.5)` (x,y,z,w).
+- Depth: MuJoCo Renderer returns float32 metric z-depth along the camera
+  viewing axis (meters). No nonlinear depth-buffer conversion is applied.
+  Published as `32FC1`, aligned with `rgb8`; non-finite/non-positive/background
+  pixels (>5 m) are `0.0`. Calibration validation reports max noise-free
+  back-projection error 1.504 mm and rendered depth error ≤0.0002 mm.
+- Measured latency on current host (8-frame warm average at 640×480): RGB
+  151.98 ms, depth 16.86 ms, combined 170.92 ms mean. A dedicated rendering
+  worker thread uses immutable snapshots, a mirror `MjData`, bounded
+  latest-frame-only scheduling, and reset-generation dropping. Default camera
+  rate 1 Hz; 2 Hz verified at 320×240. Peak `sim_node` RSS measured ~414 MiB
+  (camera off) to ~633 MiB (rendering); direct simulation peak ~324 MiB.
+- Historical synthetic fixture (`scripts/smoke/scene_fixture.py`, used by smoke
+  test 02 and foundation perception smoke) uses slightly different camera
+  position `(1.15, -0.55, 0.85)`, target `(0.48, 0.0, 0.30)`, `cx=320`,
+  `cy=240`, RGB 182.70 ms/depth 27.01 ms measured historically. It is separate
+  from the production simulation configuration above.
 
 ## 6. Re-running the environment audit
 

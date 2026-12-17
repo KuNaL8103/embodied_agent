@@ -1,0 +1,17 @@
+name: spatial_placement
+description: Two cubes and a cylinder with left and right marked placement regions.
+workspace:
+  x: [0.30, 0.70]
+  y: [-0.36, 0.36]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.28, max_radius_m: 0.72}
+placement: {max_attempts: 600, clearance_m: 0.02}
+objects:
+  - {category: cube, count: 1, color: red}
+  - {category: cube, count: 1, color: blue}
+  - {category: cylinder, count: 1, color: green}
+target_regions:
+  - {name: left_region, center_m: [0.50, 0.20], size_m: [0.12, 0.12], color: blue}
+  - {name: right_region, center_m: [0.50, -0.20], size_m: [0.12, 0.12], color: green}
+camera: {randomize: false, position_jitter_m: 0.03, target_jitter_m: 0.02}
+lighting: {randomize: false, intensity_jitter: 0.1}

@@ -1,0 +1,13 @@
+name: grasp_validation_cylinder
+description: Controlled contact-physics validation fixture with one target cylinder.
+workspace:
+  x: [0.38, 0.58]
+  y: [-0.20, 0.20]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.30, max_radius_m: 0.66}
+placement: {max_attempts: 600, clearance_m: 0.02}
+orientation: {yaw_range_deg: [-20.0, 20.0]}
+objects:
+  - {category: cylinder, count: 1, color: blue, radius_m: 0.025, height_m: 0.08}
+camera: {randomize: false, position_jitter_m: 0.02, target_jitter_m: 0.01}
+lighting: {randomize: false, intensity_jitter: 0.1}

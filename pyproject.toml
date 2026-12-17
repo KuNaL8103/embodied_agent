@@ -40,6 +40,7 @@ markers = [
     "unit: fast CPU-based tests without models or graphical display",
     "integration: ROS 2 interface and component integration tests",
     "sim: headless simulation and robotics tests",
+    "render: offscreen EGL RGB-D rendering tests (requires headless graphics runtime)",
     "models: real pretrained-model inference tests",
     "gpu: optional GPU tests (opt-in)",
     "slow: prolonged tests (opt-in)",

@@ -25,14 +25,20 @@ pytestmark = pytest.mark.unit
 
 def test_all_repository_configs_are_valid():
     summary = validate_all_configs(CONFIG_DIR)
-    assert summary == {
+    expected = {
         "robot.yaml": "valid",
         "simulation.yaml": "valid",
         "perception.yaml": "valid",
         "profiles/cpu_only.yaml": "valid",
         "profiles/gpu_split.yaml": "valid",
         "profiles/gpu_full.yaml": "valid",
+        "cameras.yaml": "valid",
+        "objects.yaml": "valid",
+        "validation.yaml": "valid",
     }
+    for path in sorted((CONFIG_DIR / "scenarios").glob("*.yaml")):
+        expected[f"scenarios/{path.name}"] = "valid"
+    assert summary == expected
 
 
 def test_robot_config_rejects_wrong_license_and_spatial_convention():

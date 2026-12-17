@@ -9,15 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 os.environ["ROS_DOMAIN_ID"] = "77"
-
-# Keep unit-test collection independent of a built ROS workspace and optional
-# integration dependencies; integration suites are skipped until these exist.
-pytest.importorskip("rclpy")
-pytest.importorskip("control_msgs.action")
-pytest.importorskip("embodied_interfaces.srv")
 
 import numpy as np
 import rclpy
@@ -25,8 +17,6 @@ from control_msgs.action import FollowJointTrajectory, GripperCommand
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-
-from embodied_interfaces.srv import ResetSafety, ResetScenario, TriggerEstop
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts/simulation/ros_integration"
@@ -89,6 +79,8 @@ class SimNodeHarness:
         self.reset_safety_client: Any = None
 
     def start(self, timeout_s: float = 25.0) -> None:
+        from embodied_interfaces.srv import ResetSafety, ResetScenario, TriggerEstop
+
         if not rclpy.ok():
             rclpy.init()
             self.initialized_rclpy = True
@@ -160,6 +152,8 @@ class SimNodeHarness:
         seed: int = 1001,
         enable_eval_mode: bool | None = None,
     ) -> Any:
+        from embodied_interfaces.srv import ResetScenario
+
         request = ResetScenario.Request()
         request.scenario_id = scenario or self.scenario
         request.seed = int(seed)
@@ -167,11 +161,15 @@ class SimNodeHarness:
         return self.call_service(self.reset_client, request, timeout_s=20.0)
 
     def trigger_estop(self, reason: str = "test") -> Any:
+        from embodied_interfaces.srv import TriggerEstop
+
         request = TriggerEstop.Request()
         request.reason = reason
         return self.call_service(self.estop_client, request)
 
     def reset_safety(self, reason: str = "test") -> Any:
+        from embodied_interfaces.srv import ResetSafety
+
         request = ResetSafety.Request()
         request.reason = reason
         return self.call_service(self.reset_safety_client, request)

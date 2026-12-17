@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "src/embodied_eval"))
 from sim_ros_test_utils import SimNodeHarness  # noqa: E402
 
 from embodied_eval.client import GroundTruthClient  # noqa: E402
-from embodied_interfaces.msg import SafetyStatus  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -76,6 +75,8 @@ def test_eval_mode_is_fixed_at_startup_and_reset_scenario_enforces_match(eval_ha
     assert response.success is True
     assert "generation" in response.message
     # Ordinary interfaces must not expose privileged object poses or identities.
+    from embodied_interfaces.msg import SafetyStatus
+
     messages = {
         "joint": [],
         "tf": [],

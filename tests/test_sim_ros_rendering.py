@@ -19,8 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from sim_ros_test_utils import HOME, SimNodeHarness, make_goal  # noqa: E402
 
-from embodied_interfaces.msg import SafetyStatus  # noqa: E402
-
 pytestmark = [pytest.mark.integration, pytest.mark.render]
 
 
@@ -52,6 +50,8 @@ def _decoded_depth(msg: Image) -> np.ndarray:
 def test_rgbd_camera_info_alignment_tf_and_observation_age(render_harness):
     harness = render_harness
     node = harness.node
+    from embodied_interfaces.msg import SafetyStatus
+
     harness.recover_nominal()
     buffer = Buffer(cache_time=RclpyDuration(seconds=30.0))
     listener = TransformListener(buffer, node)

@@ -22,8 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from sim_ros_test_utils import HOME, JOINT_NAMES, SimNodeHarness  # noqa: E402
 
-from embodied_interfaces.msg import SafetyStatus  # noqa: E402
-
 pytestmark = pytest.mark.integration
 
 
@@ -57,6 +55,8 @@ def _collect_latest(harness: SimNodeHarness, seconds: float = 2.0):
     node = harness.node
     assert node is not None
     qos_sensor = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
+    from embodied_interfaces.msg import SafetyStatus
+
     qos_latched = QoSProfile(
         depth=1,
         reliability=ReliabilityPolicy.RELIABLE,

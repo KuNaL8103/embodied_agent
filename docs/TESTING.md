@@ -88,7 +88,10 @@ episodes per batch by default, writes each episode immediately, and supports
 
 CI workflow: `.github/workflows/ci.yml` on official `ros:jazzy-ros-base`
 container, `ubuntu-24.04` runner, CPU-only, 45-minute timeout, no secrets, no
-model weight downloads. It runs `scripts/setup_env.sh`, lint/format, unit and
+model weight downloads. The container installs the headless graphics runtime
+libraries (`libegl1`, `libgl1`, `libx11-6`, `libudev1`, `libusb-1.0-0`) and the
+standard ROS 2 Jazzy simulation interface packages (`control_msgs`,
+`diagnostic_msgs`, `tf2_ros`, `tf2_msgs`) needed by `sim_node`. It runs `scripts/setup_env.sh`, lint/format, unit and
 architecture tests, `colcon build`, `colcon test`, `colcon test-result`,
 non-rendering integration tests, pinned asset fetch, headless non-rendering
 simulation tests, and lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote

@@ -12,6 +12,8 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>rviz2</exec_depend>
+  <exec_depend>embodied_sim</exec_depend>
+  <exec_depend>embodied_motion</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

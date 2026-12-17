@@ -62,15 +62,15 @@ marked as evaluation-only/optional. No versions are invented.
 | PyYAML | 6.0.1 | https://pyyaml.org/ | MIT | Config parsing/validation tests | apt-provided in local env |
 | MuJoCo | 4.0.1 | https://github.com/google-deepmind/mujoco | Apache-2.0 | Panda model load, 1000 steps, RGB/depth rendering | CPU physics; EGL llvmpipe |
 | MuJoCo Menagerie | commit `c78175e250ba36b0c131b8886bdce64eb77bb22a` | https://github.com/google-deepmind/mujoco_menagerie | Per-model; `franka_emika_panda` Apache-2.0 | Loaded actual Franka Panda model in `sim_node`; verified joint/body/actuator/TF mappings and contact physics | Assets under gitignored `assets/external/`; source assets unmodified |
-| Mink | 1.4.0 | https://github.com/kevinzakka/mink | Apache-2.0 | IK smoke: 0.270 mm pos, 5.98e-5 rad ori, limits respected | Solver backend `daqp` |
-| OMPL | 2.0.3 (official PyPI wheel) | https://ompl.kavrakilab.org/ | BSD-3-Clause | 7-DOF RRT-Connect smoke with obstacle region | Nanobind leak diagnostics at shutdown; exit code 0 |
-| TOPPRA | 0.6.11 | https://github.com/hungpham2511/toppra | MIT | Selected timing dependency; monotonic 0.872 s trajectory within limits using `ParametrizeConstAccel` | Boundary conditions/refinement continue in motion-planning integration |
+| Mink | 1.4.0 | https://github.com/kevinzakka/mink | Apache-2.0 | Multi-restart TCP IK service: 40/40 reachable frozen validation targets within 1 mm/0.01 rad tolerances (max residual 8.1e-5 m/3.7e-5 rad); FK-Jacobian finite-difference tests | Solver backend `daqp`; `FrameTask` on hand frame transformed to `panda_hand_tcp`, configuration/velocity/posture/collision limits |
+| OMPL | 2.0.3 (official PyPI wheel) | https://ompl.kavrakilab.org/ | BSD-3-Clause | Official `RRTConnect` in 7-D joint space: 50/50 obstacle-free and 50/50 obstacle frozen validation plans timed and executed; repeated 30/30 lifecycle with 0.016 MiB RSS delta | Nanobind leak diagnostics may appear at shutdown; exit code 0; conservative validity resolution and revalidation |
+| TOPPRA | 0.6.11 | https://github.com/hungpham2511/toppra | MIT | Selected timing dependency; `ParametrizeConstAccel` + `seidel`; 100/100 plans timed and controller-reference validated with zero limit violations | Spline resampling/revalidation and conservative time scaling (including Hermite compatibility buffer) |
 | Ruckig | 0.19.4 | https://github.com/pantor/ruckig | MIT | Evaluated: generated valid 7-DOF point-to-point trajectory | **Evaluation-only; removed after selection** (TOPPRA selected) |
 | Pydantic | 2.14.4 | https://docs.pydantic.dev/ | MIT | Local LLM schema validation and invalid-case rejection | venv-only; proven load through `ros2 run` |
 | py_trees | 2.6.0 (`py-trees`) | https://github.com/splintered-reality/py_trees | BSD-3-Clause | Sequence/Selector/status/tick smoke | Core dependency selected |
 | py_trees_ros | Not installed | https://github.com/splintered-reality/py_trees_ros | BSD-3-Clause | Import check failed; apt candidate exists (`ros-jazzy-py-trees-ros`) | Requires admin apt install; thin custom ROS bridge planned unless verified later |
 | Open3D CPU | 0.20.0 (`open3d-cpu`) | https://www.open3d.org/ | MIT | Headless RGB-D back-projection, outlier removal, plane segmentation, PLY write | No GUI needed; selected over full Open3D |
-| ROS 2 control/TF/diagnostics packages | Jazzy apt (`control_msgs`, `tf2_ros`, `diagnostic_msgs`, `rosgraph_msgs`, `sensor_msgs`, `geometry_msgs`) | https://docs.ros.org/en/jazzy/ | Apache-2.0/BSD | `sim_node` actions, TF broadcasters, diagnostics, RGB-D publication | Already present in verified ROS Jazzy installation; no `ros2_control`/MoveIt 2 |
+| ROS 2 control/TF/diagnostics packages | Jazzy apt (`control_msgs`, `tf2_ros`, `tf2_msgs`, `diagnostic_msgs`, `rosgraph_msgs`, `sensor_msgs`, `geometry_msgs`, `action_msgs`) | https://docs.ros.org/en/jazzy/ | Apache-2.0/BSD | `sim_node` actions, TF broadcasters, diagnostics, RGB-D publication; `motion_service_node`, `safety_monitor_node`, `TrajectoryExecutor` and motion ROS integration tests | Already present in verified ROS Jazzy installation; no `ros2_control`/MoveIt 2 |
 | OpenCV | 4.11.0.86 (`opencv-python-headless`) | https://opencv.org/ | Apache-2.0 | Headless import/wheels | Headless only |
 | Pillow | 10.2.0 | https://python-pillow.org/ | MIT-CMU | Image I/O for smoke evidence | apt-provided in local env |
 | PyTorch | 2.6.0+cpu | https://pytorch.org/ | BSD-3-Clause | CPU-only Grounding DINO/SAM 2.1 inference | CUDA variant `2.6.0+cu124` specified in requirements but **not installed/validated** |
@@ -81,7 +81,7 @@ marked as evaluation-only/optional. No versions are invented.
 | Ollama | 0.40.22 | https://github.com/ollama/ollama | MIT | Local `/api/chat` inference, schema-guided JSON, `think:false` | Installed user-local; no sudo; localhost only |
 | Qwen3 | `qwen3:1.7b` (Q4_K_M) smoke model; Qwen3-4B tags verified available | https://ollama.com/library/qwen3 | Apache-2.0 | Genuine symbolic action: `pick`, `red cube`; 28 tokens | Qwen3-4B is the preferred target for local planning integration tuning; 4B tags verified include `qwen3:4b`, `4b-instruct`, etc. |
 | pandas | 3.0.6 | https://pandas.pydata.org/ | BSD-3-Clause | Imported | Future eval/reporting |
-| Matplotlib | 3.8.4 | https://matplotlib.org/ | PSF-based | Imported; available for future plots | Pinned to a Python 3.12 cp312 wheel; apt 3.6.3 was not wheel-compatible for clean installs |
+| Matplotlib | 3.8.4 | https://matplotlib.org/ | PSF-based | Motion comparison/tracking plots and demonstration media (headless `Agg`) | Pinned to a Python 3.12 cp312 wheel; apt 3.6.3 was not wheel-compatible for clean installs |
 | psutil | 7.2.2 | https://github.com/giampaolo/psutil | BSD-3-Clause | RAM/process measurements in smoke tests | venv package |
 | pytest | 8.4.2 | https://docs.pytest.org/ | MIT | Unit/integration/architecture tests and colcon package tests | venv package bridges system pytest |
 | Ruff | 0.17.7 | https://docs.astral.sh/ruff/ | MIT | `ruff check .` and `ruff format --check .` | Pinned |
@@ -197,8 +197,10 @@ colcon build --symlink-install
 ```
 
 Builds 10 packages including `embodied_interfaces` via `ament_cmake`/`rosidl`,
-and installs simulation configuration/scenario YAML, `sim.launch.py`, and the
-optional RViz config into package share directories. `colcon build` requires the
+and installs simulation/motion configuration YAML, `sim.launch.py`,
+`motion.launch.py`, the optional RViz config, and console scripts
+`motion_service_node`/`safety_monitor_node` into package share/bin directories.
+`colcon build` requires the
 project venv active on the audited host because `~/.local/bin/python3.12`
 otherwise shadows `/usr/bin/python3.12` in CMake's Python discovery.
 
@@ -218,6 +220,15 @@ colcon test
 colcon test-result --verbose
 ./scripts/run_tests.sh --tier unit
 ./scripts/run_tests.sh --tier all    # requires assets, HF models, Ollama/model
+
+# Motion-planning validation/demo scripts (evidence under gitignored artifacts/)
+python3 scripts/validation/motion_planning_validation.py ik
+python3 scripts/validation/motion_planning_validation.py planning
+python3 scripts/validation/motion_planning_validation.py execute --experiment A --max-episodes 5
+python3 scripts/validation/motion_planning_validation.py execute --experiment B --max-episodes 5
+python3 scripts/validation/motion_planning_validation.py carried
+python3 scripts/validation/motion_planning_validation.py safety
+python3 scripts/generate_motion_demos.py
 ```
 
 See [TESTING.md](TESTING.md) for tiers, observed counts, and evidence.
@@ -246,7 +257,34 @@ are documented in [INTERFACES.md](INTERFACES.md). `source scripts/env.sh` sets
 gitignored pinned Menagerie assets under the repository root; package share
 resources provide configuration/scenario/launch defaults.
 
-### 3.9 Simulation configuration files
+### 3.8.1 Launch simulation with motion services and safety monitor
+
+```bash
+source scripts/env.sh
+ros2 launch embodied_bringup motion.launch.py \
+    scenario:=basic_pick_place \
+    seed:=1001 \
+    headless:=true \
+    viewer:=false \
+    eval_mode:=false \
+    rtf:=1.0 \
+    camera_rate:=0.0
+```
+
+This launches `sim_node`, the separate-process `safety_monitor_node`, and
+`motion_service_node`. Supported arguments include `scenario`, `seed`,
+`headless`, `viewer`, `eval_mode` (default `false`), `rtf`, `camera_rate`,
+`camera_width`, `camera_height`, `config_dir`, `motion_config`,
+`safety_config`, and `rviz`. Use `eval_mode:=false` for normal motion planning;
+the privileged `/sim_eval/get_ground_truth` service is absent. Services:
+`/motion/solve_ik`, `/motion/plan_joint_path`,
+`/motion/update_planning_scene`. The monitor publishes
+`/safety/monitor_status` and `/motion/safety_monitor/diagnostics` and calls
+`/safety/trigger_estop` when needed; the simulator remains the authoritative
+safety latch owner. See [INTERFACES.md](INTERFACES.md) for request/response
+schemas and JSON collision-object fields.
+
+### 3.9 Configuration files
 
 | File | Purpose |
 | --- | --- |
@@ -254,6 +292,8 @@ resources provide configuration/scenario/launch defaults.
 | `config/simulation.yaml` | Timestep/control period, topics, QoS, safety/reset/action/service names, rendering worker settings, default scenario/seed/rtf |
 | `config/cameras.yaml` | Fixed external RGB-D camera pose/target, `fovy`, resolution, clipping/max range, rate, optional depth noise/dropout (disabled by default) |
 | `config/objects.yaml` | Procedural object categories, dimensions, colors/materials, density, friction/solver defaults |
+| `config/motion.yaml` | Supported pose frames, static table geometry matching simulation, collision clearances/resolution, IK/Mink parameters and frozen tolerances, Cartesian steps/limits, OMPL RRT-Connect/simplification parameters, TOPPRA configuration, trajectory/executor settings, ROS motion service names/concurrency |
+| `config/safety.yaml` | Monitor topics/service, joint/velocity/workspace tolerances, warning margins, stale-state/clock-stall/startup/reset/sustained timings, evaluation/publish rates, e-stop retry interval |
 | `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
 | `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |
 

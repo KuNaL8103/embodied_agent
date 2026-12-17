@@ -1,0 +1,90 @@
+# Motion planning and trajectory execution configuration.
+# Robot joint/velocity/acceleration limits and TCP conventions are defined once
+# in config/robot.yaml and reused by embodied_motion.
+motion_planning:
+  robot_base_frame: panda_link0
+  supported_pose_frames: [world, panda_link0, robot_base]
+
+  planning_scene:
+    # Known static workspace geometry; matches the simulation table geometry.
+    table:
+      position_m: [0.45, 0.0, 0.24]
+      half_extents_m: [0.35, 0.45, 0.02]
+
+  collision:
+    environment_clearance_m: 0.015
+    self_clearance_m: 0.008
+    carried_clearance_m: 0.012
+    path_validation_max_step_rad: 0.03
+    distance_query_range_m: 0.5
+    allowed_contact_robot_links:
+      [left_finger, right_finger, fingers, hand, palm, forearm, link0, link1, link2,
+       link3, link4, link5, link6, link7]
+
+  ik:
+    position_tolerance_m: 0.001
+    orientation_tolerance_rad: 0.01
+    solver_convergence_position_m: 0.00015
+    solver_convergence_orientation_rad: 0.0015
+    max_iterations: 200
+    timeout_s: 2.0
+    number_of_restarts: 4
+    solver: daqp
+    integration_dt_s: 0.05
+    damping: 0.001
+    posture_cost: 0.001
+    restart_perturbation_std_rad: 0.35
+    candidate_seed_distance_cost: 0.05
+    random_seed: 0
+    use_collision_avoidance_limit: true
+    collision_detection_distance_m: 0.05
+    collision_minimum_distance_m: 0.005
+
+  cartesian_path:
+    translation_step_m: 0.01
+    orientation_step_rad: 0.05
+    max_joint_step_rad: 0.2
+    timeout_s: 5.0
+
+  planning:
+    default_timeout_s: 5.0
+    max_timeout_s: 30.0
+    max_ik_goal_candidates: 4
+    ompl:
+      rrt_connect_range_rad: 0.5
+      longest_valid_segment_fraction: 0.01
+      simplification_enabled: true
+      simplification_iterations: 40
+      simplification_seed: 0
+    direct_interpolation:
+      max_waypoints: 2
+
+  trajectory:
+    timing:
+      backend: toppra
+      solver_wrapper: seidel
+      parametrizer: ParametrizeConstAccel
+      limit_scale: 0.95
+      path_resolution_rad: 0.015
+      validation_step_rad: 0.02
+      validation_sample_period_s: 0.005
+      max_spline_deviation_rad: 0.02
+      max_duration_s: 30.0
+    trajectory_sample_period_s: 0.005
+    executor:
+      server_wait_timeout_s: 3.0
+      goal_response_timeout_s: 5.0
+      cancel_response_timeout_s: 3.0
+      wall_timeout_scale: 4.0
+      wall_timeout_margin_s: 10.0
+      tracking_error_limit_rad: 0.08
+      goal_tolerance_rad: 0.03
+      state_stale_wall_s: 0.75
+      feedback_publish_min_samples: 1
+
+  services:
+    solve_ik: /motion/solve_ik
+    plan_joint_path: /motion/plan_joint_path
+    update_planning_scene: /motion/update_planning_scene
+    max_concurrent_plans: 2
+    default_planning_backend: rrt_connect

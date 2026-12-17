@@ -1,7 +1,25 @@
+# Joint-space motion planning service (thin ROS wrapper over ROS-independent planners).
+# Provide either goal_joint_positions (7 values) or use_pose_goal=true with target_pose.
+# planning_backend: rrt_connect or direct_interpolation. timeout_sec=0 uses configured default.
 float64[] start_joint_positions
 float64[] goal_joint_positions
 float64 timeout_sec
+geometry_msgs/Pose target_pose
+string frame_id
+bool use_pose_goal
+string planning_backend
+uint64 expected_scene_version
 ---
 bool success
 trajectory_msgs/JointTrajectory trajectory
 string message
+string failure_reason
+string planning_backend
+uint64 scene_version
+uint64 reset_generation
+float64 planning_time_sec
+bool timed_trajectory
+uint32 waypoint_count
+float64 path_length
+float64 min_sampled_clearance_m
+float64[] geometric_path

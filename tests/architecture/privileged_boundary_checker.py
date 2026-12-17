@@ -125,3 +125,114 @@ def check_package(package_root: Path) -> list[str]:
 
 def scan_autonomous_packages(src_root: Path) -> dict[str, list[str]]:
     return {package: check_package(src_root / package) for package in AUTONOMOUS_PACKAGES}
+
+
+MOTION_PROHIBITED_IMPORT_PREFIXES = (
+    "embodied_sim.privileged",
+    "embodied_sim.sim_world",
+    "embodied_sim.scenario_generator",
+    "embodied_sim.model_builder",
+    "embodied_eval",
+    "scripts.validation",
+    "scripts.validation.controlled_grasp_fixture",
+    "controlled_grasp_fixture",
+)
+MOTION_PROHIBITED_STRINGS = (
+    "/sim_eval",
+    "/eval/",
+    "get_ground_truth",
+    "ground_truth",
+    "controlled_grasp_fixture",
+    "validate_grasp_physics",
+    "scenario_seed",
+    "privileged",
+)
+MOTION_ISOLATED_QPOS_WRITERS = {
+    "planning_scene.py",
+    "collision_checker.py",
+    "kinematics.py",
+}
+MOTION_ALLOWED_SIM_IMPORTS = {
+    "embodied_sim",
+    "embodied_sim.configuration",
+    "embodied_sim.trajectory_controller",
+    "embodied_sim.transforms",
+}
+
+
+def check_motion_isolation(package_root: Path) -> list[str]:
+    """Enforce the isolated motion-planning boundary for embodied_motion."""
+    module_dir = package_root / package_root.name
+    if not module_dir.is_dir():
+        return [f"{package_root}: missing package module directory {module_dir.name}"]
+    violations: list[str] = []
+    for path in sorted(module_dir.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        source = path.read_text(encoding="utf-8")
+        relative = path.relative_to(module_dir).as_posix()
+        try:
+            tree = ast.parse(source, filename=str(path))
+        except SyntaxError as exc:
+            violations.append(f"{relative}: syntax error: {exc}")
+            continue
+        docstrings = _docstring_nodes(tree)
+        for node in ast.walk(tree):
+            imported_modules: list[str] = []
+            if isinstance(node, ast.Import):
+                imported_modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported_modules = [node.module]
+            for module in imported_modules:
+                normalized = module.strip().lower()
+                if any(
+                    normalized == prefix or normalized.startswith(prefix + ".")
+                    for prefix in MOTION_PROHIBITED_IMPORT_PREFIXES
+                ):
+                    violations.append(
+                        f"{relative}:{getattr(node, 'lineno', '?')}: prohibited motion import "
+                        f"{module}"
+                    )
+                if (
+                    normalized.startswith("embodied_sim")
+                    and normalized not in MOTION_ALLOWED_SIM_IMPORTS
+                ):
+                    violations.append(
+                        f"{relative}:{getattr(node, 'lineno', '?')}: motion package may only "
+                        f"import pure configuration/model helpers from embodied_sim, got {module}"
+                    )
+            if isinstance(node, ast.Assign):
+                targets = list(node.targets)
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                targets = [node.target]
+            else:
+                targets = []
+            for target in targets:
+                target_value = target.value if isinstance(target, ast.Subscript) else target
+                if isinstance(target_value, ast.Attribute) and target_value.attr == "ctrl":
+                    violations.append(
+                        f"{relative}:{getattr(node, 'lineno', '?')}: motion package must not "
+                        "write actuator controls"
+                    )
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Attribute)
+                    and target.value.attr == "qpos"
+                    and relative not in MOTION_ISOLATED_QPOS_WRITERS
+                ):
+                    violations.append(
+                        f"{relative}:{getattr(node, 'lineno', '?')}: qpos writes are only "
+                        "allowed inside isolated planning-scene modules"
+                    )
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if id(node) in docstrings:
+                    continue
+                lowered = node.value.lower()
+                for forbidden in MOTION_PROHIBITED_STRINGS:
+                    if forbidden in lowered:
+                        violations.append(
+                            f"{relative}:{getattr(node, 'lineno', '?')}: prohibited motion "
+                            f"interface/fixture reference {node.value!r}"
+                        )
+                        break
+    return violations

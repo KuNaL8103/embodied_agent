@@ -1,10 +1,12 @@
 # ROS 2 Interfaces — embodied_agent
 
-**Status:** `embodied_sim` exposes the implemented simulation interfaces
-described in this document. Custom `embodied_interfaces` messages/services/
-actions remain provisional v0 definitions. Functional perception, scene,
-motion, skills, planner, executive, and full evaluation nodes are not yet
-implemented; their rows are marked planned.
+**Status:** `embodied_sim` and `embodied_motion` expose the implemented
+simulation and motion interfaces described in this document. Custom
+`embodied_interfaces` messages/services/actions remain provisional v0
+definitions. Functional perception, scene, skills, planner, executive, and
+full evaluation nodes are not yet implemented; their rows are marked planned.
+Motion services require explicit collision-object inputs and do not query
+privileged simulator state.
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -39,9 +41,9 @@ build` and `colcon test`.
 | `ResetScenario` | `scenario_id`, `seed`, `enable_eval_mode` | `success`, `message` | Implemented on `sim_node`; `enable_eval_mode` must match startup `eval_mode`; message includes scenario hash, config hash, simulation time, reset generation transition, and safety state |
 | `TriggerEstop` | `reason` | `success`, `message` | Implemented on `sim_node`; latches `ESTOP` |
 | `ResetSafety` | `reason` | `success`, `message` | Implemented on `sim_node`; requires no active goals, low velocities, and no active contact faults |
-| `SolveIK` | `target_pose`, `seed_joint_positions[]`, `frame_id` | `success`, `joint_positions[]`, `position_error_m`, `orientation_error_rad`, `message` | Planned motion debug/test wrapper |
-| `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message` | Planned collision-aware planning |
-| `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message` | Planned isolated planning scene only (D4) |
+| `SolveIK` | `target_pose`, `seed_joint_positions[]`, `frame_id`, `position_tolerance_m`, `orientation_tolerance_rad`, `max_iterations`, `timeout_sec`, `number_of_restarts` | `success`, `joint_positions[]`, `position_error_m`, `orientation_error_rad`, `message`, `failure_reason`, `solve_time_sec`, `restarts_used`, `iterations` | Implemented on `motion_service_node`; TCP pose `panda_hand_tcp` in `world`/`panda_link0`/`robot_base`; zero tolerance/timeout/iteration/restart fields use configured defaults |
+| `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec`, `target_pose`, `frame_id`, `use_pose_goal`, `planning_backend`, `expected_scene_version` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message`, `failure_reason`, `planning_backend`, `scene_version`, `reset_generation`, `planning_time_sec`, `timed_trajectory`, `waypoint_count`, `path_length`, `min_sampled_clearance_m`, `geometric_path[]` | Implemented on `motion_service_node`; joint or pose goal (`rrt_connect` or `direct_interpolation`), returns timed trajectory + flattened geometric path; `expected_scene_version=0` skips exact-version check |
+| `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4) |
 | `GetSceneGraph` | `request_id` | `available`, `SceneGraph graph`, `message` | Planned scene query |
 | `GetGroundTruth` | `object_ids[]` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `message` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only |
 
@@ -94,15 +96,17 @@ disabled.
   within `start_tolerance_rad` (0.02 rad), otherwise `INVALID_GOAL = -1`. A
   nonzero trajectory header stamp older than 0.5 s or more than 5 s in the
   future is rejected with `OLD_HEADER_TIMESTAMP = -3`.
-- **Supported interpolation:** zero-velocity cubic smoothstep between consecutive
-  waypoints (with an implicit segment from current state to the first point when
-  its time > 0). Peak segment velocity `1.5·|Δq|/T` and acceleration
-  `6·|Δq|/T²` are validated against physical Franka limits
-  `[2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61] rad/s` and
-  `[15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0] rad/s²`; violations return
-  `INVALID_GOAL`. Trajectory duration must not exceed 30 s. Component
-  tolerances and point velocity/acceleration fields are not supported (component
-  tolerances rejected; position fields are used).
+- **Supported interpolation:** cubic Hermite between consecutive waypoints
+  (with an implicit segment from current state to the first point when its time
+  > 0). Optional point `velocities` and `accelerations` are accepted when their
+  lengths match the joint count; they must be finite and within physical Franka
+  limits (`[2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61] rad/s`,
+  `[15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0] rad/s²`). Velocities define Hermite
+  endpoint derivatives; zero-velocity or position-only points reproduce exactly
+  the historical zero-velocity smoothstep interpolation. Analytic peak segment
+  velocity/acceleration bounds are checked against the limits; violations return
+  `INVALID_GOAL`. Trajectory duration must not exceed 30 s. Component tolerance
+  entries are rejected; output/feedback uses position fields.
 - **Tolerances:** default path tolerance 0.15 rad, default goal tolerance
   0.03 rad, default goal-time tolerance 2.0 s; optional `path_tolerance` /
   `goal_tolerance` per-joint position entries override defaults (unspecified
@@ -206,18 +210,88 @@ scenario resets may randomize camera position/target.
   render queue depth/busy/pending, worker alive, RGB/depth/total latencies,
   observation age (sim/wall), achieved publish rate.
 
-## 3. Planned computation graph
+## 3. Implemented motion interfaces and planned nodes
 
-Planned nodes: `safety_monitor_node` (`embodied_motion`),
-`perception_node` (`embodied_perception`), `scene_node` (`embodied_scene`),
-`motion_service_node` (`embodied_motion`), `skill_server_node`
-(`embodied_skills`), `task_planner_node` (`embodied_task_planning`),
-`executive_node` (`embodied_executive`), `eval_node` (`embodied_eval`).
+### Motion service compatibility and semantics
 
-Planned topics/actions/services not listed in Section 2 include `/scene/graph`,
+All three services are served by `motion_service_node` with a bounded
+concurrency semaphore (`max_concurrent_plans = 2` by default; excess requests
+fail with `PLANNER_BUSY`). Planning requests operate on one immutable scene
+snapshot/version; a scene mutation during a request fails with `SCENE_CHANGED`.
+Motion services use `use_sim_time=false` for planning wall-clock deadlines,
+while `/joint_states` timestamps and diagnostics reset generations are tracked
+from the simulation. Structured `failure_reason` values are strings such as
+`NONE`, `INVALID_INPUT`, `INVALID_POSE`, `INVALID_FRAME`, `INVALID_SEED`,
+`INVALID_START`, `INVALID_GOAL`, `START_IN_COLLISION`, `GOAL_IN_COLLISION`,
+`IK_FAILED`, `TIMEOUT`, `NO_PATH`, `INVALID_PATH`, `SCENE_CHANGED`,
+`PLANNER_BUSY`, `COLLISION_DETECTED`, `INVALID_TRAJECTORY`, `INFEASIBLE_TIMING`,
+`VELOCITY_LIMIT_VIOLATION`, `ACCELERATION_LIMIT_VIOLATION`, and backend errors.
+
+**`/motion/update_planning_scene` JSON payload:** `scene_graph_json` is either a
+JSON object with optional fields `objects[]`, `remove_object_ids[]`,
+`clear_dynamic`, `replace`, `carried_object`, `detach_carried`, and
+`allowed_contacts[]`, or a bare JSON list of objects. `remove_missing=true`
+(or `clear_dynamic`/`replace`) replaces the explicit object set atomically. Each object
+uses the typed schema: `object_id`, `geometry_type` (`box`, `obb`, `sphere`,
+`cylinder`), `position_m[3]`, optional `orientation_xyzw[4]` (normalized),
+`frame_id` (`world`, `panda_link0`, `robot_base`), `size_m[3]` for box/OBB,
+`radius_m` for sphere/cylinder, `height_m` for cylinder, optional `padding_m`,
+`uncertainty_m`, `timestamp_s`, `source`
+(`static_config`, `controlled_fixture`, `perception_estimate`,
+`carried_estimate`), and `metadata`. `carried_object` contains either a
+collision object plus required `pose_in_tcp`, or `{collision_object, pose_in_tcp}`;
+attaching a carried object that duplicates an environment object is rejected.
+Allowed contacts contain `context_id`, `robot_links[]` (configured link names or
+aliases `fingers`, `palm`, `forearm`), `object_ids[]`, and optional `reason`.
+Updates are validated atomically; invalid payloads return `success=false` with
+the previous scene version unchanged.
+
+**Planning-scene isolation/provenance:** the planning model includes only the
+pinned Panda and configured static table; all movable obstacles enter through
+the explicit payload above. The node listens to `/joint_states` for legitimate
+current robot configuration and `/diagnostics` for reset generation; it does
+not read simulator ground truth, scenario seeds, or live `MjData`. Scene
+version increments on accepted updates; `PlanJointPath` reports the version and
+reset generation used. `UpdatePlanningScene` returns the new version on success
+or the unchanged current version on failure.
+
+### Implemented safety-monitor interfaces
+
+`safety_monitor_node` runs as a separate process and publishes:
+
+| Topic | Type | QoS | Notes |
+| --- | --- | --- | --- |
+| `/safety/monitor_status` | `embodied_interfaces/msg/SafetyStatus` | Reliable, transient-local, depth 1 | Monitor-owned status (`NOMINAL`, `WARNING`, `FAULT`, `ESTOP`); message includes `sim_estop`/`estop_required`/warnings/reason and notes simulator authority |
+| `/motion/safety_monitor/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | Reliable, volatile, depth 10 | Status name `safety_monitor`; keys include state, estop flags/faults/warnings/conditions, e-stop request/response counts, detection-to-request and response latencies, simulator authoritative state, and TCP/stamp-age metrics |
+
+It consumes `/joint_states`, `/clock`, `/safety/status`, and `/diagnostics` with
+configurable topic overrides (`joint_states_topic`, etc. via ROS parameters);
+it calls `/safety/trigger_estop` (`TriggerEstop`) with configurable retry interval
+`0.10 s` when any immediate/sustained condition requires e-stop. It never
+publishes `/safety/status`, never writes actuator controls, and never generates
+motion. Thresholds and grace/timing defaults are documented in
+[ARCHITECTURE.md](ARCHITECTURE.md) and `config/safety.yaml`.
+
+### `motion.launch.py`
+
+`ros2 launch embodied_bringup motion.launch.py` launches `sim_node`,
+`safety_monitor_node`, and `motion_service_node` with arguments:
+`scenario`, `seed`, `headless`, `viewer`, `eval_mode` (default `false`),
+`rtf`, `camera_rate`, `camera_width`, `camera_height`, `config_dir`,
+`motion_config`, `safety_config`, and `rviz`. `sim.launch.py` preserves its
+existing arguments and adds `config_dir` for explicit configuration roots.
+`eval_mode=false` ensures `/sim_eval/get_ground_truth` is absent.
+
+### Planned nodes and interfaces
+
+Planned nodes: `perception_node` (`embodied_perception`), `scene_node`
+(`embodied_scene`), `skill_server_node` (`embodied_skills`),
+`task_planner_node` (`embodied_task_planning`), `executive_node`
+(`embodied_executive`), `eval_node` (`embodied_eval`).
+
+Planned topics/actions/services not listed above include `/scene/graph`,
 `/scene/markers`, `/scene/get_graph`, `/scene/update`, `/perception/detect`,
-`/perception/debug_image`, `/motion/solve_ik`, `/motion/plan_joint_path`,
-`/motion/update_planning_scene`, `/skills/execute`, `/planner/plan_task`,
+`/perception/debug_image`, `/skills/execute`, `/planner/plan_task`,
 `/executive/execute_instruction`, `/executive/status`, and `/bt/snapshot`.
 Scene-graph objects and perception-derived object frames belong to later
 implementation; they must never be populated from privileged simulator ground
@@ -236,5 +310,11 @@ truth in autonomous paths.
   frame quaternion `(-0.5, 0.5, -0.5, 0.5)` (x, y, z, w).
 - **Gripper width:** total finger displacement `[0, 0.08] m`; inner pad gap =
   width + `0.003 m`.
+- **TCP / motion frames:** IK and Cartesian targets are TCP poses
+  (`panda_hand_tcp`, offset `[0, 0, 0.1034] m` in `panda_hand`) expressed in
+  `world`, `panda_link0` (robot-base REP-103 convention; `+x` forward,
+  `+y` left, `+z` up), or alias `robot_base`. Planning results reference the
+  same static table geometry as the simulation and explicitly supplied
+  collision objects in supported frames; no movable-object TF frames are used.
 - **Inference outputs:** JSON schema-validated by Pydantic; no executable code,
   shell commands, raw actuator commands, or joint trajectories from the LLM.

@@ -1,5 +1,11 @@
+# Explicit collision-object update for the isolated planning scene.
+# scene_graph_json contains a JSON object with objects[] (CollisionObject schema),
+# optional remove_object_ids[], clear_dynamic, replace, carried_object,
+# detach_carried, and allowed_contacts[]. Updates are validated atomically.
+# remove_missing=true replaces all explicit objects with the supplied object list.
 string scene_graph_json
 bool remove_missing
 ---
 bool success
 string message
+uint64 scene_version

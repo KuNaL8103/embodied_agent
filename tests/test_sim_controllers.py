@@ -587,3 +587,84 @@ def test_rendering_worker_latest_frame_only_and_generation_drop(monkeypatch):
     worker.close()
     assert worker.stats().worker_alive is False
     assert FakeRenderer.instances and FakeRenderer.instances[0].closed
+
+
+def test_velocity_aware_cubic_hermite_interpolation_and_limits():
+    delta = np.array([0.2, -0.1, 0.05, 0.08, -0.04, 0.06, 0.03])
+    target = HOME + delta
+    end_velocity = np.array([0.15, -0.05, 0.02, 0.03, 0.0, 0.02, 0.01])
+    points = [
+        TrajectoryPoint(tuple(HOME), 0.0, velocities=(0.0,) * 7),
+        TrajectoryPoint(tuple(target), 1.0, velocities=tuple(end_velocity)),
+    ]
+    trajectory = build_arm_trajectory(ROBOT_CFG, NAMES, points, HOME)
+    assert np.allclose(trajectory.sample(0.0)[0], HOME)
+    assert np.allclose(trajectory.sample(0.0)[1], np.zeros(7), atol=1e-9)
+    end_position, end_sample_velocity = trajectory.sample(1.0)
+    assert np.allclose(end_position, target)
+    # The controller holds at the final point after the trajectory duration.
+    assert np.allclose(end_sample_velocity, np.zeros(7))
+    mid_position, mid_velocity = trajectory.sample(0.5)
+    assert np.all(np.isfinite(mid_position)) and np.all(np.isfinite(mid_velocity))
+    # Cubic Hermite exactly matches boundary derivatives just inside the segment.
+    near_start = trajectory.segments[0].sample_full(1e-5)
+    assert np.max(np.abs(near_start[1])) < 1e-3
+    near_end = trajectory.segments[0].sample_full(1.0 - 1e-5)
+    assert np.max(np.abs(near_end[1] - end_velocity)) < 2e-3
+    # Analytic peak bounds dominate dense samples.
+    dense_times = np.linspace(0.0, 1.0, 201)
+    samples = [trajectory.segments[0].sample_full(float(t)) for t in dense_times]
+    dense_peak_velocity = np.max(np.abs(np.asarray([s[1] for s in samples])), axis=0)
+    dense_peak_acceleration = np.max(np.abs(np.asarray([s[2] for s in samples])), axis=0)
+    assert np.all(dense_peak_velocity <= trajectory.peak_velocity() + 1e-6)
+    assert np.all(dense_peak_acceleration <= trajectory.peak_acceleration() + 1e-3)
+
+    # Zero-velocity points reproduce the historical smoothstep interpolation.
+    smooth = build_arm_trajectory(
+        ROBOT_CFG,
+        NAMES,
+        [TrajectoryPoint(tuple(target), 1.0)],
+        HOME,
+    )
+    hermite_zero = build_arm_trajectory(
+        ROBOT_CFG,
+        NAMES,
+        [
+            TrajectoryPoint(tuple(HOME), 0.0, velocities=(0.0,) * 7),
+            TrajectoryPoint(tuple(target), 1.0, velocities=(0.0,) * 7),
+        ],
+        HOME,
+    )
+    for sample_time in (0.0, 0.25, 0.5, 0.75, 1.0):
+        assert np.allclose(smooth.sample(sample_time)[0], hermite_zero.sample(sample_time)[0])
+        assert np.allclose(smooth.sample(sample_time)[1], hermite_zero.sample(sample_time)[1])
+
+    # Invalid velocity arrays or velocity-limit violations are rejected.
+    with pytest.raises(TrajectoryError) as exc:
+        build_arm_trajectory(
+            ROBOT_CFG,
+            NAMES,
+            [TrajectoryPoint(tuple(HOME), 0.0, velocities=(0.0,) * 6)],
+            HOME,
+        )
+    assert exc.value.code == ERROR_INVALID_GOAL
+    with pytest.raises(TrajectoryError) as exc:
+        build_arm_trajectory(
+            ROBOT_CFG,
+            NAMES,
+            [TrajectoryPoint(tuple(HOME), 0.0, velocities=(float("nan"),) + (0.0,) * 6)],
+            HOME,
+        )
+    assert exc.value.code == ERROR_INVALID_GOAL
+    with pytest.raises(TrajectoryError) as exc:
+        build_arm_trajectory(
+            ROBOT_CFG,
+            NAMES,
+            [
+                TrajectoryPoint(tuple(HOME), 0.0, velocities=(0.0,) * 7),
+                TrajectoryPoint(tuple(target), 1.0, velocities=(5.0,) + (0.0,) * 6),
+            ],
+            HOME,
+        )
+    assert exc.value.code == ERROR_INVALID_GOAL
+    assert "velocity exceeds limit" in exc.value.message

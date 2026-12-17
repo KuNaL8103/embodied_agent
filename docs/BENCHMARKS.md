@@ -1,11 +1,14 @@
 # Benchmark Architecture — embodied_agent
 
-**Status of all benchmarks: NOT RUN.** The repository defines the evaluation
-architecture, profiles, disjoint splits, instruction families, metric
-definitions, and planned ablations, and implements simulation/evaluation trace
-utilities. No benchmark episodes have been executed and no benchmark results are
-reported. Simulation component measurements are reported separately in
-[TESTING.md](TESTING.md) and the README; they are not benchmark results.
+**Status of all full-system benchmarks: NOT RUN.** The repository defines the
+evaluation architecture, profiles, disjoint splits, instruction families,
+metric definitions, and planned ablations, and implements simulation/evaluation
+trace utilities. No autonomous full-system benchmark episodes have been
+executed and no full-system benchmark results are reported. Simulation and
+motion-planning component measurements/validations are reported separately in
+[TESTING.md](TESTING.md) and the README; they are not full-system benchmark
+results. Motion-planning validations use controlled explicit obstacle/carry
+fixtures and frozen development seeds, not perception-driven tasks.
 
 Configuration files:
 
@@ -91,7 +94,7 @@ telemetry and memory measurements must be reported with availability/limitations
 | Recovery disabled vs recovery enabled | Same seeded episodes with bounded recovery disabled/enabled | Safe termination remains |
 | Unvalidated vs deterministically validated LLM plans | Structured plans bypassing only semantic validation vs full validation | Never bypass low-level safety; unsafe plans must be rejected before execution |
 | Perception-derived localization vs privileged oracle localization | Same pipeline using perception vs explicitly labeled privileged oracle poses | Labeled as an oracle experiment for evaluation/diagnostic comparison only; never leak privileged state into autonomous pipeline |
-| Direct collision-checked interpolation vs sampling-based OMPL planning | Same scenes/goals with direct interpolation (where collision-checked) vs OMPL | Collision safety enforced in both |
+| Direct collision-checked interpolation vs sampling-based OMPL planning | Same scenes/goals with direct interpolation (where collision-checked) vs OMPL | Collision safety enforced in both; motion-subsystem component comparison completed on 50 controlled obstacle development cases (see Section 7), while the full-system benchmark ablation remains NOT RUN |
 | Development arrangements vs held-out arrangements | Same system/config evaluated on disjoint dev/held-out seeds | Held-out must not inform tuning |
 
 ## 6. Reporting rules
@@ -105,17 +108,34 @@ telemetry and memory measurements must be reported with availability/limitations
   perception/planning/execution; evaluator access is separated (D7).
 
 
-## 7. Simulation component measurements (not benchmark results)
+## 7. Simulation and motion component measurements (not benchmark results)
 
 The simulation integration includes locally measured component metrics
 (physics throughput, real-time factor, control jitter, offscreen rendering
 latency, camera publication rate/observation age, trajectory tracking,
 gripper response, cancellation/e-stop latency, and controlled contact-physics
-fixture outcomes). These are documented in [TESTING.md](TESTING.md) Section 5
-and in the repository README. They are not autonomous task benchmark results:
-perception, scene understanding, LLM planning, skills, executive, and the full
-benchmark runner remain planned, and all benchmark profiles/metrics above
-remain **NOT RUN**.
+fixture outcomes). The motion subsystem additionally provides frozen-seed
+component validation of FK/Jacobians, Mink IK (40/40 reachable), OMPL
+RRT-Connect on 50 obstacle-free + 50 obstacle-containing cases (100% planning
+and timing success), paired direct-interpolation comparison (direct baseline
+50/50 on obstacle-free cases, then 0/50 direct vs 50/50 RRT on identical obstacle
+cases), genuine ROS execution of all 100 final
+plans (zero unintended contacts/collisions/safety escalations), carried-object
+clearance and physical transport around an obstacle, controller-reference
+timing limits, independent safety-monitor injection/cancellation/reset/stale
+scenarios, and resource/lifecycle measurements. Detailed results, units,
+sample sizes, definitions, frozen thresholds, and preserved earlier attempts
+are documented in [TESTING.md](TESTING.md) Section 5, with per-case evidence
+under gitignored `artifacts/motion_planning/`.
+
+These are component validations on controlled explicit fixtures, not
+autonomous task benchmark results: perception, scene understanding, LLM
+planning, skills, executive, and the full benchmark runner remain planned, and
+all benchmark profiles/metrics and full-system ablations above remain
+**NOT RUN**. The motion-planning success/latency metric definitions in Section
+4 will be applied to held-out perception-driven tasks only after those
+components exist; development-seed controlled results must not be reported as
+held-out benchmark performance.
 
 Independent evaluation tooling added alongside simulation includes canonical
 scenario/configuration/physical-state hashing, scenario/episode identities,

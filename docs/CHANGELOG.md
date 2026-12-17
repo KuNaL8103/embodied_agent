@@ -2,6 +2,162 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Kinematics, collision-aware motion planning, and safety supervision
+
+### Added
+
+- **`embodied_motion` kinematics and Mink IK:** isolated Menagerie Panda model
+  with verified seven-joint mappings/limits/TCP `panda_hand_tcp`; forward
+  kinematics with normalized quaternion/rotation; 6×7 world-frame TCP Jacobians
+  validated against finite differences including near-limit/near-singular
+  configurations; deterministic multi-restart Mink 1.4.0 differential IK
+  (`FrameTask` on hand frame transformed to TCP target, `ConfigurationLimit`,
+  `VelocityLimit`, `PostureTask`, optional self-collision avoidance limit, DAQP,
+  candidate ranking/collision filtering, independent FK residual verification,
+  typed failures); collision-aware Cartesian straight-line approach/retreat with
+  sequential IK, joint continuity/limits, per-segment validation, and partial
+  path labeling.
+- **Isolated planning scene and collision checker:** `PlanningScene` owns its
+  own MuJoCo `MjModel`/`MjData` built from the pinned Panda + known static table
+  geometry + explicit typed collision objects (box/OBB/sphere/cylinder with
+  frame, orientation, padding, uncertainty, timestamp, provenance, metadata);
+  add/update/remove/replace/clear, atomic updates, versioning, reset generation,
+  snapshots, allowed-contact policies, and isolated carried-object attachment.
+  Distance-query collision checking covers robot self (adjacent parent-child
+  exclusions only), robot-table/obstacle, gripper-obstacle, carried-environment
+  and carried-unintended-robot clearances, intermediate-state path validation,
+  minimum clearance, narrow scoped allowed contacts, and attach/detach duplicate
+  prevention.
+- **Motion planners:** official OMPL 2.0.3 `RRTConnect` in 7-D joint space with
+  conservative internal validity resolution, shared planning deadline across
+  pose-IK candidates, deterministic seeded shortcutting revalidated
+  independently, lifecycle cleanup, typed failure reasons, and consistent
+  direct-interpolation baseline using equivalent scene/margins/policies/
+  resolution/goal/post-validation; owns success/failure metadata including
+  path length, waypoint count, validity checks, minimum sampled clearance, and
+  IK candidate details.
+- **TOPPRA timing and controller compatibility:** TOPPRA 0.6.11
+  `ParametrizeConstAccel`/`seidel` with spline resampling/retry and collision
+  revalidation, dense limit checks, conservative uniform time scaling for
+  discretized and controller-interpolated limits. `embodied_sim` arm controller
+  supports optional point velocities/accelerations with cubic Hermite
+  interpolation (zero-velocity points reproduce historical smoothstep exactly);
+  independent `TrajectoryValidator` checks ordering/dimensions/finite values/
+  timestamps/limits/start/end/timing/collisions/scene version/reset generation
+  and controller-reference samples at 5 ms.
+- **ROS trajectory executor:** reusable asynchronous `FollowJointTrajectory`
+  client with availability check, pre-execution validation, stale
+  start/scene/reset rejection, explicit tighter settling goal tolerance,
+  desired/actual feedback tracking monitoring, tracking-error cancellation,
+  wall/simulation watchdogs, cancellation, e-stop/reset awareness, and
+  structured outcomes/metrics (`SUCCEEDED`, `GOAL_REJECTED`,
+  `INVALID_TRAJECTORY`, `STALE_START`, `SCENE_CHANGED`, `TRACKING_ERROR`,
+  `TIMEOUT`, `CANCELLED`, `ESTOPPED`, `COLLISION`, `RESET`,
+  `SERVER_UNAVAILABLE`, `STATE_STALE`).
+- **Independent safety monitor:** `safety_monitor_node` separate ROS process
+  observing `/joint_states`, `/clock`, `/safety/status`, `/diagnostics`; joint
+  position/velocity limits, nonfinite/malformed/stale/missing state, clock
+  stalls, unexpected contact/safety faults, controller/simulation faults, TCP
+  workspace bounds; startup/reset grace, warning/sustained/immediate policies,
+  latching, retry, separate `/safety/monitor_status` and
+  `/motion/safety_monitor/diagnostics`, calls authoritative
+  `/safety/trigger_estop`; explicit reset required.
+- **ROS motion services and bringup:** `/motion/solve_ik`,
+  `/motion/plan_joint_path`, `/motion/update_planning_scene` with bounded
+  concurrency (`max_concurrent_plans=2`), atomic scene updates, scene/reset
+  version freshness, structured failure reasons, and no privileged-service
+  access; extended `.srv` definitions; `embodied_bringup/launch/motion.launch.py`
+  launching simulation, monitor, and services with `eval_mode=false` default;
+  `sim.launch.py` gains `config_dir`; installed motion/safety configuration and
+  console scripts.
+- **Configuration:** `config/motion.yaml` (table geometry, clearances, IK,
+  Cartesian, OMPL, TOPPRA, executor, services) and `config/safety.yaml`
+  (topics/service, tolerances, workspace bounds, grace/stale/sustained timings,
+  publish rates, retry policy); `embodied_motion/config` resource link.
+- **Validation and demonstrations:** frozen development-seed manifests and hash
+  verification, resumable bounded-batch IK/planning/timing/execution/safety/
+  resource/carried-transport validation runner
+  (`scripts/validation/motion_planning_validation.py`), controlled grasp/
+  transport fixture helper, and `scripts/generate_motion_demos.py` with public
+  media `collision_aware_motion.gif`, `motion_planner_comparison.png`,
+  `trajectory_tracking.png`, `carried_object_clearance.gif`, and
+  `safety_monitor_estop.gif`.
+- **Tests and boundaries:** new unit/integration/architecture tests for
+  kinematics, IK, scene isolation/collision/allowed contacts/carried objects,
+  planners/timing/validator, safety monitor, ROS motion services/execution/
+  cancellation/e-stop/reset/monitor injection/render responsiveness/FK-vs-TF,
+  and static/runtime privileged-boundary checks; CI fetches pinned assets before
+  unit tests and runs non-rendering motion integration tests.
+
+### Validated
+
+- **IK:** 40/40 reachable frozen targets within `0.001 m` / `0.01 rad`; max
+  residuals `8.09e-5 m` / `3.68e-5 rad`; latency mean `0.0288 s`, median
+  `0.0268 s`, p95 `0.0415 s`, max `0.0538 s`; all six invalid/unreachable/
+  timeout/collision probes failed with expected typed reasons.
+- **Planning:** Experiment A obstacle-free 50/50 plan and timing success
+  (planning latency mean `0.138 s`, max `1.362 s`; timing mean `0.156 s`, max
+  `0.491 s`; min sampled clearance `0.01592 m`); Experiment B obstacle 50/50
+  plan/timing success (latency mean `0.317 s`, max `0.489 s`; timing mean
+  `0.253 s`, max `0.619 s`; min clearance `0.01536 m`); zero limit violations.
+- **Direct vs RRT:** direct-interpolation baseline validated on 50 obstacle-free
+  cases (`50/50`, latency mean `0.0397 s`, not sabotaged); identical 50 obstacle
+  cases: direct `0/50` (all `INVALID_PATH`, latency mean `0.0105 s`), RRT-Connect
+  `50/50`, paired `rrt_only_succeeds = 50`.
+- **Timing:** 100/100 timed trajectories valid; zero limit violations;
+  controller-reference max velocity ≤ `1.240 rad/s`, max acceleration ≤
+  `4.961 rad/s²`; conservative time scale mean `2.423`.
+- **Genuine ROS execution:** 50/50 obstacle-free and 50/50 obstacle final
+  frozen plans executed `SUCCEEDED` through `FollowJointTrajectory`; zero
+  failures, unintended contacts, collision events, or safety escalations; max
+  final error `0.0156 rad`, max tracking RMSE `0.0238 rad`.
+- **Carried-object:** robot-only direct path valid, carried direct path rejected
+  (`carried-obstacle_0`), carried RRT-Connect alternative valid (3 waypoints,
+  min sampled clearance `0.01044 m`), TOPPRA timed, real physical grasp and
+  transport around obstacle `SUCCEEDED` with displacement `0.2273 m`, relative
+  displacement change `0.00277 m`, zero unintended contacts, `NOMINAL` safety.
+- **Safety/cancellation:** all required outcomes observed (`CANCELLED`,
+  `STALE_START`, `SCENE_CHANGED`, `ESTOPPED`, `RESET`, typed `TIMEOUT`, latched
+  rejection, explicit reset, independent monitor injection → actual simulator
+  e-stop, stale stream e-stop, concurrent planning/rendering cancellation).
+  Final measured end-to-end cancellation `0.047 s`, e-stop `0.033 s`, monitor
+  injection-to-`ESTOP` `0.099 s` with 1/1 request/response and 0 nominal false
+  positives, stale stream `0.697 s`, render-concurrent cancellation `0.066 s`;
+  all within 0.5 s budget.
+- **Resources:** scene construction mean `0.093 s` (median `0.049 s`), updates
+  mean `0.079 s` (median `0.050 s`); 30 repeated OMPL plans 30/30 with RSS delta
+  `0.0156 MiB`; peak process RSS `536.6 MiB`; CPU thermal telemetry unavailable
+  in WSL2 (NOT MEASURED).
+- **Regressions and tests:** Ruff clean; 188 unit, 18 architecture, 12
+  non-render sim, 8 render, 17 total sim, 13 non-render integration, 16 total
+  integration, 221 full root pytest; 10-package colcon build; colcon test 22
+  passed; representative cube/cylinder physical-lift fixtures rerun after
+  controller compatibility change both succeeded (lifts `0.1503 m` / `0.1475 m`).
+
+### Known limitations
+
+- Motion validation uses explicit controlled obstacle/carry fixtures and frozen
+  development seeds, not perception-derived scenes or full-system benchmarks.
+  Perception, scene graph, grasp selection, LLM planner, executive, and full
+  benchmark runner remain planned; all full-system benchmark results remain
+  **NOT RUN**.
+- Collision checking is discretized (~0.02 rad path resolution; ~0.015 rad
+  OMPL internal validity) and resolution-dependent, not a continuous-collision
+  proof; configured margins are not a universal guarantee for tracking error or
+  future perception uncertainty.
+- Carried transport uses a controlled physical grasp fixture and explicit
+  estimated geometry; the isolated attachment is only in the planning model.
+  OMPL is probabilistic with bounded timeout; typed failures are not proofs of
+  infeasibility.
+- Monitor e-stop validation uses synthetic ROS joint-state injection in an
+  isolated fixture; simulation safety is not hardware-certified. CPU thermal
+  telemetry is unavailable on the audited host; bounded batches/cooldowns were
+  used and GPU telemetry was not treated as CPU temperature.
+- OMPL 2.0.3 may emit nanobind shutdown leak diagnostics with exit code 0;
+  repeated-planning lifecycle remained stable. Rendering-on-demand CPU limits
+  and GPU/CUDA non-validation limitations from the simulation integration
+  remain.
+
 ## [Unreleased] — MuJoCo simulation and ROS 2 integration
 
 ### Added

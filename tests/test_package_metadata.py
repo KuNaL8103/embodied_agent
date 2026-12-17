@@ -70,8 +70,12 @@ def test_expected_console_entry_points_are_defined():
     assert "env_probe = embodied_bringup.env_probe:main" in bringup_setup
     sim_setup = (SRC / "embodied_sim" / "setup.py").read_text(encoding="utf-8")
     assert "sim_node = embodied_sim.sim_node:main" in sim_setup
+    motion_setup = (SRC / "embodied_motion" / "setup.py").read_text(encoding="utf-8")
+    assert "motion_service_node = embodied_motion.motion_service_node:main" in motion_setup
+    assert "safety_monitor_node = embodied_motion.safety_monitor_node:main" in motion_setup
+    implemented = ("embodied_bringup", "embodied_sim", "embodied_motion")
     for package in PYTHON_PACKAGES:
-        if package in ("embodied_bringup", "embodied_sim"):
+        if package in implemented:
             continue
         setup_text = (SRC / package / "setup.py").read_text(encoding="utf-8")
         assert "console_scripts" in setup_text

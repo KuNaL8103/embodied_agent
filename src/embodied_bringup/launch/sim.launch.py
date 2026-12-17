@@ -20,6 +20,7 @@ def generate_launch_description() -> LaunchDescription:
     camera_rate = LaunchConfiguration("camera_rate")
     camera_width = LaunchConfiguration("camera_width")
     camera_height = LaunchConfiguration("camera_height")
+    config_dir = LaunchConfiguration("config_dir")
     rviz = LaunchConfiguration("rviz")
 
     sim_node = Node(
@@ -39,6 +40,7 @@ def generate_launch_description() -> LaunchDescription:
                 "camera_rate": camera_rate,
                 "camera_width": camera_width,
                 "camera_height": camera_height,
+                "config_dir": config_dir,
                 "use_sim_time": False,
             }
         ],
@@ -69,6 +71,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("camera_rate", default_value="1.0"),
             DeclareLaunchArgument("camera_width", default_value="640"),
             DeclareLaunchArgument("camera_height", default_value="480"),
+            DeclareLaunchArgument("config_dir", default_value=""),
             DeclareLaunchArgument("rviz", default_value="false"),
             LogInfo(
                 condition=IfCondition(

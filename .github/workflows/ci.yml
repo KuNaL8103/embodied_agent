@@ -43,6 +43,9 @@ jobs:
       - name: Create project virtual environment and install pinned dependencies
         run: ./scripts/setup_env.sh
 
+      - name: Fetch pinned MuJoCo Menagerie assets
+        run: ./scripts/fetch_assets.sh
+
       - name: Ruff lint checks
         shell: bash
         run: |
@@ -84,9 +87,6 @@ jobs:
         run: |
           source scripts/env.sh
           colcon test-result --verbose
-
-      - name: Fetch pinned MuJoCo Menagerie assets
-        run: ./scripts/fetch_assets.sh
 
       - name: ROS 2 integration tests (non-rendering simulation and interface checks)
         shell: bash

@@ -1,9 +1,21 @@
+# Inverse kinematics service (thin ROS wrapper over the ROS-independent Mink IK core).
+# target_pose is the desired TCP (panda_hand_tcp) pose expressed in frame_id
+# (world, panda_link0 or robot_base). Tolerances/runtime are SI units/seconds.
 geometry_msgs/Pose target_pose
 float64[] seed_joint_positions
 string frame_id
+float64 position_tolerance_m
+float64 orientation_tolerance_rad
+int32 max_iterations
+float64 timeout_sec
+int32 number_of_restarts
 ---
 bool success
 float64[] joint_positions
 float64 position_error_m
 float64 orientation_error_rad
 string message
+string failure_reason
+float64 solve_time_sec
+int32 restarts_used
+int32 iterations

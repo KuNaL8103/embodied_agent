@@ -1,7 +1,9 @@
 # Technical Roadmap — embodied_agent
 
 This roadmap describes the project's validated capabilities and planned
-technical features. Planned capabilities are not yet implemented.
+technical features. Planned capabilities are not yet implemented; validated
+motion-planning studies use controlled explicit fixtures and are not
+perception-driven or full-system benchmark results.
 
 ## Status overview
 
@@ -10,7 +12,7 @@ technical features. Planned capabilities are not yet implemented.
 | Environment, workspace scaffolding, interfaces, and dependency validation | **Validated** |
 | Configurable tabletop simulation and ROS 2 integration | **Validated** |
 | RGB-D calibration, TF2 hierarchy, trajectory and gripper controllers, contact safety, evaluation boundary utilities | **Validated** |
-| Kinematics, collision-aware motion planning, and extended safety monitoring | Planned |
+| Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
 | Event-driven open-vocabulary perception workers | Planned |
 | 3D scene understanding and spatial reasoning | Planned |
 | Reusable geometric manipulation skills | Planned |
@@ -63,13 +65,63 @@ technical features. Planned capabilities are not yet implemented.
 - Genuine demonstrations: randomized tabletop scenes, calibrated RGB-D panel,
   ROS trajectory execution, and controlled gripper contact validation.
 
+### Kinematics, collision-aware motion planning, and safety supervision
+
+- `embodied_motion` implements isolated Panda forward kinematics and 6×7
+  world-frame TCP Jacobians verified against finite differences; deterministic
+  multi-restart Mink IK (`FrameTask` on the actual hand frame transformed to
+  `panda_hand_tcp`, configuration/velocity/posture/self-collision limits, DAQP,
+  independent FK verification, candidate ranking/filtering, typed failures);
+  straight-line collision-aware Cartesian approach/retreat with sequential IK;
+  and an independent `PlanningScene` owning its own MuJoCo `MjModel`/`MjData`
+  built only from the pinned Panda, static table geometry, and explicit typed
+  collision objects with provenance/padding/uncertainty/versioning and isolated
+  carried-object attachment.
+- Collision checking via MuJoCo distance queries covers robot self-collision
+  (adjacent-link exclusions only), robot-table/obstacle, gripper-obstacle,
+  carried-object-environment and carried-vs-unintended-robot checks, configurable
+  clearances, intermediate-state path validation (~0.02 rad resolution),
+  narrow allowed-contact contexts (no leakage), and carried attach/detach
+  duplicate prevention. Discretized checks are documented as resolution-dependent.
+- Genuine official OMPL 2.0.3 `RRTConnect` in 7-D joint space with conservative
+  internal validity resolution, goal/pose resolution through multiple IK
+  candidates, shared deadlines, deterministic shortcutting with revalidation,
+  lifecycle cleanup, and typed failures; direct-interpolation baseline uses
+  identical scene/margins/policies/resolution and rejects intermediate collisions.
+- TOPPRA 0.6.11 `ParametrizeConstAccel` time parameterization with spline
+  resampling/retry, collision revalidation, dense limit validation, conservative
+  time scaling for discretized and controller-interpolated limits; controller
+  compatibility via optional point velocities/accelerations with cubic Hermite
+  interpolation (zero-velocity points preserve historical smoothstep); explicit
+  trajectory validator; reusable `FollowJointTrajectory` executor with
+  stale-start/scene/reset checks, tracking monitors, cancellation, e-stop/reset
+  handling, and structured outcomes/metrics.
+- Independent `safety_monitor_node` process observing `/joint_states`, `/clock`,
+  `/safety/status`, and `/diagnostics`; joint/velocity/workspace/fault/stale-state
+  checks with grace, sustained-violation, warnings, latching, retry policy,
+  separate status/diagnostics, and calls to authoritative
+  `/safety/trigger_estop`; explicit reset required; never writes actuators.
+- ROS services `/motion/solve_ik`, `/motion/plan_joint_path`,
+  `/motion/update_planning_scene` with bounded concurrency and atomic scene
+  updates; `motion.launch.py` launches simulation, monitor, and services with
+  `eval_mode=false` default; static/runtime privileged-boundary checks extended
+  to `embodied_motion`.
+- Quantitative component validation (frozen development seeds and thresholds;
+  preserved attempts): 40/40 IK reachable successes; 50/50 obstacle-free and
+  50/50 obstacle RRT-Connect plans timed; 0/50 direct vs 50/50 RRT paired
+  comparison on the same obstacle cases; 50/50 + 50/50 genuine ROS executions
+  with zero unintended contacts/collision events/safety escalations; carried
+  robot-only valid/direct-carried collision/RRT alternative and real physical
+  transport success; 100/100 timing/controller-reference validations with zero
+  limit violations; safety/cancellation/stale/reset/monitor-injection outcomes
+  within the 0.5 s budget; resource/lifecycle measurements; and seven genuine
+  feature-based demonstrations (FK/IK reach, Cartesian approach/retreat,
+  planner comparison, collision-aware execution/tracking, carried transport,
+  independent-monitor e-stop). Motion studies are component validation, not
+  full-system benchmark results; all full-system benchmark results remain
+  **NOT RUN**.
+
 ## Planned capabilities
-
-### Kinematics, collision-aware motion planning, and safety monitoring
-
-- Mink IK service, isolated MuJoCo planning model, collision checking, OMPL
-  motion planning, TOPPRA trajectory timing, and extended independent safety
-  monitoring beyond the simulation-node contact safety.
 
 ### Event-driven open-vocabulary perception workers
 

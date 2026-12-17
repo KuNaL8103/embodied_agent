@@ -1,0 +1,33 @@
+# Independent safety-monitor configuration.
+# The simulator remains the authoritative safety latch owner; the monitor
+# observes legitimate ROS interfaces and requests the existing e-stop service.
+safety_monitor:
+  topics:
+    clock: /clock
+    joint_states: /joint_states
+    safety_status: /safety/status
+    diagnostics: /diagnostics
+    monitor_status: /safety/monitor_status
+    monitor_diagnostics: /motion/safety_monitor/diagnostics
+  services:
+    trigger_estop: /safety/trigger_estop
+  joint_position_tolerance_rad: 0.05
+  joint_velocity_limit_scale: 1.05
+  joint_velocity_tolerance_rad_s: 0.15
+  workspace_bounds_m:
+    x: [0.0, 1.0]
+    y: [-0.9, 0.9]
+    z: [0.0, 1.4]
+  joint_limit_warning_margin_rad: 0.10
+  workspace_warning_margin_m: 0.02
+  stale_joint_state_timeout_sim_s: 0.5
+  stale_joint_state_timeout_wall_s: 1.0
+  clock_stall_timeout_wall_s: 1.5
+  startup_grace_wall_s: 3.0
+  reset_grace_wall_s: 0.5
+  sustained_violation_s: 0.15
+  evaluation_period_s: 0.02
+  monitor_publish_rate_hz: 20.0
+  monitor_diagnostics_rate_hz: 5.0
+  estop_retry_interval_s: 0.10
+  estop_service_timeout_s: 0.5

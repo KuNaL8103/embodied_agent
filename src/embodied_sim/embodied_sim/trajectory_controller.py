@@ -41,6 +41,8 @@ class TrajectoryError(ValueError):
 class TrajectoryPoint:
     positions: tuple[float, ...]
     time_from_start_s: float
+    velocities: tuple[float, ...] | None = None
+    accelerations: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -49,18 +51,94 @@ class TrajectorySegment:
     t_end: float
     q_start: np.ndarray
     q_end: np.ndarray
+    q_start_velocity: np.ndarray | None = None
+    q_end_velocity: np.ndarray | None = None
 
-    def sample(self, t: float) -> tuple[np.ndarray, np.ndarray]:
+    def _velocities(self) -> tuple[np.ndarray, np.ndarray]:
+        start_velocity = (
+            np.zeros_like(self.q_start)
+            if self.q_start_velocity is None
+            else np.asarray(self.q_start_velocity, dtype=float)
+        )
+        end_velocity = (
+            np.zeros_like(self.q_end)
+            if self.q_end_velocity is None
+            else np.asarray(self.q_end_velocity, dtype=float)
+        )
+        return start_velocity, end_velocity
+
+    def sample_full(self, t: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         duration = self.t_end - self.t_start
         if duration <= 0.0:
-            return self.q_end.copy(), np.zeros_like(self.q_end)
+            return (
+                self.q_end.copy(),
+                np.zeros_like(self.q_end),
+                np.zeros_like(self.q_end),
+            )
         u = (t - self.t_start) / duration
         u = min(max(u, 0.0), 1.0)
-        blend = 3.0 * u * u - 2.0 * u * u * u
-        blend_dot = (6.0 * u - 6.0 * u * u) / duration
-        position = self.q_start + blend * (self.q_end - self.q_start)
-        velocity = blend_dot * (self.q_end - self.q_start)
+        v_start, v_end = self._velocities()
+        # Cubic Hermite with zero endpoint velocities is exactly the smoothstep
+        # policy used for position-only trajectories.
+        h00 = 2.0 * u * u * u - 3.0 * u * u + 1.0
+        h10 = u * u * u - 2.0 * u * u + u
+        h01 = -2.0 * u * u * u + 3.0 * u * u
+        h11 = u * u * u - u * u
+        position = (
+            h00 * self.q_start
+            + h10 * duration * v_start
+            + h01 * self.q_end
+            + h11 * duration * v_end
+        )
+        dh00 = (6.0 * u * u - 6.0 * u) / duration
+        dh10 = 3.0 * u * u - 4.0 * u + 1.0
+        dh01 = (-6.0 * u * u + 6.0 * u) / duration
+        dh11 = 3.0 * u * u - 2.0 * u
+        velocity = dh00 * self.q_start + dh10 * v_start + dh01 * self.q_end + dh11 * v_end
+        acceleration = (
+            ((12.0 * u - 6.0) / (duration * duration)) * (self.q_start - self.q_end)
+            + ((6.0 * u - 4.0) / duration) * v_start
+            + ((6.0 * u - 2.0) / duration) * v_end
+        )
+        return position, velocity, acceleration
+
+    def sample(self, t: float) -> tuple[np.ndarray, np.ndarray]:
+        position, velocity, _ = self.sample_full(t)
         return position, velocity
+
+    def peak_velocity(self) -> np.ndarray:
+        duration = self.t_end - self.t_start
+        delta = self.q_end - self.q_start
+        if duration <= 0.0:
+            return np.zeros_like(delta)
+        v_start, v_end = self._velocities()
+        if not np.any(v_start) and not np.any(v_end):
+            return 1.5 * np.abs(delta) / duration
+        # qdot(u) is quadratic; its extrema are endpoints and possible vertex.
+        c0 = v_start
+        c1 = (6.0 * delta / duration) - 4.0 * v_start - 2.0 * v_end
+        c2 = -(6.0 * delta / duration) + 3.0 * v_start + 3.0 * v_end
+        peak = np.maximum(np.abs(c0), np.abs(c0 + c1 + c2))
+        denominator = 2.0 * c2
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vertex = np.where(np.abs(c2) > 1e-15, -c1 / denominator, -1.0)
+        inside = (vertex > 0.0) & (vertex < 1.0)
+        vertex_value = np.abs(c0 + c1 * vertex + c2 * vertex * vertex)
+        peak = np.where(inside, np.maximum(peak, vertex_value), peak)
+        return peak
+
+    def peak_acceleration(self) -> np.ndarray:
+        duration = self.t_end - self.t_start
+        delta = self.q_end - self.q_start
+        if duration <= 0.0:
+            return np.zeros_like(delta)
+        v_start, v_end = self._velocities()
+        if not np.any(v_start) and not np.any(v_end):
+            return 6.0 * np.abs(delta) / (duration * duration)
+        # qddot(u) is linear in u, so its maximum magnitude is at an endpoint.
+        accel_start = 6.0 * delta / (duration * duration) - (4.0 * v_start + 2.0 * v_end) / duration
+        accel_end = -6.0 * delta / (duration * duration) + (2.0 * v_start + 4.0 * v_end) / duration
+        return np.maximum(np.abs(accel_start), np.abs(accel_end))
 
 
 @dataclass(frozen=True)
@@ -70,35 +148,45 @@ class ArmTrajectory:
     final_positions: np.ndarray
     source_joint_names: tuple[str, ...]
 
-    def sample(self, elapsed_s: float) -> tuple[np.ndarray, np.ndarray]:
+    def sample_full(self, elapsed_s: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if elapsed_s <= 0.0:
             seg = self.segments[0] if self.segments else None
             if seg is None:
-                return self.final_positions.copy(), np.zeros_like(self.final_positions)
-            return seg.sample(0.0)
+                return (
+                    self.final_positions.copy(),
+                    np.zeros_like(self.final_positions),
+                    np.zeros_like(self.final_positions),
+                )
+            return seg.sample_full(0.0)
         if elapsed_s >= self.duration_s:
-            return self.final_positions.copy(), np.zeros_like(self.final_positions)
+            return (
+                self.final_positions.copy(),
+                np.zeros_like(self.final_positions),
+                np.zeros_like(self.final_positions),
+            )
         for segment in self.segments:
             if segment.t_start <= elapsed_s <= segment.t_end:
-                return segment.sample(elapsed_s)
-        return self.final_positions.copy(), np.zeros_like(self.final_positions)
+                return segment.sample_full(elapsed_s)
+        return (
+            self.final_positions.copy(),
+            np.zeros_like(self.final_positions),
+            np.zeros_like(self.final_positions),
+        )
+
+    def sample(self, elapsed_s: float) -> tuple[np.ndarray, np.ndarray]:
+        position, velocity, _ = self.sample_full(elapsed_s)
+        return position, velocity
 
     def peak_velocity(self) -> np.ndarray:
         peak = np.zeros(7)
         for seg in self.segments:
-            duration = seg.t_end - seg.t_start
-            if duration > 0.0:
-                peak = np.maximum(peak, 1.5 * np.abs(seg.q_end - seg.q_start) / duration)
+            peak = np.maximum(peak, seg.peak_velocity())
         return peak
 
     def peak_acceleration(self) -> np.ndarray:
         peak = np.zeros(7)
         for seg in self.segments:
-            duration = seg.t_end - seg.t_start
-            if duration > 0.0:
-                peak = np.maximum(
-                    peak, 6.0 * np.abs(seg.q_end - seg.q_start) / (duration * duration)
-                )
+            peak = np.maximum(peak, seg.peak_acceleration())
         return peak
 
 
@@ -207,16 +295,67 @@ def build_arm_trajectory(
                 f"point {index} violates position limits for "
                 f"{robot_cfg.ros_joint_names[bad]}: {ordered[bad]:.5f}",
             )
+        ordered_velocities: tuple[float, ...] | None = None
+        if point.velocities is not None and len(point.velocities) > 0:
+            raw_velocities = list(point.velocities)
+            if len(raw_velocities) != len(joint_names):
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL,
+                    f"point {index} has {len(raw_velocities)} velocities for "
+                    f"{len(joint_names)} joints",
+                )
+            ordered_v = np.array([raw_velocities[reorder[i]] for i in range(7)], dtype=float)
+            if not np.isfinite(ordered_v).all():
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL, f"point {index} contains non-finite velocities"
+                )
+            if np.any(np.abs(ordered_v) > velocities + 1e-6):
+                joint = int(np.argmax(np.abs(ordered_v) - velocities))
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL,
+                    f"point {index} velocity exceeds limit for "
+                    f"{robot_cfg.ros_joint_names[joint]}: "
+                    f"{abs(ordered_v[joint]):.4f} > {velocities[joint]:.4f} rad/s",
+                )
+            ordered_velocities = tuple(float(v) for v in ordered_v)
+        ordered_accelerations: tuple[float, ...] | None = None
+        if point.accelerations is not None and len(point.accelerations) > 0:
+            raw_accelerations = list(point.accelerations)
+            if len(raw_accelerations) != len(joint_names):
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL,
+                    f"point {index} has {len(raw_accelerations)} accelerations for "
+                    f"{len(joint_names)} joints",
+                )
+            ordered_a = np.array([raw_accelerations[reorder[i]] for i in range(7)], dtype=float)
+            if not np.isfinite(ordered_a).all():
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL, f"point {index} contains non-finite accelerations"
+                )
+            if np.any(np.abs(ordered_a) > accelerations + 1e-6):
+                joint = int(np.argmax(np.abs(ordered_a) - accelerations))
+                raise TrajectoryError(
+                    ERROR_INVALID_GOAL,
+                    f"point {index} acceleration exceeds limit for "
+                    f"{robot_cfg.ros_joint_names[joint]}: "
+                    f"{abs(ordered_a[joint]):.4f} > {accelerations[joint]:.4f} rad/s^2",
+                )
+            ordered_accelerations = tuple(float(v) for v in ordered_a)
         canonical_points.append(
             TrajectoryPoint(
                 positions=tuple(float(v) for v in ordered),
                 time_from_start_s=float(point.time_from_start_s),
+                velocities=ordered_velocities,
+                accelerations=ordered_accelerations,
             )
         )
 
     segments: list[TrajectorySegment] = []
     first = canonical_points[0]
     first_q = np.asarray(first.positions, dtype=float)
+    first_velocity = (
+        np.asarray(first.velocities, dtype=float) if first.velocities is not None else None
+    )
     if first.time_from_start_s == 0.0:
         start_error = float(np.max(np.abs(first_q - current)))
         if start_error > robot_cfg.start_tolerance:
@@ -226,6 +365,7 @@ def build_arm_trajectory(
                 f"{start_error:.4f} rad (tolerance {robot_cfg.start_tolerance:.4f} rad)",
             )
         previous_q = first_q.copy()
+        previous_velocity = first_velocity
         previous_t = 0.0
         start_index = 1
     else:
@@ -235,22 +375,31 @@ def build_arm_trajectory(
                 t_end=first.time_from_start_s,
                 q_start=current.copy(),
                 q_end=first_q.copy(),
+                q_start_velocity=None,
+                q_end_velocity=first_velocity,
             )
         )
         previous_q = first_q.copy()
+        previous_velocity = first_velocity
         previous_t = first.time_from_start_s
         start_index = 1
     for point in canonical_points[start_index:]:
         q = np.asarray(point.positions, dtype=float)
+        point_velocity = (
+            np.asarray(point.velocities, dtype=float) if point.velocities is not None else None
+        )
         segments.append(
             TrajectorySegment(
                 t_start=previous_t,
                 t_end=point.time_from_start_s,
                 q_start=previous_q.copy(),
                 q_end=q.copy(),
+                q_start_velocity=previous_velocity,
+                q_end_velocity=point_velocity,
             )
         )
         previous_q = q.copy()
+        previous_velocity = point_velocity
         previous_t = point.time_from_start_s
     if not segments:
         # Single waypoint at t=0 within start tolerance: zero-duration hold goal.
@@ -268,9 +417,8 @@ def build_arm_trajectory(
         dt = seg.t_end - seg.t_start
         if dt <= 0.0:
             continue
-        delta = np.abs(seg.q_end - seg.q_start)
-        peak_velocity = 1.5 * delta / dt
-        peak_acceleration = 6.0 * delta / (dt * dt)
+        peak_velocity = seg.peak_velocity()
+        peak_acceleration = seg.peak_acceleration()
         if np.any(peak_velocity > velocities + 1e-6):
             joint = int(np.argmax(peak_velocity - velocities))
             raise TrajectoryError(

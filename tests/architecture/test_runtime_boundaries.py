@@ -95,7 +95,21 @@ def test_no_artificial_live_scene_attachment_constraints():
     assert set(qpos_writers) <= {
         "src/embodied_sim/embodied_sim/sim_world.py",
         "src/embodied_sim/embodied_sim/rendering.py",
+        "src/embodied_motion/embodied_motion/planning_scene.py",
+        "src/embodied_motion/embodied_motion/collision_checker.py",
+        "src/embodied_motion/embodied_motion/kinematics.py",
     }, sorted(set(qpos_writers))
+    # Isolated planning/kinematics qpos writes must be confined to private
+    # MuJoCo models and never import or receive the live simulator world.
+    for relative in (
+        "src/embodied_motion/embodied_motion/planning_scene.py",
+        "src/embodied_motion/embodied_motion/collision_checker.py",
+        "src/embodied_motion/embodied_motion/kinematics.py",
+    ):
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        assert "sim_world" not in text
+        assert "SimWorld" not in text
+        assert "embodied_sim.privileged" not in text
 
 
 def test_privileged_provider_imports_are_isolated_and_eval_gated():

@@ -761,10 +761,14 @@ class SimNode(Node):
             points: list[TrajectoryPoint] = []
             for point in trajectory.points:
                 positions = tuple(float(v) for v in point.positions)
+                point_velocities = tuple(float(v) for v in point.velocities)
+                point_accelerations = tuple(float(v) for v in point.accelerations)
                 points.append(
                     TrajectoryPoint(
                         positions=positions,
                         time_from_start_s=duration_to_seconds(point.time_from_start),
+                        velocities=point_velocities or None,
+                        accelerations=point_accelerations or None,
                     )
                 )
             stamp = trajectory.header.stamp

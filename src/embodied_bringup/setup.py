@@ -9,7 +9,10 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/embodied_bringup/launch", ["launch/sim.launch.py"]),
+        (
+            "share/embodied_bringup/launch",
+            ["launch/sim.launch.py", "launch/motion.launch.py"],
+        ),
         ("share/embodied_bringup/rviz", ["rviz/sim.rviz"]),
     ],
     install_requires=["setuptools"],

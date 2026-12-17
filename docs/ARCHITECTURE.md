@@ -1,10 +1,11 @@
 # Architecture — embodied_agent
 
 This document defines the architecture baseline, its non-negotiable constraints,
-the implemented simulation/ROS 2 integration, and the planned end-to-end
-pipeline. The broader autonomous stack (perception workers, scene graph,
-motion planning services, manipulation skills, local LLM planning, behavior-tree
-executive, full benchmark runner) is planned and not yet implemented.
+the implemented simulation/ROS 2 integration, and the implemented
+kinematics/collision-aware motion-planning and safety-supervision subsystem.
+The broader autonomous stack (perception workers, scene graph, manipulation
+skills, local LLM planning, behavior-tree executive, full benchmark runner) is
+planned and not yet implemented.
 
 ## 1. System context
 
@@ -20,8 +21,9 @@ flowchart TB
     BT --> PER[Event-driven perception\nGrounding DINO + SAM 2.1]
     PER --> SC[3D scene graph\nRGB-D Open3D + tracking]
     SC --> BT
-    SC --> PL[Motion planning\nMink IK + OMPL + TOPPRA]
-    PL --> SIM[sim_node: MuJoCo Franka Panda tabletop simulation\nROS 2 Jazzy]
+    SC --> PL[Motion planning\nMink IK + isolated scene + OMPL + TOPPRA]
+    PL --> EXEC[Trajectory executor + independent safety monitor]
+    EXEC --> SIM[sim_node: MuJoCo Franka Panda tabletop simulation\nROS 2 Jazzy]
     SIM --> BT
     SIM -. privileged only in eval_mode .-> EVAL[Independent evaluator]
 ```
@@ -30,9 +32,13 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (planned)
+## 2. End-to-end pipeline (planned autonomy; motion subsystem implemented)
 
-The planned autonomy pipeline remains:
+The target autonomy pipeline is shown below; perception, scene understanding,
+skills, LLM planning, executive, and full benchmark runner remain planned. The
+motion-planning/runtime portion (Mink IK, isolated planning scene, OMPL,
+TOPPRA, trajectory validation/execution, and safety monitor) is implemented and
+available both as a ROS-independent library and as ROS nodes/services:
 
 ```text
 Natural-language instruction
@@ -70,9 +76,14 @@ flowchart TB
     SIM -->|/joint_states| ALL
     SIM -->|/tf, /tf_static| ALL
     SIM -->|/camera/color/*, /camera/depth/*| PER[planned perception]
-    SIM -->|/diagnostics| MON[monitoring]
+    SIM -->|/diagnostics| MON[safety_monitor_node\nimplemented]
     SIM -->|/safety/status| ALL
-    CLI[ROS action/service clients] -->|FollowJointTrajectory, GripperCommand, reset, estop| SIM
+    CLIENT[TrajectoryExecutor / motion_service clients] -->|FollowJointTrajectory, reset, estop| SIM
+    CLI[ROS action/service clients] -->|GripperCommand, reset, estop| SIM
+    MOTION[motion_service_node\nimplemented] -->|isolated planning library| PLANNER[Mink IK / isolated scene / OMPL / TOPPRA]
+    CLIENT -->|/motion/solve_ik, plan_joint_path, update_planning_scene| MOTION
+    MON -->|/safety/trigger_estop| SIM
+    MON -.->|/safety/monitor_status, diagnostics| ALL
     EVAL[planned eval_node\neval_mode only] -.->|/sim_eval/get_ground_truth| SIM
 ```
 
@@ -82,14 +93,106 @@ Node implementation status:
 | --- | --- |
 | `sim_node` | **Implemented and verified** (`embodied_sim`) |
 | `env_probe` (diagnostic) | **Implemented and verified** (`embodied_bringup`); environment diagnostic only |
-| `safety_monitor_node` | Planned (`embodied_motion` scaffold) |
+| `safety_monitor_node` | **Implemented and verified** (`embodied_motion`); separate process observing legitimate ROS interfaces |
+| `motion_service_node` | **Implemented and verified** (`embodied_motion`); thin ROS wrapper over ROS-independent motion library |
 | `perception_node` | Planned (`embodied_perception` scaffold) |
 | `scene_node` | Planned (`embodied_scene` scaffold) |
-| `motion_service_node` | Planned (`embodied_motion` scaffold) |
 | `skill_server_node` | Planned (`embodied_skills` scaffold) |
 | `task_planner_node` | Planned (`embodied_task_planning` scaffold) |
 | `executive_node` | Planned (`embodied_executive` scaffold) |
 | `eval_node` | Planned; `embodied_eval` trace/hashing/client utilities implemented |
+
+### `embodied_motion` subsystem
+
+`embodied_motion` is a ROS-independent planning/control library with thin ROS
+adapters. It never owns live simulation actuators, never imports
+`embodied_sim.privileged`, never reads live simulator state, and never writes
+live `data.ctrl` or live `qpos`.
+
+| Module | Responsibility |
+| --- | --- |
+| `configuration.py` | Loads/validates `config/motion.yaml`, `config/safety.yaml`, and reuses `config/robot.yaml` for joint ordering, limits, TCP, and gripper conventions |
+| `kinematics.py` | Isolated Menagerie Panda model, verified joint/body mappings, TCP `panda_hand_tcp` FK (position + normalized quaternion/rotation), 6×7 world-frame translational/rotational Jacobian, finite-value/limit checks, singular-value diagnostics |
+| `ik_solver.py` | Genuine Mink 1.4.0 differential IK with DAQP, `FrameTask` on the hand frame transformed to the TCP target, `ConfigurationLimit`, `VelocityLimit`, `PostureTask`, optional self-collision avoidance limit, deterministic multi-restart seeding, bounded iterations/timeout, candidate ranking, collision filtering, independent FK verification, typed failures |
+| `cartesian_path.py` | Straight-line TCP translation + continuous orientation interpolation, sequential IK seeded from previous solution, joint continuity/limit checks, per-segment collision validation, partial-path labels and completion/error metrics |
+| `collision_objects.py` | Typed collision geometry (box, OBB, sphere, cylinder), normalization/validation, provenance (`static_config`, `controlled_fixture`, `perception_estimate`, `carried_estimate`), padding/uncertainty/timestamp, allowed-contact policies, carried attachment |
+| `planning_scene.py` | Owns an isolated MuJoCo `MjModel`/`MjData` built from Panda model + known static table geometry + explicit collision objects; add/update/remove/replace/clear/attach/detach/update robot state/update allowed contacts; atomic updates, versioning, reset generation, consistent snapshots |
+| `collision_checker.py` | MuJoCo distance-query collision checking against isolated model; self-collision (adjacent parent-child links excluded, never globally disabled), robot-table, robot-obstacle, robot-carried, carried-table/obstacle, carried-unintended-robot; configurable clearances; intermediate-state validation; minimum clearance; narrow allowed-contact filtering |
+| `planner_base.py` | Shared goal resolution (joint/pose), scene snapshot consistency, timeout budget sharing across IK candidates/candidates, post-planning validation, typed result construction |
+| `rrt_connect.py` | Official OMPL 2.0.3 `RRTConnect` in 7-D joint space, conservative internal validity resolution, validity callback over isolated scene, deterministic shortcutting with independent revalidation, typed failures, lifecycle cleanup |
+| `direct_interpolation.py` | Straight joint-space baseline using the same scene, margins, policies, resolution, limits, and post-validation as RRT-Connect |
+| `trajectory_timing.py` | TOPPRA 0.6.11 `ParametrizeConstAccel` with `seidel` solver; spline resampling/retry and collision revalidation; position/velocity/acceleration limits; dense sampling; conservative uniform time scaling for discretized and controller-interpolated limits; start/end at rest; typed failures |
+| `trajectory_validation.py` | Independent checks of joint ordering, dimensions, finite values, monotonic timestamps, limits, start/end consistency, timing consistency, scene version/reset generation, geometric collision, and controller-reference interpolation at the configured control period |
+| `trajectory_executor.py` | Reusable asynchronous `FollowJointTrajectory` client; pre-execution validation, stale-start/scene/reset checks, tighter settling goal tolerance, feedback desired/actual tracking comparison, tracking threshold cancellation, wall/sim watchdogs, cancellation, e-stop/reset awareness, structured outcomes and metrics |
+| `safety_monitor.py` / `safety_monitor_node.py` | ROS-independent monitor logic plus separate ROS process observing `/joint_states`, `/clock`, `/safety/status`, `/diagnostics`; startup/reset grace, immediate and sustained violation policies, warnings, latching, retry policy, call to `/safety/trigger_estop`, separate status/diagnostics publication |
+| `motion_service_node.py` | Thin bounded-concurrency services `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene` with atomic scene updates, scene-version freshness, typed failures, and no privileged-service access |
+
+**Planning-model isolation and collision policy (D4):** `PlanningScene` builds a
+separate MuJoCo model from the pinned Panda XML, the known static tabletop table
+geometry matching the simulation (`config/motion.yaml`), and explicitly supplied
+`CollisionObject` entries. Future perception estimates will enter through the
+same typed API; there is no fallback to simulator ground truth or scenario
+seeds. Each planning request captures one immutable scene snapshot/checker and
+rejects if the scene version changes before completion. Clearance margins are
+configured as `environment_clearance_m = 0.015 m`, `self_clearance_m =
+0.008 m`, `carried_clearance_m = 0.012 m` (carried-vs-robot links use the self
+clearance; fingers are excluded from carried-vs-robot checks to permit the
+intended grasp contact); adjacent parent-child self pairs are excluded with
+documented justification. Path and OMPL internal validity resolution derive
+from `path_validation_max_step_rad` (effective segment-check resolution ~0.02 rad
+or finer; RRT-Connect tightens OMPL's longest-valid-segment fraction to
+`min(config_fraction, 0.5*path_step/max_extent)`, ~0.015 rad). Discretized
+validation is resolution-dependent, not a continuous-collision proof. Allowed
+contacts are narrowly scoped by explicit robot link/group names and object ids
+and never leak across requests (context-manager scoped).
+
+**Carried-object policy:** estimated carried geometry attaches to the TCP in
+the isolated planning model only (`CarriedObjectAttachment` with documented
+`pose_in_tcp`), never in the live simulation. Attach/detach is atomic and
+prevents duplicate environment/carried representations; detach restores only an
+explicitly supplied environment object. Evidence includes a controlled physical
+grasp/transport fixture where robot-only direct interpolation is valid, carried
+direct interpolation is rejected, and RRT-Connect finds a valid alternative.
+
+**Planner and timing configuration:** joint bounds and hardware
+position/velocity/acceleration limits come from `config/robot.yaml`. OMPL uses
+`RRTConnect` range `0.5 rad`, `longest_valid_segment_fraction` config `0.01`
+(tightened conservatively based on bounds), simplification enabled (40 seeded
+shortcut iterations, revalidated). TOPPRA uses `ParametrizeConstAccel`, `seidel`
+solver wrapper, `limit_scale = 0.95`, path resolution `0.015 rad`, validation
+step `0.02 rad`, 5 ms sample period, and a conservative controller time scale
+(including a 2× tracking-lag buffer) applied uniformly while preserving path
+geometry; final trajectories are revalidated against collisions and the actual
+Hermite controller reference.
+
+**Controller compatibility:** `embodied_sim` arm trajectory controller now
+accepts optional point velocities/accelerations (validated finite/within limits)
+and interpolates segments as cubic Hermite curves in which zero endpoint
+velocities reduce exactly to the historical zero-velocity smoothstep. The
+`TrajectoryValidator` samples the same controller-reference Hermite policy at
+the 5 ms control period to verify limit/collision validity before execution.
+Planning/execution use wall-clock deadlines for communication/planning and
+simulation time for trajectory semantics; the executor uses explicit tighter
+goal tolerance (0.015 rad) while validating final error.
+
+**Safety-monitor policy:** the monitor runs as a separate ROS process and never
+writes actuators or generates trajectories. It validates seven-joint state
+freshness/validity (missing/malformed/nonfinite/wrong-dimension rejected),
+position limits with 0.05 rad tolerance, velocity limits scaled by 1.05 plus
+0.15 rad/s tolerance, workspace bounds (`x ∈ [0,1]`, `y ∈ [-0.9,0.9]`,
+`z ∈ [0,1.4] m`) with 0.02 m warning margin, joint-limit warning margin 0.10 rad,
+stale joint-state thresholds (`0.5 s` sim / `1.0 s` wall), clock stall `1.5 s`
+wall, startup grace `3.0 s`, reset grace `0.5 s`, sustained-violation delay
+`0.15 s` (for workspace bounds, stale state, clock stall), evaluation period
+`0.02 s`, status publish `20 Hz`, diagnostics `5 Hz`, e-stop retry `0.10 s`.
+Immediate conditions include joint position/velocity limits, invalid/nonfinite
+state, simulator faults/DEGRADED/FAULT, physics-loop errors, and controller
+faults; contact warnings are expected only as defined by the simulator safety
+policy. The monitor latches its own request until the simulator's authoritative
+`/safety/status` explicitly reports a reset; explicit `/safety/reset` remains
+required. It publishes its own `/safety/monitor_status` and
+`/motion/safety_monitor/diagnostics` rather than competing with
+`/safety/status`.
 
 ### `embodied_sim` core structure
 
@@ -145,10 +248,12 @@ Node implementation status:
 
 - **Arm action (`/arm_controller/follow_joint_trajectory`):** expects canonical
   ROS joint names `panda_joint1`–`panda_joint7` in any order (all seven required,
-  no duplicates/unknown names). Under the supported zero-velocity smoothstep
-  interpolation policy it validates finite positions/dimensions/timestamps,
-  position limits, velocity/acceleration limits, header timestamp age, start
-  state tolerance, and maximum duration. Feedback carries desired/actual/error
+  no duplicates/unknown names). It validates finite positions/velocities/
+  accelerations/dimensions/timestamps, position limits, velocity/acceleration
+  limits, header timestamp age, start state tolerance, and maximum duration.
+  Segments use cubic Hermite interpolation with optional point velocities;
+  zero-velocity/position-only points reduce exactly to the historical
+  zero-velocity smoothstep policy. Feedback carries desired/actual/error
   positions and velocities. Success requires measured final error within goal
   tolerance (or settling within goal-time tolerance); path tolerance violations
   abort execution. Concurrent arm goals are rejected deterministically. Cancel
@@ -200,13 +305,13 @@ Node implementation status:
 | --- | --- | --- | --- |
 | `embodied_interfaces` | `ament_cmake` + `rosidl` | Custom messages/services/actions (v0 provisional) | **Implemented & compiled** |
 | `embodied_sim` | `ament_python` | MuJoCo world, scenario generation, robot model, camera/TF, controllers, safety/contact monitoring, ROS 2 `sim_node`, privileged provider | **Implemented & verified** |
-| `embodied_motion` | `ament_python` | Kinematics, Mink IK, isolated planning scene, collision checks, motion planning, trajectory timing, extended safety monitor | Scaffold |
+| `embodied_motion` | `ament_python` | Kinematics, Mink IK, isolated planning scene, collision checks, OMPL/direct planning, TOPPRA timing, validation/execution client, independent safety monitor, motion ROS services | **Implemented & verified** |
 | `embodied_perception` | `ament_python` | Grounding DINO/SAM 2.1 integration, inference workers, image processing, detection/segmentation outputs | Scaffold |
 | `embodied_scene` | `ament_python` | RGB-D reconstruction, 3D localization, tracking, geometric estimation, spatial relations, structured scene graphs | Scaffold |
 | `embodied_skills` | `ament_python` | Geometric grasp synthesis and reusable manipulation skills | Scaffold |
 | `embodied_task_planning` | `ament_python` | Local LLM client, structured schemas, referring-expression handling, deterministic validation, plan repair | Scaffold |
 | `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files, RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
+| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
 | `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side ground-truth client, future metrics/runner | **Utilities implemented** |
 
 ## 5. Architectural decisions
@@ -247,12 +352,21 @@ Node implementation status:
 ### D4 — Independent planning state
 
 - **Decision:** Collision-aware motion planning operates on an isolated MuJoCo
-  planning model constructed from known static geometry, estimated object
-  geometry/poses, perception-derived object poses, and legitimate robot state.
-  Planning never mutates live simulation. Carried-object attachment may occur
-  only in the isolated planning model for collision checking.
-- **Status:** Planned for the motion-planning/scene integration; live simulation
-  has no object-robot weld or attachment constraints.
+  planning model constructed from known static geometry, explicit estimated
+  object geometry/poses (future perception-derived inputs), and legitimate robot
+  state. Planning never mutates live simulation. Carried-object attachment may
+  occur only in the isolated planning model for collision checking.
+- **Status:** Implemented in `embodied_motion.planning_scene`: each `PlanningScene`
+  owns an isolated `MjModel`/`MjData` built from the known Panda XML, known
+  static table geometry, and explicitly supplied typed `CollisionObject`
+  entries with provenance, padding/uncertainty, timestamp, and versioning.
+  Snapshot/version checks reject stale planning/execution; carried attachment is
+  isolated only. Tests verify planning/IK do not mutate live `SimWorld` state.
+  Live simulation has no object-robot weld or attachment constraints.
+- **Limitations:** Planning scenes currently use explicit controlled-fixture or
+  applied inputs; perception-driven scene population is a later milestone.
+  Collision checking is discretized and resolution-dependent, not a continuous
+  proof, and clearance margins are not a universal guarantee.
 
 ### D5 — Reusable manipulation skills
 
@@ -277,8 +391,12 @@ Node implementation status:
   `eval_mode`.
 - **Status:** Implemented for the simulation/evaluator boundary with static AST
   checks and runtime ROS audits. `GetGroundTruth` server exists only in eval
-  mode. The controlled physics-validation fixture is isolated and uses
-  privileged state/test-only IK by design.
+  mode. `embodied_motion` maintains no privileged-service clients, no scenario
+  reconstruction, no live-simulator imports, and no live actuator/qpos writes;
+  motion planning and ROS integration tests run with `eval_mode=false` and the
+  runtime ROS graph contains no `/sim_eval` service or client. The controlled
+  physics-validation/transport fixtures are isolated and use privileged state
+  or test-only IK by design where disclosed.
 - **Limitation:** Architectural boundary, not a complete security sandbox.
 
 ### D8 — Reactive behavior-tree execution
@@ -330,7 +448,9 @@ Node implementation status:
 - **Status:** Maintained; no MoveIt 2 or `ros2_control` added. ROS dependencies
   are standard Jazzy packages (`control_msgs`, `sensor_msgs`, `tf2_ros`,
   `diagnostic_msgs`, `rosgraph_msgs`, `geometry_msgs`, `std_msgs`,
-  `builtin_interfaces`).
+  `builtin_interfaces`). `embodied_motion` directly integrates Mink 1.4.0,
+  OMPL 2.0.3 (`RRTConnect`), MuJoCo distance queries, and TOPPRA 0.6.11
+  (`ParametrizeConstAccel`).
 
 ## 6. Verified compatibility findings and limitations
 
@@ -385,20 +505,71 @@ Node implementation status:
     in the foundation; final model choice and runtime integration remain
     planned. `py_trees_ros` requires admin apt install.
 12. **No MoveIt 2 / ros2_control:** deliberately excluded per D12.
+13. **Controller compatibility:** the existing simulation arm controller's
+    historical smoothstep interpolation was extended with optional velocity-aware cubic
+    Hermite interpolation; position-only/zero-velocity trajectories reproduce
+    the original interpolation exactly, while TOPPRA trajectories supply
+    velocities/accelerations and are validated against the same controller
+    reference at 5 ms sampling. Existing controller/grasp regressions and
+    representative cube/cylinder lift fixtures were rerun with unchanged
+    behavior.
+14. **Collision-checking resolution and margins:** known static table geometry
+    matches the simulator (`position [0.45, 0, 0.24] m`, half extents
+    `[0.35, 0.45, 0.02] m`). Environment/self/carried clearances are 15/8/12 mm;
+    path validation samples at ~0.02 rad and RRT-Connect tightens OMPL internal
+    segment validity to roughly 0.015 rad. This is a practical discrete
+    guarantee, not a continuous collision proof or a universal tracking-error
+    bound.
+15. **OMPL lifecycle:** official OMPL 2.0.3 nanobind shutdown leak diagnostics
+    may still appear at process exit; bounded repeated planning (30 requests)
+    remained stable with `0.016 MiB` RSS delta and 30/30 success.
+16. **TOPPRA conservative scaling:** dense timing plus downstream Hermite
+    controller-reference validation required uniform conservative time scaling
+    (including a 2× tracking-lag buffer); 100/100 final plans timed and
+    validated with zero limit violations.
+17. **Planner fixture disclosure:** validation obstacles and carried-object
+    geometry are explicit controlled scenario fixtures or controlled grasp
+    estimates; they are not perception-derived. Controlled transported objects
+    are held only through MuJoCo contact/friction in live simulation; carried
+    geometry attachment exists only in the isolated planning model.
+18. **Safety-monitor validation:** synthetic ROS joint-state injection is used
+    to test monitor escalation without modifying live simulation state; the
+    monitor calls the authoritative simulator e-stop service and the actual
+    trajectory terminates. This is simulation safety infrastructure, not
+    hardware-certified safety.
 
-## 7. Safety architecture (current and planned)
+## 7. Safety architecture
 
-- **Implemented:** `sim_node` contact monitoring, `DEGRADED`/`ESTOP` state
+- **Implemented in `sim_node`:** contact monitoring, `DEGRADED`/`ESTOP` state
   machine, latched e-stop with hold policy, explicit reset gating, goal
   cancellation, bounded queues, controller path/goal tolerance monitoring,
   diagnostics, and wall-clock timing of e-stop/cancellation response.
-- **Planned:** extended independent `safety_monitor_node` in `embodied_motion`
-  with broader limits/faults and integration with planning/skill layers.
-- **Measured:** e-stop service-to-aborted-goal latency 12.7–14.0 ms with camera
-  active, ~12.8 ms with camera off; cancellation 19.4–20.2 ms with camera
-  active, ~15.1 ms with camera off. Budget: ≤0.5 s at rtf ≥ 1 (design target
-  0.25 s); measured values are far below budget. This is simulation safety, not
-  hardware-certified safety.
+- **Implemented independent monitor:** `safety_monitor_node` runs as a separate
+  process and observes `/joint_states`, `/clock`, `/safety/status`, and
+  `/diagnostics` only; it checks limits, stale/missing/nonfinite state, clock
+  stalls, unexpected faults, controller faults, and TCP workspace bounds with
+  documented tolerances/grace/hysteresis/latching, and calls the existing
+  `/safety/trigger_estop` while publishing separate monitor status/diagnostics.
+  The simulator remains the authoritative latch owner; explicit `/safety/reset`
+  is still required. It never writes actuators or generates trajectories.
+- **Implemented executor safety:** `TrajectoryExecutor` validates trajectories
+  before sending, checks start/scene/reset freshness, captures feedback and
+  tracking errors, supports cancellation, observes e-stop/reset, and maps
+  actual action results to structured outcomes (`SUCCEEDED`, `GOAL_REJECTED`,
+  `INVALID_TRAJECTORY`, `STALE_START`, `SCENE_CHANGED`, `TRACKING_ERROR`,
+  `TIMEOUT`, `CANCELLED`, `ESTOPPED`, `COLLISION`, `RESET`,
+  `SERVER_UNAVAILABLE`, `STATE_STALE`).
+- **Measured (final safety experiment, frozen fixture):** cancellation
+  end-to-end 0.047 s (reported client latency 0.021 s), e-stop service-to-result
+  0.033 s (service response 0.011 s), monitor-injected limit violation → actual
+  simulator `ESTOP` 0.099 s (1 request/response, 3.4 ms response latency, 0
+  false-positive requests in the nominal observation window), stale state
+  stream → monitor-detected `ESTOP` 0.697 s, concurrent planning+rendering
+  cancellation 0.066 s. Earlier simulation measurements: e-stop service-to-
+  aborted-goal latency 12.7–14.0 ms with camera active, ~12.8 ms with camera
+  off; cancellation 19.4–20.2 ms with camera active, ~15.1 ms with camera off.
+  Budget: ≤0.5 s at rtf ≥ 1; all measured values remain below budget. This is
+  simulation safety, not hardware-certified safety.
 
 ## 8. Recovery architecture (planned)
 
@@ -413,13 +584,15 @@ cancellation, and e-stop for skill/executive use.
 
 | Area | Proposed | Implemented & verified |
 | --- | --- | --- |
-| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_bringup` / `embodied_eval` functional |
+| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_motion` / `embodied_bringup` / `embodied_eval` functional |
 | Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, RGB-D, actions/services |
 | Cameras | Calibrated RGB-D | 640×480 calibrated EGL rendering, `rgb8`/`32FC1` ROS topics, ≤1.504 mm back-projection error |
-| Control | Joint trajectory + gripper actions | Feedback arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop |
-| Safety | Contact monitoring + estop | Implemented contact classes, degraded faults, latched e-stop, explicit reset |
-| Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks |
+| Control | Joint trajectory + gripper actions | Feedback Hermite/smoothstep arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop, validation/execution client |
+| Motion planning | FK/IK, isolated scene, OMPL, TOPPRA, Cartesian paths | Implemented and validated on 50+50 frozen cases, carried-object fixture, 40 IK requests, ROS execution 50/50 + 50/50 with zero unintended contacts |
+| Safety | Contact monitoring + independent monitor | Contact classes, degraded faults, latched e-stop, explicit reset; separate monitor limits/faults/workspace/stale-state policies with actual e-stop integration |
+| ROS motion interfaces | Services + bringup | `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene`, `motion.launch.py` with `eval_mode=false` default |
+| Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
 | Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client implemented; full evaluator/benchmark runner planned |
-| Kinematics / planning / perception / scene / skills / LLM / executive | Full autonomy | Foundation dependency validation only; functional nodes planned |
-| Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** |
+| Perception / scene / skills / LLM / executive | Full autonomy | Foundation dependency validation only; functional nodes planned |
+| Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

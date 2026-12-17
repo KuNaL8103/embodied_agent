@@ -168,7 +168,7 @@ dependency validation** from **potential issues** for future work.
   desktop/WSL already had the runtime libraries; no Python package change was
   needed.
 
-## A2. Simulation and ROS 2 integration issues encountered and resolved
+## B. Simulation and ROS 2 integration issues encountered and resolved
 
 ### 17. Menagerie material name collisions with object colors
 
@@ -253,7 +253,119 @@ dependency validation** from **potential issues** for future work.
   mode. With camera disabled, measured `sim_node` RSS is ~414 MiB versus
   ~633 MiB with 640×480 rendering.
 
-## B. Potential issues for future tasks
+## C. Motion planning, execution, and safety monitoring
+
+### 25. Motion services unavailable or planning fails with missing assets
+
+- **Symptom:** `motion_service_node`/IK startup errors about the Franka Menagerie
+  model, or `/motion/*` services absent.
+- **Root cause:** pinned assets are gitignored and must be fetched; workspace must
+  be built after interface/resource changes.
+- **Resolution:** run `source scripts/env.sh`, `./scripts/fetch_assets.sh`,
+  `colcon build --symlink-install`, then launch
+  `ros2 launch embodied_bringup motion.launch.py ...`. Verify
+  `ros2 service list | grep /motion/`. `config_dir`/`motion_config`/
+  `safety_config` override configuration roots for fixtures; defaults resolve
+  repository/package resources. Do not modify `config/motion.yaml` after freezing
+  validation manifests without re-freezing and re-running affected cohorts.
+
+### 26. Controller interpolation mismatch and conservative TOPPRA scaling
+
+- **Symptom:** a timed trajectory that satisfies TOPPRA limits at its sample
+  points exceeded limits or deviated when interpreted by the earlier
+  smooth-step controller; validation failures on limit/controller-reference
+  checks occurred at coarse sampling.
+- **Root cause:** historical controller used zero-velocity smoothstep and ignored
+  point velocities/accelerations; TOPPRA/constraint samples between points can
+  exceed discrete limits; downstream Hermite interpolation has overshoot/lag.
+- **Resolution:** the controller now accepts optional velocity/acceleration
+  fields and uses cubic Hermite interpolation (zero velocities reduce exactly to
+  legacy smoothstep). `TrajectoryValidator` samples the actual controller
+  reference at the 5 ms control period; TOPPRA uses spline resampling/revalidation
+  and conservative uniform time scaling (limit scale 0.95 plus controller-rate
+  scaling including a 2× tracking-lag buffer) while retaining path geometry.
+  Do not disable conservative scaling to chase shorter durations; three key
+  segments and feasibility may require it.
+
+### 27. Planned execution fails near goal tolerance or with tracking error
+
+- **Symptom:** earlier final execution attempt A07 ended with tracking/goal
+  boundary failure despite a collision-free planned path.
+- **Root cause:** controller final-error acceptance boundary at default 0.03 rad
+  and insufficient margin for measured settling; tracking deviation from
+  aggressive trajectory timing.
+- **Resolution:** `TrajectoryExecutor` requests a tighter explicit goal
+  tolerance (half the configured 0.03 rad, clamped ≥0.005 rad) so settling occurs
+  away from the controller acceptance boundary, monitors feedback tracking error
+  at 0.08 rad, and uses conservative timing. Earlier failed attempt evidence is
+  preserved under `artifacts/motion_planning/execution/attempts/`; the corrected
+  configuration was revalidated on all 50+50 frozen final cases with zero
+  failures/contacts.
+
+### 28. Multiple rclpy executors in one process
+
+- **Symptom:** action/service futures hang or feedback is missed when a test
+  script spins its own executor while also using `TrajectoryExecutor`.
+- **Root cause:** two executors/nodes sharing one rclpy context can contend if
+  callbacks are not assigned properly.
+- **Resolution:** pass an existing node to `TrajectoryExecutor(..., node=...)`
+  and let its single background `MultiThreadedExecutor` drive all callbacks, or
+  use one executor per context. Integration tests and validation scripts follow
+  this pattern. ROS integration tests use `ROS_DOMAIN_ID=77`; validation scripts
+  default to `ROS_DOMAIN_ID=91`; do not run concurrent batches on the same
+  domain ID.
+
+### 29. Validation runner feedback wait race after repeated executions
+
+- **Symptom:** repeated safety validation could act on stale feedback samples
+  from the previous execution, leading to resets/faults during a new motion.
+- **Root cause:** the external `TrajectoryExecutor` clears feedback at execution
+  start, but a polling helper that only checks `len(samples) >= 1` can observe
+  old samples before the worker thread starts clearing them.
+- **Resolution:** `motion_planning_validation.py` waits for feedback whose
+  embedded simulation timestamp is at/after the clock captured before starting
+  the new execution. Failed validation logs are preserved under
+  `artifacts/motion_planning/results/attempts/`; rerun produced all required
+  outcomes.
+
+### 30. Motion collision/clearance or carried-object rejections
+
+- **Symptom:** plan rejected `START_IN_COLLISION`, `GOAL_IN_COLLISION`,
+  `INVALID_PATH`, or carried path rejected as `carried-obstacle_*`.
+- **Root cause:** explicit geometry/margins or intermediate-state collision;
+  carried geometry attached only in the isolated planning model; discrete
+  validation resolution; adjacent-link exclusions apply only to documented
+  parent-child self pairs.
+- **Resolution:** verify collision-object `geometry_type`, dimensions, pose,
+  frame, and provenance; keep the known static table geometry matching the
+  simulation; use isolated `PlanningScene` snapshots/version checks; use
+  `attach_carried_object`/`detach_carried_object` and avoid duplicate
+  environment/carried object ids. Inspect `CollisionCheckResult`/path result
+  `violating_pair`/`violation_category`. Clearances (15/8/12 mm environment/
+  self/carried) and ~0.02 rad validation resolution are conservative engineering
+  settings, not continuous guarantees. Allowed-contact policies are narrow,
+  context-scoped, and must not be used to disable whole-object collisions.
+
+### 31. Safety monitor triggers e-stop or fails to reset
+
+- **Symptom:** `/safety/monitor_status` shows `FAULT`/`ESTOP`, new motion is
+  rejected, or `/safety/reset` fails.
+- **Root cause:** monitor checks joint limits/velocity, stale/missing streams,
+  clock stalls, workspace bounds, simulator faults/contacts, and controller
+  errors with grace/sustained timing; the simulator is authoritative and requires
+  goals stopped, low velocities, and no active contact faults before reset.
+- **Resolution:** inspect `/safety/status`, `/safety/monitor_status`, and
+  `/diagnostics` (`safety_monitor` and `safety` statuses). Correct the fault or
+  synthetic test stream, clear active contacts/faults, wait for stopped state,
+  then call `/safety/reset`; the monitor latch clears when the simulator's
+  explicit reset is observed. Never modify live simulation joint positions to
+  fabricate a safety test; use isolated/synthetic monitor inputs as in the
+  integration fixture. This remains simulation safety, not hardware
+  certification. CPU temperature telemetry is unavailable in WSL2; keep heavy
+  validation in bounded batches with cooldowns and do not substitute GPU
+  temperature for CPU thermal monitoring.
+
+## D. Potential issues for future tasks
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on
   Ubuntu 24.04/ROS Jazzy; keep NumPy 1.26.4 matching apt. If a dependency forces

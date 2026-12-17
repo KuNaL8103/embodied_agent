@@ -1,9 +1,12 @@
 # Testing and Validation — embodied_agent
 
-The repository has verified simulation/ROS 2 integration locally and in
-CPU-only CI. Autonomous manipulation, perception nodes, scene graph, planning
-services, LLM planner, executive, and benchmark execution are **not yet
-implemented**; all benchmark results remain **NOT RUN**.
+The repository has verified simulation/ROS 2 integration and the
+kinematics/collision-aware motion-planning and safety-supervision subsystem
+locally and in CPU-only CI. Autonomous perception, scene understanding,
+manipulation skills, LLM planner, behavior-tree executive, and benchmark
+execution remain **not yet implemented**; all full-system benchmark results
+remain **NOT RUN**. Motion-planning studies below are component validation on
+controlled explicit fixtures, not autonomous or benchmark results.
 
 ## 1. Test categories and pytest markers
 
@@ -11,11 +14,11 @@ Configured in `pyproject.toml` (`--strict-markers`):
 
 | Marker | Meaning | Current contents |
 | --- | --- | --- |
-| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, plus architecture-marked tests |
-| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks |
-| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`) |
+| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, isolated-live-state checks, plus architecture-marked tests |
+| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only) |
+| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness |
 | `sim` | Headless simulation tests | Simulation core (model, stability, motion, gripper, safety, reset/replay, TF), physics-validation fixture smoke, RGB-D calibration (also `render`) |
-| `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety; requires headless EGL |
+| `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety, motion safety responsiveness during active rendering; requires headless EGL |
 | `models` | Real pretrained-model inference | Reserved for perception integration; current validation is `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07 |
 | `gpu` | Opt-in GPU tests | None implemented in the current baseline; opt-in only |
 | `slow` | Prolonged tests (opt-in) | None in the current baseline |
@@ -58,12 +61,41 @@ python3 scripts/validate_grasp_physics.py --category cube --seeds 1001,1002,1003
   --mode direct --attempt-type calibration --batch-size 5
 python3 scripts/validate_grasp_physics.py --category cube --start 1021 --count 20 \
   --mode ros --attempt-type final --batch-size 5 --rtf 1.0
+
+# Motion-planning quantitative validation and demonstrations (artifacts/motion_planning/)
+python3 scripts/validation/motion_planning_validation.py manifest-a
+python3 scripts/validation/motion_planning_validation.py manifest-b
+python3 scripts/validation/motion_planning_validation.py freeze
+python3 scripts/validation/motion_planning_validation.py ik
+python3 scripts/validation/motion_planning_validation.py planning
+python3 scripts/validation/motion_planning_validation.py resources
+python3 scripts/validation/motion_planning_validation.py execute --experiment A --max-episodes 5
+python3 scripts/validation/motion_planning_validation.py execute --experiment B --max-episodes 5
+python3 scripts/validation/motion_planning_validation.py summarize-execution --experiment A
+python3 scripts/validation/motion_planning_validation.py summarize-execution --experiment B
+python3 scripts/validation/motion_planning_validation.py carried
+python3 scripts/validation/motion_planning_validation.py safety
+python3 scripts/generate_motion_demos.py
 ```
 
 `scripts/validate_grasp_physics.py` in ROS mode launches `sim_node` with
 `eval_mode:=true` itself unless `--attach` is passed; it runs at most five
 episodes per batch by default, writes each episode immediately, and supports
 `--run-id`/`--resume` to continue interrupted runs without overwriting evidence.
+
+`scripts/validation/motion_planning_validation.py` is the resumable validation
+runner. `execute` accepts `--experiment A|B`, `--max-episodes` (default 5),
+`--run-dir`, and `--case-ids`; repeated invocations automatically continue by
+skipping already-written episode files; evidence is written per episode under
+`artifacts/motion_planning/execution/<experiment>/<run_dir>/` and per-batch
+summaries preserve any failures. The `freeze` phase records case-manifest and
+configuration hashes before final cohorts (`config/motion.yaml` hash
+`2dc83decc4ff3fa4cce035e46c33442db1692f579219a73c938ff796450852d6`);
+later phases verify these hashes. Development seeds only (1001–1060) are used;
+held-out autonomous benchmark seeds (9001–9100) are untouched. Failed earlier
+planning/execution attempts are preserved under
+`artifacts/motion_planning/results/attempts/` and
+`artifacts/motion_planning/execution/attempts/`.
 
 ## 3. Test tiers and CI coverage
 
@@ -74,9 +106,11 @@ episodes per batch by default, writes each episode immediately, and supports
 | Architecture checks (`pytest -m architecture`) | Yes (also in unit) | Yes | Project venv |
 | ROS interface generation + 10-package `colcon build` | Yes | Yes | ROS 2 Jazzy, project venv |
 | `colcon test` + `colcon test-result` | Yes | Yes | ROS 2 Jazzy, built workspace |
-| Non-rendering integration tests (`-m "integration and not render"`) | Yes | Yes | Built workspace, `env.sh`; launches `sim_node` with camera_rate=0 |
+| Non-rendering integration tests (`-m "integration and not render"`) | Yes | Yes | Built workspace, `env.sh`; launches `sim_node` with camera_rate=0; includes motion services, real planned execution, cancellation/e-stop/reset, and monitor-injected e-stop tests |
 | Headless non-rendering simulation tests (`-m "sim and not render"`) | Yes | Yes | Menagerie assets fetch, MuJoCo; no display/EGL context created |
-| Rendering/calibration/ROS RGB-D tests (`-m render`) | No (keeps CI lightweight; requires EGL runtime) | Yes | Assets, EGL (`llvmpipe` locally), PIL/NumPy |
+| Rendering/calibration/ROS RGB-D tests (`-m render`) | No (keeps CI lightweight; requires EGL runtime) | Yes | Assets, EGL (`llvmpipe` locally), PIL/NumPy; includes concurrent planning/rendering safety responsiveness |
+| Motion component validation scripts (IK/planning/execution/carried/safety/resources/demos) | No (long-running simulation/validation is local) | Yes | Assets, built workspace, EGL only for demos/render responsiveness |
+| Controller-compatibility grasp regression (representative cube + cylinder) | No | Yes | Assets, built workspace, ROS action/service path |
 | Headless Mink IK smoke (03) | Yes | Yes | Menagerie assets fetch, no display |
 | OMPL / py_trees / time-param smoke (04, 08, 09) | Yes | Yes | Project venv |
 | MuJoCo RGB-D render smoke (02) | No | Yes | Assets, EGL |
@@ -91,12 +125,13 @@ container, `ubuntu-24.04` runner, CPU-only, 45-minute timeout, no secrets, no
 model weight downloads. The container installs the headless graphics runtime
 libraries (`libegl1`, `libgl1`, `libx11-6`, `libudev1`, `libusb-1.0-0`) and the
 standard ROS 2 Jazzy simulation interface packages (`control_msgs`,
-`diagnostic_msgs`, `tf2_ros`, `tf2_msgs`) needed by `sim_node`. It runs `scripts/setup_env.sh`, lint/format, unit and
-architecture tests, `colcon build`, `colcon test`, `colcon test-result`,
-non-rendering integration tests, pinned asset fetch, headless non-rendering
-simulation tests, and lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote
-CI status for the current commit is verified on `main` before reporting
-completion.
+`diagnostic_msgs`, `tf2_ros`, `tf2_msgs`) needed by `sim_node`. It runs pinned
+asset fetch **before** unit tests, `scripts/setup_env.sh`, lint/format, unit and
+architecture tests (including motion unit/isolation tests), `colcon build`,
+`colcon test`, `colcon test-result`, non-rendering integration tests (including
+motion ROS integration), headless non-rendering simulation tests, and
+lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote CI status for the
+current commit is verified on `main` before reporting completion.
 
 ## 4. Verified local results
 
@@ -104,16 +139,17 @@ completion.
 | --- | --- | --- |
 | `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **130 passed** |
-| `pytest -m architecture tests/architecture` | PASS | **15 passed** (privileged boundary fixtures/checks + runtime/actuator/import/fixture isolation checks) |
+| `pytest -m unit tests` | PASS | **188 passed** (includes existing 130 + motion kinematics/scene/planning/safety/isolation tests and architecture markers) |
+| `pytest -m architecture tests/architecture` | PASS | **18 passed** (privileged boundary fixtures/checks + runtime/actuator/import/fixture isolation + `embodied_motion` isolation checks) |
 | `pytest -m "sim and not render" tests` | PASS | **12 passed** |
-| `pytest -m render tests` | PASS | **7 passed** (local EGL; includes camera calibration and ROS RGB-D publication) |
+| `pytest -m render tests` | PASS | **8 passed** (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering) |
 | `pytest -m sim tests` | PASS | **17 passed** (includes render subset) |
-| `pytest -m "integration and not render" tests` | PASS | **9 passed** (2 foundation ROS tests + 5 non-render `sim_node` tests + 2 eval-mode tests) |
-| `pytest -m integration tests` | PASS | **11 passed** (local EGL for 2 rendering integration tests) |
-| `colcon build --symlink-install` | PASS | **10 packages finished**; configuration/scenario/launch/RViz data installed |
+| `pytest -m "integration and not render" tests` | PASS | **13 passed** (foundation/sim_node/eval-mode tests + motion ROS services, planned execution/stale/scene/cancellation/e-stop/reset, monitor-injected e-stop, FK/TF check) |
+| `pytest -m integration tests` | PASS | **16 passed** (local EGL for 3 rendering integration tests) |
+| `colcon build --symlink-install` | PASS | **10 packages finished**; interfaces compiled; configuration/scenario/motion config/launch/RViz data and motion console scripts installed |
 | `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
-| Full root pytest (`pytest tests`, collected once) | PASS | **158 passed** locally (includes render/EGL tests) |
+| Full root pytest (`pytest tests`, collected once) | PASS | **221 passed** locally (includes render/EGL tests) |
+| Controller-compatible grasp regression | PASS | Representative ROS episodes after controller change: cube seed 1021 lift `0.1503 m`, cylinder seed 1041 lift `0.1475 m`, both `SUCCESS` under `artifacts/simulation/grasp_validation/controller_compat/` |
 | `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
 | Environment audit | PASS | WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS Jazzy, NumPy 1.26.4, EGL headless rendering, CPU thermal telemetry unavailable |
 
@@ -188,6 +224,124 @@ Evidence: `artifacts/simulation/measurements/simulation_performance.json` and
 | `sim_node` CPU / RSS | 21–139% of one core depending on camera rendering; 414–633 MiB RSS |
 | Direct simulation peak RSS | ~324 MiB |
 
+### Motion-planning and control component validation
+
+Evidence: `artifacts/motion_planning/`. Frozen manifests and config hashes were
+created before final cohorts; development seeds 1001–1060 only; held-out seeds
+9001–9100 untouched. All reported denominators include final frozen cases;
+earlier failed attempts remain under `results/attempts/` and
+`execution/attempts/`.
+
+#### Inverse kinematics
+
+`results/ik.json`: 40 reachable poses generated by independent FK from known
+valid configurations; frozen tolerances `0.001 m` / `0.01 rad`; deterministic
+multi-restart count mean/median/max `4.0 / 4.0 / 4` (every request returned 4
+evaluated candidate records).
+
+| Metric | Result |
+| --- | --- |
+| Requests / valid solutions / rate | 40 / 40 / **100%** |
+| Position residual (m) | max `8.09e-5`, mean `3.00e-5`, median `2.85e-5`, p95 `6.08e-5` |
+| Orientation residual (rad) | max `3.68e-5`, mean `7.46e-6`, median `4.41e-6`, p95 `2.28e-5` |
+| Latency (s) | mean `0.0288`, median `0.0268`, p95 `0.0415`, max `0.0538`, min `0.0190` |
+| Failure probes | All 6 rejected with expected typed reasons: invalid frame → `INVALID_FRAME`; invalid seed shape/nonfinite → `INVALID_SEED`; unreachable → `UNREACHABLE`; timeout → `TIMEOUT`; collision-invalid → `COLLISION_INVALID` |
+
+#### Planning, direct comparison, timing, and execution
+
+| Cohort / experiment | Frozen cases | Planning success | Timing success | Planning latency mean/median/p95/max (s) | Timing latency mean/max (s) | Path length mean (rad) | Waypoints mean/max | Validity checks mean | Min sampled clearance (m) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A obstacle-free (`planning_a.json`) | 50 | **50/50** (100%) | **50/50** | 0.138 / 0.109 / 0.176 / 1.362 | 0.156 / 0.491 | 1.195 | 2.0 / 2 | 357.6 | min 0.01592 |
+| B obstacle (`planning_b.json`) | 50 | **50/50** (100%) | **50/50** | 0.317 / 0.337 / 0.456 / 0.489 | 0.253 / 0.619 | 1.577 | 3.02 / 4 | 977.9 | min 0.01536 |
+
+Both cohorts: 0 timeouts, 0 invalid-input/failure reasons, 0 timing failures,
+0 limit violations. Path-length maxima: A `1.724 rad`, B `2.718 rad`; RRT planning
+latency for failed requests is not applicable (0 failures). Experiment C paired
+comparison on identical obstacle cases: both succeed 0, both fail 0, direct-only
+succeeds 0, **RRT-only succeeds 50/50**; direct baseline failures: 50/50
+`INVALID_PATH` (intermediate obstacle collision). Direct-interpolation backend
+metrics on the same frozen cases/config/scene/margins/resolution:
+obstacle-free A **50/50** success (latency mean `0.0397 s`, median `0.0352 s`,
+p95 `0.0641 s`, max `0.0910 s`; path length mean `1.195 rad`; 2 waypoints;
+validity checks mean `82.2`), demonstrating an equivalent baseline that is not
+sabotaged; obstacle B **0/50** (all `INVALID_PATH`; latency mean `0.0105 s`,
+median `0.0101 s`, p95 `0.0166 s`, max `0.0518 s`; 0 timeouts).
+
+Timed trajectory summary (`results/timing.json`, 100/100 plans):
+duration mean `1.762 s` (median `1.444`, p95 `3.289`, max `6.785`); controller
+reference max velocity mean `0.953` / max `1.240 rad/s`; max acceleration mean
+`2.993` / max `4.961 rad/s²`; 0 limit violations; 100/100 post-timing collision
+and controller-reference validations valid; conservative controller time scale
+mean `2.423`, median `2.210`, max `4.760`; timing latency mean `0.204 s`, max
+`0.619 s`.
+
+Actual ROS controller execution (genuine `FollowJointTrajectory` actions; setup
+and frozen final path revalidated/re-timed against fresh scene/reset state):
+
+| Execution cohort | Success | Failure reasons | Unintended contacts / collision events / safety escalations | Final error mean/max (rad) | Tracking RMSE mean/max (rad) | Max sampled error mean/max (rad) | Sim duration mean/max (s) | Wall duration mean/max (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A obstacle-free (`execution_a.json`) | **50/50** | none | 0 / 0 / 0 | 0.00815 / 0.01503 | 0.01858 / 0.02375 | 0.05523 / 0.06845 | 1.916 / 2.470 | 1.927 / 2.476 |
+| B obstacle (`execution_b.json`) | **50/50** | none | 0 / 0 / 0 | 0.00808 / 0.01559 | 0.01416 / 0.01962 | 0.04434 / 0.06765 | 2.917 / 6.920 | 2.928 / 6.949 |
+
+Cancellation count in final A/B cohorts: 0; timeout count: 0. Planning success
+and physical execution success are reported separately; all successful final
+RRT-Connect plans received genuine controller execution validation.
+
+#### Carried-object clearance and physical transport
+
+`results/carried.json` controlled fixture (seed 1051; explicit estimated carried
+geometry, disclosed as non-perception): robot-only direct path **valid**;
+same carried direct path **invalid** (`carried-obstacle_0` intermediate collision,
+clearance `0.0052 m`); carried RRT-Connect successful (3 waypoints, path length
+`0.997`, planning `1.398 s`, min sampled clearance `0.01044 m`); TOPPRA timed
+`1.443 s` (time scale `2.243`, post-validation valid); real physical grasp and
+carried transport around obstacle `SUCCEEDED` (`1.48 s` sim, final error
+`0.0068 rad`, max tracking error `0.0601 rad`, RMSE `0.0176 rad`); object
+displacement `0.2273 m`, lift `0.1527 m`, relative displacement change
+`0.00277 m`, unintended contacts **0**, gripper-object contacts 21 (force sum
+`2.49 N`), final safety `NOMINAL`.
+
+#### Safety, cancellation, and independent monitor
+
+`results/safety.json` (controlled ROS integration fixture; not hardware safety
+certification):
+
+| Check | Measured result / outcome |
+| --- | --- |
+| Planned-motion cancellation | `CANCELLED`; end-to-end worker latency `0.047 s`, reported client latency `0.021 s` |
+| E-stop during planned motion | `ESTOPPED`; service-to-result `0.033 s`, service response `0.011 s`; explicit reset success; new motion rejected while latched with `ESTOPPED` |
+| Stale start | Initial execution `SUCCEEDED`; repeated execution `STALE_START` (state differs by `0.097 rad` > `0.020 rad` tolerance) |
+| Stale planning scene | `SCENE_CHANGED` (planned version 2 vs current 1) |
+| Reset invalidation | `RESET`; reset response success; post-reset safety `NOMINAL` |
+| Planning timeout | Typed `TIMEOUT` failure from ROS service (message: deadline exceeded before goal candidate) |
+| Independent monitor injection | Injected synthetic joint-limit violation (joint 4 = 3.5 rad) → `ESTOPPED`; actual simulator `ESTOP` `0.099 s` after injection; monitor request/response 1/1; response latency `3.4 ms`; detection-to-request `0.0 s` (immediate condition observed and sent on same evaluation tick); false-positive requests during nominal observation **0**; nominal monitor status before injection `NOMINAL` |
+| Stale/unavailable state stream | Synthetic stream stopped while `/clock` continued → `ESTOP` `0.697 s` after stop; active condition `joint_state_stale`; monitor status `ESTOP`; explicit safety reset success |
+| Concurrent planning + rendering | Cancellation `CANCELLED` in `0.066 s`; concurrent planning succeeded; 15 camera frames published; render latency `244 ms`; achieved RTF `0.883`; final safety `NOMINAL` |
+
+The monitor reports synthetic injection as a controlled fixture; no live joint
+state was modified to manufacture the result. E-stop stopping behavior holds
+the arm at measured position and freezes gripper command, terminating the active
+trajectory; client-result latency is distinguished from actual physical
+stopping. Measured stop metrics: service-triggered e-stop terminated the active
+trajectory after `0.06 s` sim (`0.10 s` sim for monitor injection) with the arm
+held away from the interrupted planned endpoint (final error `0.20 rad` relative
+to the unattained goal, as expected for abort); explicit reset restored
+`NOMINAL` only after stopped/no-contact conditions were satisfied. All measured
+response values remained inside the `0.5 s` budget at `rtf >= 1`.
+
+#### Resource usage and lifecycle
+
+`results/resources.json`: 10 isolated scene constructions mean `0.0934 s`
+(median `0.0493 s`, max `0.2656 s`); 30 scene update operations (add/update/remove
+per scene) mean `0.0786 s` (median `0.0504 s`, max `0.2565 s`); 30 repeated OMPL
+plans 30/30 success, latency mean `0.396 s` (max `0.635 s`), process RSS changed
+`507.988 → 508.004 MiB` (`+0.0156 MiB`), peak process RSS `536.6 MiB`; CPU
+usage was not separately benchmarked (an instantaneous psutil sample recorded
+`0.0%`, not a representative interval); CPU thermal telemetry `NOT MEASURED
+(unavailable in WSL2)`; GPU temperature telemetry available (`58.9 °C` recorded)
+but GPU untouched. Planning-scene validation scripts used bounded batches
+(default max 5 full executions) with cooldowns; CPU-only.
+
 ### Foundation dependency validation (historical, preserved)
 
 Earlier foundation validation remains valid for ROS/Python integration, MuJoCo
@@ -208,8 +362,19 @@ benchmark results.
   and telemetry audits; this is an architectural boundary, not a complete
   security sandbox.
 - Validation scripts verify components/dependencies, not a complete autonomous
-  manipulation system. No benchmark episodes were executed (all benchmarks NOT
-  RUN).
+  manipulation system. Motion-planning studies use explicit controlled obstacle
+  and carried-object fixtures, not perception-derived scenes; no full-system
+  benchmark episodes were executed (all benchmarks NOT RUN).
+- Motion collision checking is discretized at ~0.02 rad path resolution (and
+  ~0.015 rad OMPL internal validity) and is resolution-dependent rather than a
+  continuous collision proof; configured clearances are not a universal bound
+  on tracking error or future perception uncertainty. Carried-object transport
+  is a controlled grasp fixture with disclosed estimated geometry.
+- Safety validation uses synthetic ROS joint-state injection for monitor
+  escalation; it does not modify live simulation state. Simulation safety
+  behavior is not hardware-certified. CPU thermal telemetry is unavailable on
+  the WSL2 host; bounded batches/cooldowns were used and GPU telemetry was not
+  used as a CPU proxy.
 - Optional GPU checks were not run: CUDA PyTorch is not installed; CPU-only
   profile validated. Interactive viewer failure is environment-specific (WSLg).
 - Real model tests require downloaded weights (gitignored) and were run

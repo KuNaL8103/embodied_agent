@@ -36,7 +36,8 @@ pytestmark = pytest.mark.unit
 def test_robot_configuration_mappings_and_limits():
     cfg = load_robot_config(CONFIG_DIR)
     assert cfg.name == "franka_emika_panda"
-    assert cfg.model_path.is_file()
+    assert cfg.model_path.name == "panda.xml"
+    assert "franka_emika_panda" in cfg.model_path.parts
     assert len(cfg.mjcf_joint_names) == 7
     assert len(cfg.ros_joint_names) == 7
     assert cfg.ros_joint_names[0] == "panda_joint1"

@@ -586,6 +586,14 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
         assert timed is not None
         executor = TrajectoryExecutor(config_dir=ROOT / "config", node=harness.node)
         assert executor.wait_for_server(5.0)
+        harness.wait_until(
+            lambda: (
+                executor._joint_state_fresh(time.monotonic())
+                and executor._current_arm_positions() is not None
+            ),
+            5.0,
+            "executor joint-state subscription",
+        )
         harness.spin_for(0.2)
         result_holder: dict[str, object] = {}
 

@@ -291,13 +291,36 @@ class MotionStackHarness:
         return future.result()
 
     def reset_scenario(self, scenario: str | None = None, seed: int | None = None) -> Any:
+        import re
+
         from embodied_interfaces.srv import ResetScenario
 
         request = ResetScenario.Request()
         request.scenario_id = scenario or self.scenario
         request.seed = self.seed if seed is None else int(seed)
         request.enable_eval_mode = self.eval_mode
-        return self.call_service("reset", request, timeout_s=20.0)
+        response = self.call_service("reset", request, timeout_s=20.0)
+        if bool(response.success):
+            match = re.search(r"generation (\d+)->(\d+)", str(response.message))
+            if match:
+                expected = match.group(2)
+                # Wait for the diagnostics reset generation to propagate to
+                # this client and allow the motion service's own diagnostics
+                # subscription to observe it before the next planning request.
+                self.wait_until(
+                    lambda exp=expected: (
+                        str(
+                            self.latest.get("diagnostics", {})
+                            .get("simulation", {})
+                            .get("reset_generation", "")
+                        )
+                        == exp
+                    ),
+                    5.0,
+                    "diagnostics reset generation",
+                )
+                time.sleep(0.05)
+        return response
 
     def trigger_estop(self, reason: str = "test") -> Any:
         from embodied_interfaces.srv import TriggerEstop

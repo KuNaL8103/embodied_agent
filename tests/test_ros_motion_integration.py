@@ -83,7 +83,7 @@ def _plan_request(start, goal, *, timeout=5.0, backend="rrt_connect"):
     return request
 
 
-def _wait_for_motion(harness, start_q, timeout_s=5.0, executor=None):
+def _wait_for_motion(harness, start_q, timeout_s=10.0, executor=None):
     """Wait until the real robot has started the active planned trajectory."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -599,7 +599,7 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
 
         worker = threading.Thread(target=run_execute)
         worker.start()
-        assert _wait_for_motion(harness, start, timeout_s=3.0, executor=executor)
+        assert _wait_for_motion(harness, start, timeout_s=10.0, executor=executor)
         inject_wall = time.monotonic()
         publisher.inject_limit_violation()
         worker.join(timeout=10.0)

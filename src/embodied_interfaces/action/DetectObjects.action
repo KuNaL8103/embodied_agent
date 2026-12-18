@@ -1,14 +1,39 @@
-# Event-driven perception request (D3). v0 provisional interface.
+# Event-driven perception request. Interfaces remain provisional (v0).
 string mode              # INVENTORY | TARGETED
 string[] queries         # Category vocabulary for INVENTORY or referring expressions for TARGETED
 string instruction
 bool return_debug_image
+string observation_id    # Optional specific observation ID; empty selects latest eligible observation
+float32 timeout_sec      # 0 uses configured default; bounded by configuration
+float32 box_threshold_override   # 0 uses configured default
+float32 text_threshold_override  # 0 uses configured default
+string resource_profile  # Empty uses configured default verified profile
 ---
 bool success
+string completion_status # SUCCESS | EMPTY | PARTIAL | FAILED | TIMEOUT | CANCELLED | STALE_OBSERVATION
 builtin_interfaces/Time stamp
 string frame_id
+string source_observation_id
+uint32 image_width
+uint32 image_height
+uint32 reset_generation
+string[] requested_queries
+string[] processed_queries
+string detector_model_id
+string detector_revision
+string segmenter_model_id
+string segmenter_revision
+string resource_profile
+string device
 ObjectDetection[] detections
+string[] warnings
+string[] errors
+string failure_code
+string failure_message
+string stage_timings_json
+string ambiguity_json
+string metadata_json
 string error_message
 ---
 string phase
-float32 progress
+float32 progress         # Reserved for compatibility; qualitative phases are reported and progress is 0.0

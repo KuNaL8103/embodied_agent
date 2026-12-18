@@ -13,7 +13,7 @@ perception-driven or full-system benchmark results.
 | Configurable tabletop simulation and ROS 2 integration | **Validated** |
 | RGB-D calibration, TF2 hierarchy, trajectory and gripper controllers, contact safety, evaluation boundary utilities | **Validated** |
 | Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
-| Event-driven open-vocabulary perception workers | Planned |
+| Event-driven open-vocabulary perception | **Validated** |
 | 3D scene understanding and spatial reasoning | Planned |
 | Reusable geometric manipulation skills | Planned |
 | Local LLM symbolic planning and deterministic validation | Planned |
@@ -114,20 +114,54 @@ perception-driven or full-system benchmark results.
   robot-only valid/direct-carried collision/RRT alternative and real physical
   transport success; 100/100 timing/controller-reference validations with zero
   limit violations; safety/cancellation/stale/reset/monitor-injection outcomes
-  within the 0.5 s budget; resource/lifecycle measurements; and seven genuine
+  with stop-response latencies within the 0.5 s budget (the 0.697 s stale-stream
+  escalation includes the 0.5 s stale threshold plus 0.15 s sustained policy
+  and evaluation/e-stop round-trip); resource/lifecycle measurements; and seven genuine
   feature-based demonstrations (FK/IK reach, Cartesian approach/retreat,
   planner comparison, collision-aware execution/tracking, carried transport,
   independent-monitor e-stop). Motion studies are component validation, not
   full-system benchmark results; all full-system benchmark results remain
   **NOT RUN**.
 
+### Event-driven open-vocabulary perception
+
+- `embodied_perception` implements an event-driven perception pipeline with
+  pinned local Grounding DINO Tiny and SAM 2.1 Hiera Tiny models in a dedicated
+  spawned worker process, `/perception/detect` (`INVENTORY`/`TARGETED`), an
+  on-demand `/perception/debug_image` topic, synchronized RGB-D observation
+  buffering with exact stamp/reset-generation selection, freshness and stale/
+  reset invalidation, single-request concurrency control, cooperative
+  cancellation with bounded worker termination/restart, per-request timeout
+  result discard, structured startup/crash failures, and worker lifecycle
+  recovery.
+- Query normalization/canonicalization and curated inventory prompt groups;
+  category thresholds/aspect/area filters; synonym-aware duplicate suppression
+  with nested container/object preservation; deterministic mask color
+  classification; explicitly labeled classical HSV marked-region backend;
+  row-major background-first RLE instance masks; deterministic ambiguity
+  metadata; schema-validated outputs with stage timings and model revisions.
+- CPU-only profile validated; GPU profiles defined but unverified and rejected
+  at runtime. Models load only from pinned local snapshots; no training,
+  fine-tuning, or cloud dependency. The SAM 2.1 model-type warning is observed
+  and recorded while valid single-image masks are produced.
+- Evaluator-only instance masks and visibility metadata are rendered from the
+  exact cached camera snapshot in `eval_mode=true` only; autonomous perception
+  packages remain statically isolated from privileged/evaluator interfaces.
+  `embodied_eval.perception_metrics` provides independent matching and metrics.
+- `perception.launch.py`, frozen calibration/final manifests and config hash,
+  resumable bounded-batch ROS and ROS-free validation runners, targeted-query
+  validation, concurrent motion/cancel/e-stop/monitor/stale/timeout/reset
+  safety validation, equivalence check, and genuine public media.
+- Component validation (frozen development seeds, independent evaluator masks):
+  40/40 final ROS scenes completed `SUCCESS`; core recall block family 98.6%,
+  cube 100%, rectangular block 94.4%, cylinder 88.6%, container 97.5%;
+  precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional
+  accuracy 97.3%; 0 final duplicates; 6/6 predefined targeted requests
+  completed with honest misses/ambiguity; all concurrent safety checks passed.
+  These are perception component validations, not full-system benchmark
+  results; all benchmark results remain **NOT RUN**.
+
 ## Planned capabilities
-
-### Event-driven open-vocabulary perception workers
-
-- Isolated Grounding DINO Tiny and SAM 2.1 Hiera Tiny inference workers,
-  inventory and targeted detection actions, on-demand debug images, and
-  resource-profile-aware model lifecycle.
 
 ### 3D scene understanding and spatial reasoning
 

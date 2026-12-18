@@ -8,7 +8,9 @@ executed and no full-system benchmark results are reported. Simulation and
 motion-planning component measurements/validations are reported separately in
 [TESTING.md](TESTING.md) and the README; they are not full-system benchmark
 results. Motion-planning validations use controlled explicit obstacle/carry
-fixtures and frozen development seeds, not perception-driven tasks.
+fixtures and frozen development seeds, not perception-driven tasks. Perception
+component validation uses frozen development scenes and independent evaluator
+masks; it is not a full-system benchmark or held-out evaluation.
 
 Configuration files:
 
@@ -143,3 +145,22 @@ versioned JSONL trace recording (`embodied_eval.trace`), interruption-safe
 per-episode evidence preservation under `artifacts/simulation/`, resumable
 bounded-batch recording support, and an evaluator-side client for the
 eval-mode-gated `/sim_eval/get_ground_truth` service.
+
+## 8. Perception component validation (not benchmark results)
+
+The open-vocabulary perception subsystem was validated on 40 frozen development
+scenes through genuine ROS `/perception/detect` actions with independent
+evaluator instance masks rendered from exact camera-frame snapshots. Final
+configuration/manifests were frozen before evaluation; held-out seeds
+9001–9100 remain untouched. Detailed tables, latency/memory measurements,
+targeted-query results, safety/concurrency checks, and preserved failed
+attempts are in [TESTING.md](TESTING.md) Section 5 and the README.
+
+Summary: 40/40 scenes completed `SUCCESS`; core recall@IoU 0.5 was 98.6% block
+family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container;
+overall detection precision 54.3%, recall 84.1%; matched mask IoU mean 0.970;
+color conditional accuracy 97.3%; 0 final duplicates. Action wall latency mean
+55.70 s (median 50.06 s, p95 86.24 s, max 119.71 s) on CPU-only hardware; worker
+RSS ~2.0 GiB. These are component measurements on development scenes, not
+full-system benchmark episodes; all benchmark profiles and ablations above
+remain **NOT RUN**.

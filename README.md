@@ -15,20 +15,25 @@ Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.**
 [Changelog](docs/CHANGELOG.md) ·
 [Troubleshooting](docs/TROUBLESHOOTING.md)
 
-> **Project status:** validated simulation and ROS 2 integration, plus an
-> implemented kinematics, collision-aware motion-planning, trajectory-control,
-> and independent safety-supervision subsystem. The repository implements a
-> MuJoCo Franka Panda tabletop simulation owned by `sim_node`, deterministic
-> seeded scenario generation, calibrated RGB-D camera publishing, TF2,
-> feedback-based joint-trajectory and gripper action servers, contact
-> monitoring, safety latching/reset, an isolated evaluation boundary, and
-> `embodied_motion` (FK/Jacobians, Mink IK, isolated planning scene, collision
-> checking, OMPL RRT-Connect, direct-interpolation baseline, TOPPRA timing,
-> trajectory validation/execution client, independent safety monitor, and ROS
-> motion services). Perception, scene understanding, autonomous grasp
-> synthesis, local-LLM task planning, behavior-tree execution, and the
-> full-system benchmark runner remain **not yet implemented**; benchmark
-> results remain **NOT RUN**.
+> **Project status:** validated simulation and ROS 2 integration, implemented
+> event-driven open-vocabulary visual perception, and an implemented kinematics,
+> collision-aware motion-planning, trajectory-control, and independent
+> safety-supervision subsystem. The repository implements a MuJoCo Franka Panda
+> tabletop simulation owned by `sim_node`, deterministic seeded scenario
+> generation, calibrated RGB-D camera publishing, TF2, feedback-based
+> joint-trajectory and gripper action servers, contact monitoring, safety
+> latching/reset, an isolated evaluation boundary, `embodied_perception`
+> (pinned local Grounding DINO Tiny + SAM 2.1 Hiera Tiny inference in a
+> dedicated worker process, `/perception/detect`, synchronized RGB-D
+> observation buffering, deterministic color classification, classical marked-
+> region detection, duplicate/ambiguity handling, RLE instance masks, and
+> on-demand debug images), and `embodied_motion` (FK/Jacobians, Mink IK,
+> isolated planning scene, collision checking, OMPL RRT-Connect, direct-
+> interpolation baseline, TOPPRA timing, trajectory validation/execution
+> client, independent safety monitor, and ROS motion services). Scene
+> understanding, autonomous grasp synthesis, local-LLM task planning,
+> behavior-tree execution, and the full-system benchmark runner remain **not
+> yet implemented**; full-system benchmark results remain **NOT RUN**.
 
 ## Project overview
 
@@ -93,6 +98,85 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [docs/INTERFACES.md](docs/INTERFACES.md).
 
 ## Current capabilities
+
+### Open-vocabulary visual perception
+
+- **`perception_node` and `/perception/detect` (`embodied_perception`):**
+  event-driven `DetectObjects` action server supporting `INVENTORY` discovery
+  and `TARGETED` referring queries. Inference runs only on request; the node
+  never runs foundation-model inference at camera frame rate. Requests select an
+  exact buffered observation id or the latest committed synchronized RGB-D
+  bundle, enforce freshness and reset-generation rules, and return
+  schema-validated detection results with stage timings, model revisions,
+  ambiguity metadata, structured failure codes, and optional on-demand debug
+  images.
+- **Pinned local pretrained models:** Grounding DINO Tiny
+  (`IDEA-Research/grounding-dino-tiny`, revision
+  `a2bb814dd30d776dcf7e30523b00659f4f141c71`) and SAM 2.1 Hiera Tiny
+  (`facebook/sam2.1-hiera-tiny`, revision
+  `de431c4043854a71d8101e17995dfe596bf101a5`) are loaded only from verified
+  local snapshots (`local_files_only=true`, `trust_remote_code=false`). No
+  training, fine-tuning, imitation learning, or demonstration collection is
+  used. The CPU-only profile is validated; GPU profiles are defined but
+  unverified and rejected at runtime. The checkpoint's `sam2_video` model-type
+  warning from Transformers is observed and recorded while the verified
+  single-image `Sam2Model`/`Sam2Processor` API produces valid masks.
+- **Isolated inference worker lifecycle:** a dedicated spawned worker process
+  owns the pipeline; models load lazily, remain resident across requests, and
+  are released on shutdown. A bounded single-request policy rejects concurrent
+  goals with `PERCEPTION_BUSY`. Cooperative cancellation is followed by a
+  bounded terminate/restart grace; per-request timeouts discard late results
+  and terminate the worker; worker startup failures and crashes produce
+  structured errors and recover on subsequent requests. Physics, control,
+  safety, cancellation, and e-stop run in separate processes/callback groups
+  and remain responsive during inference.
+- **Synchronized observation buffering:** RGB, metric `32FC1` depth, color/
+  depth `CameraInfo`, simulation clock, and diagnostics are assembled into
+  bounded, generation-aware observation bundles keyed by exact stamp and
+  `reset_generation`; incompatible frames/dimensions and stale/reset-invalidated
+  observations are rejected. Best-effort camera topics may require an evaluator
+  client to retry observation capture; the perception node rejects missing
+  bundles deterministically rather than substituting another frame.
+- **Query and inventory processing:** normalized query parsing (max 128 queries,
+  token limits, lowercase/trailing-punctuation policy, canonical phrase and
+  synonym tables, explicit color terms), curated generic inventory prompt
+  groups (`main` 15-term group, dedicated `cylinder` group, and `marked region`
+  routed to the classical region backend), and batched Grounding DINO
+  inference. Unsupported/absent queries produce no detections rather than
+  invented objects.
+- **Detection and mask postprocessing:** category-specific box thresholds,
+  minimum/maximum box area checks, border-truncation flags, a conservative
+  cylinder box-aspect guard, synonym/category-aware box and mask suppression
+  with nested container/object preservation, targeted color-mismatch
+  filtering, mask-inside-box/quality/area checks, and deterministic ambiguity
+  metadata for multiple compatible candidates. Masks are encoded as
+  row-major background-first RLE with width, height, counts, and foreground
+  pixel counts; empty-mask failures are tracked explicitly.
+- **Deterministic color classification:** mask-restricted RGB/HSV/Lab analysis
+  with erosion, specular exclusion, hue-sector voting, mixed/achromatic
+  handling for black/white/gray, palette-distance diagnostics, confidence,
+  unknown/ambiguous labels, and configurable color thresholds.
+- **Classical marked-region backend:** explicitly labeled HSV-based region
+  detection for `marked region` / `target region` queries, separate from
+  Grounding DINO and reported with `source="classical_region"` in results and
+  evaluator metrics.
+- **Evaluator-only instance masks:** in explicit `eval_mode=true` only,
+  `GetGroundTruth` returns instance masks and visibility metadata rendered from
+  the exact cached camera-frame snapshot (`stamp` + `reset_generation`);
+  autonomous perception packages contain no privileged imports or `/sim_eval`
+  references. `embodied_eval.perception_metrics` implements independent
+  one-to-one Hungarian matching, category normalization/family compatibility,
+  mask/box IoU, color accuracy, duplicate/suppression, visibility, ambiguity,
+  and aggregate metrics including failed scenes in denominators.
+- **Perception bringup:** `perception.launch.py` launches `sim_node`,
+  `perception_node`, and optional motion services/safety monitor with
+  `eval_mode=false` by default and explicit config/model-root/resource-profile
+  arguments.
+- **Quantitative perception validation:** frozen configuration and manifests,
+  resumable bounded-batch ROS action runner, ROS-free equivalent pipeline
+  runner, equivalence check, predefined targeted-query validation, concurrent
+  motion/cancel/e-stop/monitor/stale/timeout/reset safety validation, and
+  genuine public media generated from saved model outputs.
 
 ### Kinematics, collision-aware motion planning, and safety supervision
 
@@ -326,14 +410,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
   Open3D RGB-D reconstruction, local Ollama/Qwen3 structured output, py_trees
   behavior trees, and TOPPRA time parameterization.
 
-**Not yet implemented:** perception workers (`embodied_perception`), scene
-graph node (`embodied_scene`), autonomous manipulation skills
-(`embodied_skills`), local LLM planner node (`embodied_task_planning`),
-behavior-tree executive (`embodied_executive`), full evaluation runner/node,
-and full-system benchmark execution. The system cannot yet autonomously
-perceive objects or manipulate them from a natural-language instruction;
-motion planning currently consumes explicit collision-object inputs supplied
-by controlled fixtures or future scene understanding.
+**Not yet implemented:** scene graph node (`embodied_scene`), autonomous
+manipulation skills (`embodied_skills`), local LLM planner node
+(`embodied_task_planning`), behavior-tree executive (`embodied_executive`),
+full evaluation runner/node, and full-system benchmark execution. Perception
+is implemented and validated on frozen development scenes with evaluator
+masks, but the system cannot yet autonomously interpret a natural-language
+instruction and manipulate objects end-to-end; motion planning currently
+consumes explicit collision-object inputs supplied by controlled fixtures or
+future scene understanding.
 
 ## Technology stack
 
@@ -372,7 +457,7 @@ embodied_agent/
 ├── config/
 │   ├── robot.yaml, simulation.yaml, cameras.yaml, objects.yaml, validation.yaml
 │   ├── motion.yaml, safety.yaml    # motion-planning and independent safety configuration
-│   ├── perception.yaml
+│   ├── perception.yaml             # perception thresholds, prompts, colors, regions, worker/observation config
 │   ├── profiles/{cpu_only,gpu_split,gpu_full}.yaml
 │   └── scenarios/                  # development, showcase, calibration, validation scenes
 ├── scripts/
@@ -381,7 +466,8 @@ embodied_agent/
 │   ├── validate_grasp_physics.py   # resumable controlled contact-physics runner
 │   ├── motion_planning_validation.py # frozen-manifest IK/planning/execution/safety/resource runner
 │   ├── generate_motion_demos.py    # motion-planning demonstrations and public media
-│   ├── validation/                 # controlled carry/grasp fixture helpers
+│   ├── generate_perception_demos.py # perception public media from genuine saved model outputs
+│   ├── validation/                 # perception/motion validation runners, controlled fixtures
 │   ├── measure_sim_performance.py  # simulation/rendering/controller measurements
 │   ├── generate_simulation_demos.py
 │   └── smoke/                      # dependency validation scripts + scene fixture
@@ -389,17 +475,17 @@ embodied_agent/
 │   ├── embodied_interfaces/        # ament_cmake + rosidl (6 msg / 8 srv / 5 action)
 │   ├── embodied_sim/               # implemented simulation core + ROS sim_node
 │   ├── embodied_motion/            # implemented kinematics, IK, planning, timing, safety, ROS nodes
-│   ├── embodied_perception/        # scaffold: perception integration planned
+│   ├── embodied_perception/        # implemented perception pipeline, inference worker, ROS perception_node
 │   ├── embodied_scene/             # scaffold: scene understanding planned
 │   ├── embodied_skills/            # scaffold: manipulation skills planned
 │   ├── embodied_task_planning/     # scaffold: local LLM planning planned
 │   ├── embodied_executive/         # scaffold: behavior-tree executive planned
-│   ├── embodied_bringup/           # sim.launch.py, motion.launch.py, RViz config, env_probe diagnostic
-│   └── embodied_eval/              # hashing, trace recorder, evaluator client
-├── tests/                          # unit, architecture, integration, sim, render suites
+│   ├── embodied_bringup/           # sim/motion/perception launch files, RViz config, env_probe
+│   └── embodied_eval/              # hashing, trace recorder, evaluator client, perception metrics
+├── tests/                          # unit, architecture, integration, sim, render, models suites
 ├── benchmarks/                     # splits, profiles, instruction families (NOT RUN)
 ├── docs/                           # architecture, setup, interfaces, testing, etc.
-│   └── media/                      # genuine simulation and validation media
+│   └── media/                      # genuine simulation, motion, and perception media
 └── assets/                         # asset documentation; downloads are gitignored
 ```
 
@@ -511,6 +597,60 @@ ros2 service call /motion/update_planning_scene embodied_interfaces/srv/UpdatePl
   "{scene_graph_json: '{\"objects\": [{\"object_id\": \"obstacle_0\", \"geometry_type\": \"box\", \"position_m\": [0.50, 0.0, 0.34], \"size_m\": [0.04, 0.04, 0.16], \"source\": \"controlled_fixture\"}]}', remove_missing: false}"
 ```
 
+Launch the simulation with event-driven open-vocabulary perception
+(`eval_mode` defaults to `false`, so no privileged service is created):
+
+```bash
+source scripts/env.sh
+
+ros2 launch embodied_bringup perception.launch.py \
+    scenario:=basic_pick_place \
+    seed:=1001 \
+    headless:=true \
+    viewer:=false \
+    eval_mode:=false \
+    camera_rate:=1.0 \
+    resource_profile:=cpu_only \
+    debug_image:=false \
+    include_motion:=false
+```
+
+The action `/perception/detect` accepts `INVENTORY` or `TARGETED` goals with
+optional exact `observation_id`, query list, per-request timeout, resource
+profile, and on-demand debug image flag. Example targeted request:
+
+```bash
+ros2 action send_goal /perception/detect embodied_interfaces/action/DetectObjects \
+  "{mode: 'TARGETED', queries: ['red cube', 'blue container'], observation_id: '', timeout_sec: 180.0, resource_profile: 'cpu_only', return_debug_image: true}"
+```
+
+Perception validation and demonstration tooling writes evidence under the
+gitignored `artifacts/perception/` tree:
+
+```bash
+source scripts/env.sh
+python3 scripts/validation/perception_validation.py manifest
+python3 scripts/validation/perception_validation.py freeze
+python3 scripts/validation/perception_validation.py run-ros-free --split calibration --max-scenes 2
+python3 scripts/validation/perception_validation.py run-ros --split final --max-scenes 4
+python3 scripts/validation/perception_validation.py summarize --split final --mode ros
+python3 scripts/validation/perception_equivalence_check.py --max-scenes 1
+python3 scripts/validation/perception_targeted_validation.py --max-requests 2
+python3 scripts/validation/perception_safety_validation.py
+python3 scripts/generate_perception_demos.py
+```
+
+`perception_validation.py` writes deterministic calibration and final manifests
+(development seeds only; held-out seeds 9001–9100 untouched), freezes
+configuration/model hashes, and resumes bounded batches by skipping completed
+scenes. The final frozen evaluation uses 40 development scenes with independent
+evaluator masks rendered from the exact camera-frame snapshot; the ROS-free
+runner uses the identical pinned models/configuration for bounded debugging and
+equivalence checks. `perception_safety_validation.py` runs real pinned-model
+inference while exercising concurrent motion, cancellation, e-stop, an isolated
+synthetic-monitor injection fixture, stale observation rejection, timeout
+termination, reset invalidation, and process-memory snapshots.
+
 Motion-planning validation and demonstration scripts write evidence under the
 gitignored `artifacts/motion_planning/` tree:
 
@@ -575,17 +715,21 @@ Detailed test categories, commands, CI coverage, and measured results are in
 | Check | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | PASS |
-| Unit tests (`pytest -m unit tests`) | **188 passed** |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **18 passed** |
+| Unit tests (`pytest -m unit tests`) | **269 passed** |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **23 passed** |
 | Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **12 passed** |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** (local EGL) |
-| Full simulation tests (`pytest -m sim tests`) | **17 passed** (local EGL; includes render subset) |
-| ROS integration tests (`pytest -m "integration and not render" tests`) | **13 passed** |
-| Full ROS integration tests (`pytest -m integration tests`) | **16 passed** (local EGL for 3 render tests) |
-| Full root pytest suite (`pytest tests`, collected once) | **221 passed** locally (includes render/EGL tests) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | 8 tests passed individually/low-load; combined selection runs under intermittent external host contention had timing-sensitive failures (camera publish rate 0.0–0.41 Hz; rendering-worker reset timeout), preserved in artifacts |
+| Full simulation tests (`pytest -m sim tests`) | 12 non-render passed; render subset passed individually/low-load; combined 17-test run not obtained under host contention |
+| ROS integration tests (`pytest -m "integration and not render" tests`) | **21 passed** together (non-model ROS/integration suite); opt-in real-model ROS action test passed in a clean run and in the latest contention-affected rerun all functional assertions passed (teardown log assertion failed due launch SIGTERM escalation after slow sim shutdown) |
+| Full ROS integration tests (`pytest -m integration tests`) | 19 non-render + 3 render tests in selected runs (local EGL); real-model ROS test requires local pinned weights and is opt-in |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** in a clean run (real pipeline + real ROS action, local pinned weights); latest rerun: pipeline passed, ROS action functional assertions passed but teardown log assertion failed under host contention (preserved log) |
+| Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation after the final test-hardening edits**; selected suites above were run individually and overlap; no full-system benchmark results are implied |
 | `colcon build --symlink-install` | PASS — 10 packages |
 | `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
+| Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
+| Perception targeted validation (6 predefined requests) | **6/6 requests SUCCESS**; 84-query long batch split into 3 model batches; honest misses/ambiguity preserved |
+| Perception safety/concurrency validation | **12/12 checks passed** (concurrent motion/cancel/e-stop/monitor/stale/timeout/reset/debug/callback responsiveness; details in `docs/TESTING.md`) |
 
 Exact counts for the final validation run are recorded in
 [docs/TESTING.md](docs/TESTING.md); test suites overlap (for example,
@@ -696,7 +840,7 @@ These are component validation results on frozen development-seed cohorts
 | **ROS execution B** (`results/execution_b.json`) | **50/50** executed with 0 failures, 0 unintended contacts/collision events, 0 safety escalations; max final error `0.0156 rad`, max tracking RMSE `0.0196 rad`, max sampled error `0.0677 rad` |
 | **Carried-object planning/transport** (`results/carried.json`) | Robot-only direct path valid while carried direct path was rejected with collision on the obstacle; carried RRT-Connect succeeded (min sampled clearance `0.0104 m`, 3 waypoints); real physical grasp + transport completed `SUCCEEDED`, object displacement `0.227 m`, relative displacement change `0.0028 m`, zero unintended contacts, `NOMINAL` safety |
 | **Trajectory timing summary** (`results/timing.json`) | **100/100** plans timed and independently validated with 0 limit violations; controller-reference max velocity ≤ `1.240 rad/s`, max acceleration ≤ `4.961 rad/s²` within Franka limits; conservative controller time scale mean `2.42` (including 2× tracking-lag buffer) |
-| **Safety/cancellation experiment** (`results/safety.json`) | All required structured outcomes observed: `CANCELLED` (0.047 s end-to-end, 0.021 s reported client latency), `STALE_START`, `SCENE_CHANGED`, `ESTOPPED` (0.033 s end-to-end, 0.011 s service response), `RESET`, typed planning `TIMEOUT`, rejection while latched, explicit safety reset, independent monitor-injected limit violation → simulator `ESTOP` in `0.099 s` (1 request, 1 response, 3.4 ms response latency, 0 false-positive requests during nominal observation), stale joint-state stream → monitor-detected `ESTOP` in `0.697 s`, and cancellation during concurrent planning + active rendering in `0.066 s` |
+| **Safety/cancellation experiment** (`results/safety.json`) | All required structured outcomes observed: `CANCELLED` (0.047 s end-to-end, 0.021 s reported client latency), `STALE_START`, `SCENE_CHANGED`, `ESTOPPED` (0.033 s end-to-end, 0.011 s service response), `RESET`, typed planning `TIMEOUT`, rejection while latched, explicit safety reset, independent monitor-injected limit violation → simulator `ESTOP` in `0.099 s` (1 request, 1 response, 3.4 ms response latency, 0 false-positive requests during nominal observation), stale joint-state stream → monitor-detected `ESTOP` in `0.697 s`, and cancellation during concurrent planning + active rendering in `0.066 s`. Note: the stale-stream escalation includes the 0.5 s simulation-time stale threshold, 0.15 s sustained-violation policy, evaluation tick, and e-stop round-trip; its 0.697 s end-to-end value is therefore above a strict 0.5 s end-to-end reading while the e-stop stop-response latency remains tens of milliseconds. |
 | **Scenarios and resources** (`results/resources.json`) | 10 scene constructions mean `0.093 s` (median `0.049 s`), 30 scene updates mean `0.079 s` (median `0.050 s`); 30 repeated OMPL plans 30/30 with RSS delta `0.016 MiB`; process peak RSS `537 MiB`; CPU thermal telemetry unavailable (GPU temperature observable, unused) |
 
 Frozen thresholds, manifests, and configuration hashes protect the final
@@ -706,7 +850,106 @@ cohorts; earlier exploratory/attempt results are preserved separately under
 carried-object fixtures use explicit scenario geometry disclosed in evidence;
 they do not derive geometry from privileged runtime ground truth.
 
+### Open-vocabulary perception validation
+
+Final evaluation ran through **genuine ROS 2 `/perception/detect` actions**
+against `sim_node` with `eval_mode=true` and evaluator-only instance masks
+rendered from the exact camera-frame snapshot (`stamp` + `reset_generation`);
+all 40 frozen development scenes completed `SUCCESS` with frame-correspondence
+checks passing. Configuration and manifests were frozen before the final
+cohort (`config_hash b2f4d214c3e7d24baf3611d6624eda54e50ee951ba3feaaee9578aff75061e8c`,
+`frozen_hash e4a8bfbb6c7b8f37f0b5d36ef6ae9a41b62701a2d712c41e094d884bfd9ae04d`).
+Evidence is under `artifacts/perception/final/ros/`.
+
+| Final perception metric (40 scenes, 264 visible GT instances) | Result |
+| --- | --- |
+| Completion / failures | **40/40 SUCCESS**, 0 failed final scenes; 12 earlier infrastructure/race attempts preserved under `attempts/` (never discarded) |
+| Core recall@IoU 0.5 — block family | **98.6%** (71/72) |
+| Core recall — cube | **100%** (54/54) |
+| Core recall — rectangular block | **94.4%** (17/18) |
+| Core recall — cylinder | **88.6%** (39/44) |
+| Core recall — container | **97.5%** (39/40) |
+| Overall detection (one-to-one matching, IoU ≥ 0.5) | 222 TP, 187 FP, 42 FN; precision **54.3%**, recall **84.1%**, F1 **0.660** (409 predictions) |
+| Matched mask IoU | mean **0.970**, median 0.984, p95 0.994, max 0.995 (222 pairs); 0 empty-mask failures / 0 segmentation failures |
+| End-to-end mask coverage (IoU ≥ 0.5) | **83.3%** (220/264 visible GT); mean end-to-end mask IoU 0.816 |
+| Color conditional accuracy (matched detections) | **97.3%** (216/222); 3 unknown/ambiguous labels (1.35%) |
+| Object + color end-to-end rate | **81.8%** (216/264) |
+| Duplicate suppression | raw duplicate rate 12.4% (32/258 matched-eligible raw candidates) → **0 final duplicates**; 0 false suppressions; nested container/object retention **9/11 (81.8%)** |
+| Visibility recall | VISIBLE **88.3%** (204/231); PARTIALLY_OCCLUDED **54.5%** (18/33); no fully occluded/out-of-view eligible GT in final scenes |
+| Source breakdown | Grounding DINO 201 TP (color accuracy 99.0%, mean mask IoU 0.982); classical marked-region backend 21 TP (color accuracy 81.0%, mean mask IoU 0.855) |
+| Per-category recall (selected) | tray 100% (16/16), cup 100% (8/8), apple 93.8% (15/16), marked_region 80.8% (21/26), elongated_fruit 75.0% (6/8), orange 43.8% (7/16), irregular_composite 0% (0/8), obstacle 0% (0/10) |
+| Action wall latency | mean **55.70 s**, median **50.06 s**, p95 **86.24 s**, max **119.71 s** (min 29.53 s); first request after worker start includes model loading |
+| Stage timing (mean) | detector 42.68 s (median 38.71 s, max 72.40 s); segmenter 7.04 s (median 6.39 s, max 11.82 s); color 0.10 s; region detection 0.18 s |
+| Worker resources | ~2.0 GiB worker RSS with both models resident; safety validation process-tree peak ~3.3 GiB including simulator/monitor/motion and worker restarts; CPU-only, GPU unused |
+| Observation capture note | 30/40 final scenes captured on the first attempt; 10 scenes used 1–3 evaluator capture retries (15 total) before inference because the best-effort camera bundle can complete in the evaluator client before the node commits its synchronized bundle; no inference was started for rejected captures |
+
+Targeted validation (predefined, frozen configuration, real models; evidence
+under `artifacts/perception/targeted/`) exercised six requests on final seeds
+1011–1015 and 1050: novel/absent/unsupported phrases (`red cube`,
+`blue cylinder`, `yellow cylinder`, `purple elephant`), targeted and ambiguous
+queries (`red cube`, `blue container`, `small cylinder`, `small cube`), novel
+descriptive phrases (`orange fruit`, `small green rectangular block`,
+`white cup`, `purple irregular object`), ambiguous multi-cube query
+(`small cube`), and an 84-query long batch split into **3** Grounding DINO text
+batches. All six requests completed `SUCCESS`; results include correct
+detections, honest misses (e.g., blue cylinder missed on seed 1011, purple
+irregular object absent), false positives/incorrect matches, and ambiguity
+outcomes preserved rather than hidden. The 84-query long batch processed all
+84 queries in 3 batches with 2 final detections (54.3 s).
+
+Concurrent safety validation (real pinned-model inference, simulator,
+independent monitor, motion services; evidence under
+`artifacts/perception/safety/`) verified all 12 checks: motion execution
+(`3.01 s`, 48 feedback samples) and cancellation (`0.033 s` result latency)
+during inference; e-stop during inference (service response `0.023 s`, action
+abort result `0.024 s`, safety/monitor `ESTOP`, physical hold velocity
+`0.055 rad/s` below the `0.1 rad/s` threshold); independent synthetic-monitor
+injection to simulator `ESTOP` in `0.104 s` (1 request/response, 0 false
+positives before injection); stale/missing observation rejection in `0.047 s`;
+perception cancellation with ROS cancel acknowledgement `0.041 s`, worker
+cancellation acknowledgement `0.143 s`, bounded worker termination `1.58 s`
+and no late result; timeout discarding late results with worker termination
+(`3.02 s`); reset invalidation returning `RESET_INVALIDATED`; continued camera
+publication (72 frames during the long CPU inference); responsive clock/joint
+callbacks (max gaps `0.083 s`); and on-demand debug image matching the source
+observation. The final safety rerun occurred while external host load was
+elevated (first inference wall `227.9 s`), so bounded timeouts and preserved
+evidence were used; all checks still passed. The synthetic monitor stream is a
+controlled test fixture; simulation safety is not hardware certification.
+
+An equivalence check on an identical saved RGB observation (calibration seed
+1001) compared the ROS action result with the ROS-free pipeline: 7/7 detections
+matched with max confidence difference `1.9e-8`, minimum mask IoU `1.0`, and
+7/7 color/source agreement.
+
 ## Demonstrations
+
+### Open-vocabulary perception
+
+![Open-vocabulary inventory detection](docs/media/open_vocabulary_detection.png)
+*Genuine Grounding DINO Tiny detections and SAM 2.1 Hiera Tiny masks from a
+saved final-validation observation (seed 1011), rendered directly from the
+model output with concise labels (class, deterministic mask color, confidence).*
+
+![Instance segmentation masks](docs/media/instance_segmentation.png)
+*Genuine SAM 2.1 Hiera Tiny instance masks from a saved final-validation
+observation (seed 1013); masks are decoded from the exact RLE payload returned
+by the perception action and overlaid without manual correction.*
+
+![Deterministic mask color classification](docs/media/tabletop_color_classification.png)
+*Deterministic mask-restricted color classification on genuine model masks and
+RGB pixels (crops are masked, not hand-labeled), showing predicted color,
+confidence, mask quality, and matched query for representative objects.*
+
+![Targeted object queries](docs/media/targeted_object_queries.png)
+*Genuine targeted-query outputs on saved validation observations: novel
+referring phrases, absent/unsupported phrase behavior, and ambiguous queries;
+all overlays are rendered from the saved real-model predictions.*
+
+![Perception evaluation summary](docs/media/perception_evaluation.png)
+*Final 40-scene perception evaluation metrics computed with independent
+evaluator instance masks: core category recall, per-category precision/recall,
+overall detection/mask/color metrics, and visibility groups.*
 
 ### Simulation scenes and calibration
 
@@ -779,13 +1022,29 @@ models are preserved under `docs/media/` and documented in
 
 ## Current limitations
 
-- **Autonomous pipeline not implemented:** perception, scene graph, autonomous
-  grasp synthesis, local LLM planning, behavior-tree execution, and full
-  evaluation/benchmark runner nodes are planned, not implemented. Motion
-  planning is implemented as a subsystem driven by explicit collision-object
-  inputs and validated with controlled fixtures; the repository cannot yet
-  autonomously interpret instructions, perceive objects, or manipulate them from
-  a natural-language request.
+- **Autonomous pipeline not implemented:** scene graph, autonomous grasp
+  synthesis, local LLM planning, behavior-tree execution, and full
+  evaluation/benchmark runner nodes are planned, not implemented. Perception
+  and motion planning are implemented and validated as subsystems, but the
+  repository cannot yet autonomously interpret a natural-language instruction,
+  connect perception estimates to scene/motion inputs, and manipulate objects
+  end-to-end.
+- **Perception accuracy and scope:** final 40-scene ROS validation achieved
+  strong core-category recall (block family 98.6%, cube 100%, rectangular block
+  94.4%, cylinder 88.6%, container 97.5%) and high matched-mask IoU (mean 0.970),
+  but overall detection precision is 54.3% with 187 false positives across 409
+  predictions; irregular_composite (0/8) and static obstacle (0/10) categories
+  were not recalled, orange recall is 43.8%, partially occluded recall is 54.5%,
+  and the classical marked-region backend has 80.8% recall and lower color
+  accuracy (81.0%). Model outputs are box-prompted and can hallucinate or
+  over-detect; no 3D geometry is inferred yet. Model inference is CPU-only and
+  slow (action wall mean 55.7 s, max 119.7 s; ~2 GiB worker RSS); GPU profiles
+  are unverified. The best-effort RGB-D topics can occasionally require an
+  evaluator capture retry before the node commits a synchronized bundle
+  (10/40 final scenes used 1–3 retries; 12 earlier runner attempts are preserved
+  as failures under `artifacts/perception/final/ros/attempts/`). The SAM 2.1
+  checkpoint emits a Transformers `sam2_video` model-type warning while
+  producing valid single-image masks.
 - **Motion-validation scope:** the IK, planning, execution, carried-object, and
   safety studies are component validations on frozen development-seed fixtures,
   not full-system benchmark runs. Discretized collision checking samples
@@ -841,9 +1100,6 @@ models are preserved under `docs/media/` and documented in
 The feature-based technical roadmap is maintained in
 [docs/ROADMAP.md](docs/ROADMAP.md). Planned capabilities, none yet implemented:
 
-- **Event-driven open-vocabulary perception:** isolated Grounding DINO Tiny and
-  SAM 2.1 Hiera Tiny inference workers, inventory and targeted detection,
-  on-demand debug images, and resource-profile-aware model lifecycle.
 - **3D scene understanding and spatial reasoning:** RGB-D reconstruction, object
   localization/tracking, spatial relations under the robot-base convention, and
   structured scene graphs with visualization markers.

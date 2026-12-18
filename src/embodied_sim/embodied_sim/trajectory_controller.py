@@ -542,6 +542,7 @@ class ArmTrajectoryController:
         self._cancel_requested = False
         self._estop_stop_requested = False
         self._safety_stop_requested = False
+        self._stop_hold_active = False
         self._safety_stop_reason = ""
         self._last_goal_time = 0.0
         self._last_metrics: GoalMetrics | None = None
@@ -612,6 +613,7 @@ class ArmTrajectoryController:
         self._cancel_requested = False
         self._estop_stop_requested = False
         self._safety_stop_requested = False
+        self._stop_hold_active = False
         self._safety_stop_reason = ""
         self._state = "HOLD"
         self._hold_q = np.asarray(arm_positions, dtype=float).copy()
@@ -649,6 +651,7 @@ class ArmTrajectoryController:
         self._cancel_requested = False
         self._estop_stop_requested = False
         self._safety_stop_requested = False
+        self._stop_hold_active = False
         self._safety_stop_reason = ""
         self._integral = np.zeros(7)
         current = np.asarray(arm_positions, dtype=float).copy()
@@ -680,14 +683,17 @@ class ArmTrajectoryController:
 
     def request_estop_stop(self) -> None:
         self._estop_stop_requested = True
+        self._stop_hold_active = False
 
     def request_safety_stop(self, reason: str) -> None:
         self._safety_stop_requested = True
+        self._stop_hold_active = False
         self._safety_stop_reason = reason
 
     def release_estop_stop(self) -> None:
         self._estop_stop_requested = False
         self._safety_stop_requested = False
+        self._stop_hold_active = False
         self._safety_stop_reason = ""
 
     def _record_outcome(self, outcome: ArmGoalOutcome) -> None:
@@ -749,8 +755,12 @@ class ArmTrajectoryController:
 
         stop_requested = self._estop_stop_requested or self._safety_stop_requested
         if stop_requested or self._active_goal_id is None:
-            if stop_requested:
+            if stop_requested and not self._stop_hold_active:
+                # Capture the hold target once on entering a stop so the outer
+                # feedback controller can hold the measured position instead of
+                # tracking slow gravity-induced drift.
                 self._hold_q = q_actual.copy()
+                self._stop_hold_active = True
             if self._active_goal_id is not None:
                 # Safety stop overrides any active goal.
                 metrics = self._last_metrics

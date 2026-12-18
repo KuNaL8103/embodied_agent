@@ -4,7 +4,9 @@ torch_device: cpu
 allow_gpu: false
 max_gpu_models_resident: 0
 sequential_model_residency: false
-release_models_after_inference: true
+# The bounded perception worker keeps its models resident across requests and
+# releases them on worker shutdown/restart; set true to override for low-RAM runs.
+release_models_after_inference: false
 requires_measured_capacity: false
 resource_safety:
   monitor_ram: true
@@ -13,6 +15,14 @@ resource_safety:
   gpu_temperature_limit_c: null
   abort_on_thermal_limit: true
   explicit_command_timeouts: true
+perception:
+  device: cpu
+  precision: float32
+  cpu_threads: 4
+  keep_models_resident_between_requests: true
+  sequential_model_residency: false
+  release_models_on_worker_shutdown: true
+  verified: true
 llm:
   backend: ollama
   model_family: qwen3

@@ -2,6 +2,115 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Open-vocabulary visual perception
+
+### Added
+
+- **`embodied_perception` runtime:** event-driven `/perception/detect`
+  (`DetectObjects`) action node with `INVENTORY`/`TARGETED` modes, optional exact
+  `observation_id`, per-request timeout/profile/debug-image flags, structured
+  failure codes, model revisions, stage timings, ambiguity metadata, and
+  schema-validated detection payloads; on-demand `/perception/debug_image`
+  overlay rendered from genuine source observations and predictions.
+- **Pinned local models and isolated inference worker:** Grounding DINO Tiny
+  (`a2bb814dd30d776dcf7e30523b00659f4f141c71`) and SAM 2.1 Hiera Tiny
+  (`de431c4043854a71d8101e17995dfe596bf101a5`) loaded only from verified local
+  snapshots (`local_files_only=true`, `trust_remote_code=false`); dedicated
+  spawned worker process with lazy loading, model reuse, bounded single-request
+  queue (`PERCEPTION_BUSY`), cooperative cancellation plus bounded terminate/
+  restart grace, timeout late-result discard/termination, startup/crash
+  structured failures, worker restart, and resource-profile validation
+  (`cpu_only` verified; GPU profiles rejected as unverified). No training,
+  fine-tuning, imitation learning, or cloud APIs.
+- **Observation and query pipeline:** bounded synchronized RGB-D/CameraInfo/
+  clock/diagnostics observation buffer with exact `obs-g<generation>-t<stamp_ns>`
+  IDs, freshness/reset-generation checks, stale/reset invalidation, latest-
+  eligible selection; query normalization/canonical phrases/synonyms/color
+  terms/token and 128-query limits; curated generic inventory prompt batches
+  (main, cylinder, marked region); batched Grounding DINO inference; unsupported
+  phrases produce no invented objects.
+- **Postprocessing and outputs:** category box thresholds, area/aspect/border
+  filters, synonym-aware box/mask suppression with nested container/object
+  preservation, targeted color-mismatch filtering, mask quality/inside-box/area
+  checks, row-major background-first RLE masks, deterministic ambiguity metadata,
+  mask-restricted color classification (RGB/HSV/Lab, mixed/achromatic
+  black/white/gray handling, confidence/unknown/ambiguous diagnostics), and an
+  explicitly labeled classical HSV marked-region backend.
+- **Interfaces and evaluator boundary:** extended `ObjectDetection.msg`,
+  `DetectObjects.action`, and `GetGroundTruth.srv`; eval-mode-only exact
+  snapshot cache and instance-mask/visibility rendering in `sim_node` and the
+  privileged provider; `embodied_eval.perception_metrics` independent matching/
+  aggregation and mask-capable ground-truth client; perception static boundary
+  checks and runtime no-privileged-interface tests.
+- **Bringup and validation tooling:** `perception.launch.py`; `config/
+  perception.yaml` and updated resource profiles; frozen calibration/final
+  manifests and config hash; resumable ROS/ROS-free validation runners;
+  equivalence check; predefined targeted-query validation; concurrent motion/
+  cancellation/e-stop/monitor/stale/timeout/reset safety validation;
+  `scripts/generate_perception_demos.py` and public media
+  `open_vocabulary_detection.png`, `instance_segmentation.png`,
+  `tabletop_color_classification.png`, `targeted_object_queries.png`, and
+  `perception_evaluation.png`.
+- **Simulation/safety robustness improvements discovered during integration:**
+  same-scenario/seed resets reuse the compiled model and restore state directly;
+  `sim_node` advertises reset-in-progress diagnostics so the independent monitor
+  grants bounded reset grace during cross-scenario model rebuilds; arm e-stop/
+  cancellation hold captures the hold target once so outer feedback holds the
+  measured position instead of drifting; perception debug image publisher uses
+  reliable QoS.
+
+### Validated
+
+- **Final 40-scene ROS perception evaluation (frozen development seeds,
+  independent evaluator masks, all 40 SUCCESS):** core recall@IoU0.5 block
+  family 98.6%, cube 100%, rectangular block 94.4%, cylinder 88.6%, container
+  97.5%; overall detection 222 TP / 187 FP / 42 FN, precision 54.3%, recall
+  84.1%, F1 0.660; matched mask IoU mean 0.970 (median 0.984, p95 0.994);
+  end-to-end mask coverage@0.5 83.3%; color conditional accuracy 97.3%,
+  object+color end-to-end 81.8%; 0 final duplicates (raw duplicate rate 12.4%,
+  0 false suppressions); nested retention 9/11; visible recall 88.3%, partial
+  occlusion recall 54.5%; action wall mean 55.70 s (median 50.06, p95 86.24,
+  max 119.71); detector mean 42.68 s; segmenter mean 7.04 s; worker ~2.0 GiB
+  RSS. Honest weak categories: irregular_composite 0/8, obstacle 0/10, orange
+  43.8%, elongated_fruit 75.0%, marked_region 80.8%.
+- **Targeted validation:** 6/6 predefined requests completed `SUCCESS`,
+  including novel/absent/unsupported phrases, targeted color/shape queries,
+  ambiguous queries, and an 84-query long batch processed in 3 model batches;
+  misses, incorrect matches, and ambiguity errors are preserved in evidence.
+- **Safety/concurrency:** all 12 checks passed (motion execution `3.01 s`/
+  cancellation `0.033 s` during inference; e-stop during inference with service
+  response `0.023 s` and abort result `0.024 s`; independent synthetic-monitor
+  injection → simulator `ESTOP` `0.104 s` with 0 false positives; stale/missing
+  rejection `0.047 s`; cancellation ROS ack `0.041 s` and bounded worker
+  termination `1.58 s`; timeout late-result discard/termination `3.02 s`; reset
+  invalidation `RESET_INVALIDATED`; 72 camera frames; responsive clock/joint
+  callbacks max gap `0.083 s`; debug image matches source; peak process RSS
+  `3290 MiB` with worker restarts). Final rerun ran under elevated external
+  host load (first inference wall `227.9 s`) with bounded timeouts.
+- **Equivalence:** ROS action vs ROS-free pipeline on identical saved RGB
+  observation: 7/7 detections matched, max confidence difference `1.9e-8`,
+  minimum mask IoU `1.0`, 7/7 color/source agreement.
+- **Tests:** 269 unit, 23 architecture, 12 non-render sim, 8 render, 21
+  non-model integration non-render in one run plus opt-in real-model ROS test
+  passed separately (2/2 model tests including real pipeline), 10-package colcon
+  build, 22 colcon tests with 0 failures/errors.
+
+### Known limitations
+
+- CPU-only inference is slow (tens of seconds per scene; action wall mean
+  55.7 s, max 119.7 s) and worker memory is ~2 GiB; GPU profiles unverified.
+- Detection precision remains modest (54.3%); irregular composite/static
+  obstacle categories were not recalled, orange and partially occluded objects
+  are weaker, and masks are 2D box-prompted outputs without 3D geometry.
+- Best-effort RGB-D topics occasionally require evaluator observation-capture
+  retries (10/40 final scenes used 1–3 retries; 12 earlier runner attempts are
+  preserved as failures under `artifacts/perception/final/ros/attempts/`).
+- CPU thermal telemetry is unavailable in WSL2; bounded batches were run with
+  external host monitoring; simulation safety is not hardware certification.
+- Scene understanding, manipulation skills, local LLM planning, behavior-tree
+  executive, and full-system benchmark runner remain not implemented; all
+  full-system benchmark results remain **NOT RUN**.
+
 ## [Unreleased] — Kinematics, collision-aware motion planning, and safety supervision
 
 ### Added
@@ -123,7 +232,9 @@ All notable changes to `embodied_agent` are documented in this file.
   Final measured end-to-end cancellation `0.047 s`, e-stop `0.033 s`, monitor
   injection-to-`ESTOP` `0.099 s` with 1/1 request/response and 0 nominal false
   positives, stale stream `0.697 s`, render-concurrent cancellation `0.066 s`;
-  all within 0.5 s budget.
+  stop-response latencies within 0.5 s budget (the stale-stream escalation
+  includes the 0.5 s stale threshold plus 0.15 s sustained policy and
+  evaluation/e-stop round-trip).
 - **Resources:** scene construction mean `0.093 s` (median `0.049 s`), updates
   mean `0.079 s` (median `0.050 s`); 30 repeated OMPL plans 30/30 with RSS delta
   `0.0156 MiB`; peak process RSS `536.6 MiB`; CPU thermal telemetry unavailable

@@ -76,8 +76,8 @@ marked as evaluation-only/optional. No versions are invented.
 | PyTorch | 2.6.0+cpu | https://pytorch.org/ | BSD-3-Clause | CPU-only Grounding DINO/SAM 2.1 inference | CUDA variant `2.6.0+cu124` specified in requirements but **not installed/validated** |
 | TorchVision | 0.21.0+cpu | https://pytorch.org/ | BSD-3-Clause | Required by SAM2 image processor | Added after import error; CPU wheel |
 | Transformers | 4.57.6 | https://huggingface.co/docs/transformers/ | Apache-2.0 | Grounding DINO Tiny + SAM 2.1 Hiera Tiny real CPU inference | SAM2 emits model-type warning (`sam2_video` config with `Sam2Model`) but produces valid masks |
-| Grounding DINO Tiny | revision `a2bb814dd30d776dcf7e30523b00659f4f141c71` | https://huggingface.co/IDEA-Research/grounding-dino-tiny | Apache-2.0 | Real detections: 5 deduplicated tabletop objects | 689 MB safetensors; weights gitignored |
-| SAM 2.1 Hiera Tiny | revision `de431c4043854a71d8101e17995dfe596bf101a5` | https://huggingface.co/facebook/sam2.1-hiera-tiny | Apache-2.0 | Real masks from detected boxes for all 5 objects | 156 MB safetensors; weights gitignored |
+| Grounding DINO Tiny | revision `a2bb814dd30d776dcf7e30523b00659f4f141c71` | https://huggingface.co/IDEA-Research/grounding-dino-tiny | Apache-2.0 | Runtime open-vocabulary detection in `perception_node`; 40/40 frozen ROS validation scenes completed with strong core recall (98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container) | 689 MB safetensors; weights gitignored; loaded local-only (`local_files_only=true`) |
+| SAM 2.1 Hiera Tiny | revision `de431c4043854a71d8101e17995dfe596bf101a5` | https://huggingface.co/facebook/sam2.1-hiera-tiny | Apache-2.0 | Runtime box-prompted instance masks in `perception_node`; matched mask IoU mean 0.970 over 222 matched pairs; 0 empty-mask failures | 156 MB safetensors; weights gitignored; `sam2_video` checkpoint warning recorded |
 | Ollama | 0.40.22 | https://github.com/ollama/ollama | MIT | Local `/api/chat` inference, schema-guided JSON, `think:false` | Installed user-local; no sudo; localhost only |
 | Qwen3 | `qwen3:1.7b` (Q4_K_M) smoke model; Qwen3-4B tags verified available | https://ollama.com/library/qwen3 | Apache-2.0 | Genuine symbolic action: `pick`, `red cube`; 28 tokens | Qwen3-4B is the preferred target for local planning integration tuning; 4B tags verified include `qwen3:4b`, `4b-instruct`, etc. |
 | pandas | 3.0.6 | https://pandas.pydata.org/ | BSD-3-Clause | Imported | Future eval/reporting |
@@ -284,7 +284,28 @@ the privileged `/sim_eval/get_ground_truth` service is absent. Services:
 safety latch owner. See [INTERFACES.md](INTERFACES.md) for request/response
 schemas and JSON collision-object fields.
 
-### 3.9 Configuration files
+### 3.9 Open-vocabulary perception launch
+
+```bash
+source scripts/env.sh
+colcon build --symlink-install
+ros2 launch embodied_bringup perception.launch.py \
+    scenario:=basic_pick_place seed:=1001 headless:=true viewer:=false \
+    eval_mode:=false camera_rate:=1.0 resource_profile:=cpu_only debug_image:=false
+```
+
+The launch starts `sim_node` and `perception_node` (and optional motion services
+with `include_motion:=true`). `eval_mode` defaults to `false`; the privileged
+`/sim_eval/get_ground_truth` service is absent. `resource_profile:=cpu_only` is
+the validated profile; `gpu_split`/`gpu_full` are defined but unverified and
+rejected by the node. Models are loaded from the verified local snapshots under
+`models/huggingface/` (no network access); run `./scripts/download_models.sh`
+first if they are missing. `perception_config` and `model_root` override the
+default configuration/model roots; `perception_timeout` sets the default action
+timeout. The action `/perception/detect` and `/perception/debug_image` are
+described in [INTERFACES.md](INTERFACES.md).
+
+### 3.10 Configuration files
 
 | File | Purpose |
 | --- | --- |
@@ -294,6 +315,7 @@ schemas and JSON collision-object fields.
 | `config/objects.yaml` | Procedural object categories, dimensions, colors/materials, density, friction/solver defaults |
 | `config/motion.yaml` | Supported pose frames, static table geometry matching simulation, collision clearances/resolution, IK/Mink parameters and frozen tolerances, Cartesian steps/limits, OMPL RRT-Connect/simplification parameters, TOPPRA configuration, trajectory/executor settings, ROS motion service names/concurrency |
 | `config/safety.yaml` | Monitor topics/service, joint/velocity/workspace tolerances, warning margins, stale-state/clock-stall/startup/reset/sustained timings, evaluation/publish rates, e-stop retry interval |
+| `config/perception.yaml` | Pinned model IDs/revisions, thresholds, inventory prompt groups, canonical categories/synonyms/color terms, duplicate/nested policy, color classifier palette/thresholds, classical region HSV bands, observation-buffer freshness/limits, worker/action/output/resource settings |
 | `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
 | `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |
 
@@ -301,13 +323,15 @@ schemas and JSON collision-object fields.
 
 | Profile | PyTorch | GPU residency | Behavior |
 | --- | --- | --- | --- |
-| `cpu_only` (validated) | `torch==2.6.0+cpu` | 0 models; `llm.num_gpu=0` | CPU-only inference, RAM monitoring, no GPU thermal requirement |
+| `cpu_only` (validated) | `torch==2.6.0+cpu` | 0 models; `llm.num_gpu=0`; perception keeps verified local CPU models resident as configured | CPU-only inference, RAM monitoring, no GPU thermal requirement; perception worker ~2 GiB RSS with both models loaded |
 | `gpu_split` (defined, not validated) | `torch==2.6.0+cu124` spec | max 1 model; sequential residency; release after inference | GPU memory/temperature monitoring, thermal limit 80 °C, abort on thermal limit |
 | `gpu_full` (defined, not validated) | CUDA spec | max 2 resident models | Requires measured hardware capacity and thermal/memory monitoring |
 
 Configs: `config/profiles/{cpu_only,gpu_split,gpu_full}.yaml`; validated by
 `tests/test_resource_profiles.py`. The audited GPU has 6141 MiB VRAM and CPU
 temperature telemetry is unavailable; CPU-only is the validated profile.
+Perception GPU profiles are defined but rejected at runtime as unverified until
+GPU memory/thermal validation is completed.
 
 ## 5. Verified rendering configuration
 

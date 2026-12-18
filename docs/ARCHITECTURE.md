@@ -1,11 +1,11 @@
 # Architecture — embodied_agent
 
 This document defines the architecture baseline, its non-negotiable constraints,
-the implemented simulation/ROS 2 integration, and the implemented
-kinematics/collision-aware motion-planning and safety-supervision subsystem.
-The broader autonomous stack (perception workers, scene graph, manipulation
-skills, local LLM planning, behavior-tree executive, full benchmark runner) is
-planned and not yet implemented.
+the implemented simulation/ROS 2 integration, the implemented event-driven
+open-vocabulary perception subsystem, and the implemented kinematics/collision-
+aware motion-planning and safety-supervision subsystem. The broader autonomous
+stack (scene graph, manipulation skills, local LLM planning, behavior-tree
+executive, full benchmark runner) is planned and not yet implemented.
 
 ## 1. System context
 
@@ -32,13 +32,14 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (planned autonomy; motion subsystem implemented)
+## 2. End-to-end pipeline (perception and motion implemented; remaining autonomy planned)
 
-The target autonomy pipeline is shown below; perception, scene understanding,
-skills, LLM planning, executive, and full benchmark runner remain planned. The
-motion-planning/runtime portion (Mink IK, isolated planning scene, OMPL,
-TOPPRA, trajectory validation/execution, and safety monitor) is implemented and
-available both as a ROS-independent library and as ROS nodes/services:
+The target autonomy pipeline is shown below; scene understanding, skills, LLM
+planning, executive, and full benchmark runner remain planned. Perception
+(pinned Grounding DINO Tiny + SAM 2.1 Hiera Tiny in an isolated worker process)
+and the motion-planning/runtime portion (Mink IK, isolated planning scene,
+OMPL, TOPPRA, trajectory validation/execution, and safety monitor) are
+implemented and available as ROS-independent libraries and ROS nodes/services:
 
 ```text
 Natural-language instruction
@@ -75,7 +76,8 @@ flowchart TB
     SIM[sim_node\nsingle live actuator owner] -->|/clock| ALL[use_sim_time consumers]
     SIM -->|/joint_states| ALL
     SIM -->|/tf, /tf_static| ALL
-    SIM -->|/camera/color/*, /camera/depth/*| PER[planned perception]
+    SIM -->|/camera/color/*, /camera/depth/*| PER[perception_node
+implemented]
     SIM -->|/diagnostics| MON[safety_monitor_node\nimplemented]
     SIM -->|/safety/status| ALL
     CLIENT[TrajectoryExecutor / motion_service clients] -->|FollowJointTrajectory, reset, estop| SIM
@@ -95,12 +97,54 @@ Node implementation status:
 | `env_probe` (diagnostic) | **Implemented and verified** (`embodied_bringup`); environment diagnostic only |
 | `safety_monitor_node` | **Implemented and verified** (`embodied_motion`); separate process observing legitimate ROS interfaces |
 | `motion_service_node` | **Implemented and verified** (`embodied_motion`); thin ROS wrapper over ROS-independent motion library |
-| `perception_node` | Planned (`embodied_perception` scaffold) |
+| `perception_node` | **Implemented and verified** (`embodied_perception`); event-driven action, isolated inference worker process |
 | `scene_node` | Planned (`embodied_scene` scaffold) |
 | `skill_server_node` | Planned (`embodied_skills` scaffold) |
 | `task_planner_node` | Planned (`embodied_task_planning` scaffold) |
 | `executive_node` | Planned (`embodied_executive` scaffold) |
 | `eval_node` | Planned; `embodied_eval` trace/hashing/client utilities implemented |
+
+### `embodied_perception` subsystem
+
+`embodied_perception` is a ROS-independent perception pipeline with a thin ROS
+2 action node and a dedicated inference worker process. It never imports
+`embodied_sim.privileged` or `embodied_eval`, never references `/sim_eval` or
+ground-truth state, and never writes actuators.
+
+| Module | Responsibility |
+| --- | --- |
+| `configuration.py` | Loads/validates `config/perception.yaml`, profiles, canonical categories/synonyms/color terms, model pins, query/worker/observation/resource settings, canonical config hash |
+| `model_registry.py` / `resource_manager.py` | Verified local-only model snapshot manifest/path checks, CPU/CUDA resource-profile resolution, lazy load/release accounting, resident-model diagnostics, memory measurement |
+| `detector.py` / `segmenter.py` | Transformers Grounding DINO Tiny box/text inference and SAM 2.1 Hiera Tiny box-prompted mask inference; model-type warning capture; bounded batches; deterministic preprocessing/postprocessing hooks |
+| `query_processor.py` | Query normalization/canonicalization, color-term extraction, deduplication, token/length limits, curated inventory prompt groups and batches |
+| `postprocessing.py` | Category thresholds/aspect/area filters, synonym-aware box/mask suppression, nested container preservation, targeted color filtering, ambiguity metadata, border/quality flags |
+| `mask_codec.py` / `image_utils.py` / `ros_conversions.py` | Row-major background-first RLE mask encode/decode/validation, direct Image↔NumPy parsing, CameraInfo/diagnostic conversions, result serialization |
+| `color_classifier.py` / `region_detector.py` | Deterministic mask-restricted color classification and explicitly labeled classical HSV marked-region backend |
+| `perception_pipeline.py` | End-to-end pipeline orchestration, stage timings, failure handling, schema-validated result payload |
+| `inference_worker.py` | Spawned worker process protocol, bounded startup/cancel/timeout/shutdown lifecycle, crash/startup failure mapping, late-result suppression, worker restart |
+| `observation_buffer.py` | Bounded synchronized RGB-D/CameraInfo/clock/diagnostics bundle assembly, exact observation IDs, generation tracking, stale/freshness checks, latest-eligible selection |
+| `debug_visualization.py` | On-demand overlay rendering from genuine source RGB + detections/masks/colors/ambiguity |
+| `perception_node.py` | ROS 2 action server `/perception/detect`, `/perception/debug_image`, goal validation, observation selection/freshness/reset checks, single-active-request policy, cancellation/timeout handling, diagnostics metadata |
+
+**Inference isolation (D11):** model loading and inference occur only in the
+worker child process; the node remains responsive to cancellation, e-stop,
+clock/joint/observation callbacks, and concurrent motion/safety processes.
+Only one request runs at a time; concurrent goals receive `PERCEPTION_BUSY`.
+Worker cancellation uses cooperative acknowledgement followed by a bounded
+terminate/restart grace; timeouts terminate an unresponsive worker and discard
+late results. Physics/safety never wait on perception.
+
+**Observation and evaluator boundary (D3, D7, D10):** perception consumes only
+camera-derived RGB-D/CameraInfo observations and timestamps/reset generations.
+In explicit `eval_mode=true` only, `sim_node` caches bounded exact camera-frame
+qpos snapshots and the privileged `GroundTruthProvider` renders instance
+segmentation/visibility masks for the evaluator from the matching snapshot;
+legacy ground-truth calls retain their original pose-list behavior. Perception
+metrics are computed in `embodied_eval` from predictions and independent
+evaluator masks, never inside autonomous perception. Best-effort camera topics
+can occasionally require an evaluator-side capture retry before the node
+commits a synchronized bundle; the node deterministically rejects missing or
+stale observations rather than substituting another frame.
 
 ### `embodied_motion` subsystem
 
@@ -182,8 +226,10 @@ position limits with 0.05 rad tolerance, velocity limits scaled by 1.05 plus
 0.15 rad/s tolerance, workspace bounds (`x ∈ [0,1]`, `y ∈ [-0.9,0.9]`,
 `z ∈ [0,1.4] m`) with 0.02 m warning margin, joint-limit warning margin 0.10 rad,
 stale joint-state thresholds (`0.5 s` sim / `1.0 s` wall), clock stall `1.5 s`
-wall, startup grace `3.0 s`, reset grace `0.5 s`, sustained-violation delay
-`0.15 s` (for workspace bounds, stale state, clock stall), evaluation period
+wall, startup grace `3.0 s`, reset grace `0.5 s` plus bounded reset-in-progress
+grace advertised by `sim_node` diagnostics during model rebuilds,
+sustained-violation delay `0.15 s` (for workspace bounds, stale state, clock
+stall), evaluation period
 `0.02 s`, status publish `20 Hz`, diagnostics `5 Hz`, e-stop retry `0.10 s`.
 Immediate conditions include joint position/velocity limits, invalid/nonfinite
 state, simulator faults/DEGRADED/FAULT, physics-loop errors, and controller
@@ -236,10 +282,14 @@ required. It publishes its own `/safety/monitor_status` and
   results from stale reset generations. Physics, safety, cancellation, and
   e-stop paths do not wait on rendering.
 - **Reset:** scenario reset cancels active goals (recording reset cancellations),
-  rebuilds/restores robot and object initial states, resets controller
-  internal state and hold targets, clears stale contact faults while preserving any
-  latched e-stop, increments `reset_generation`, and keeps node simulation time
-  globally monotonic. Standalone `SimWorld` can perform deterministic resets
+  restores robot and object initial states, resets controller internal state and
+  hold targets, clears stale contact faults while preserving any latched e-stop,
+  increments `reset_generation`, and keeps node simulation time globally
+  monotonic. Same-scenario/seed resets reuse the compiled model and restore the
+  initial state directly; scenario/seed changes rebuild the model while
+  publishing a reset-in-progress diagnostic so the independent monitor grants
+  bounded reset grace instead of treating the model-swap pause as a stale
+  stream. Standalone `SimWorld` can perform deterministic resets
   that restart simulation time at zero. Frames and commands from earlier
   generations are rejected/dropped.
 - **Physics timestep:** 0.002 s (verified value retained).
@@ -267,9 +317,10 @@ required. It publishes its own `/safety/monitor_status` and
   above-actuator-limit requests are rejected. Results distinguish reached
   target, contact stall, timeout, cancellation, and e-stop. A stalled gripper is
   not treated as proof of successful object retention.
-- **Hold/stop policy:** on e-stop or cancellation the arm commands a hold at its
-  measured joint configuration; the gripper freezes its last command so a held
-  object is not intentionally dropped. This matches the simulated position-servo
+- **Hold/stop policy:** on e-stop or cancellation the arm captures its measured
+  joint configuration once as the hold target and uses the outer feedback
+  controller to hold it (avoiding slow gravity drift); the gripper freezes its
+  last command so a held object is not intentionally dropped. This matches the simulated position-servo
   actuators. New goals are rejected while the safety state is not `NOMINAL`;
   e-stop requires explicit `/safety/reset` while goals are inactive, motion is
   stopped, and no contact faults are active. This simulated safety mechanism is
@@ -306,13 +357,13 @@ required. It publishes its own `/safety/monitor_status` and
 | `embodied_interfaces` | `ament_cmake` + `rosidl` | Custom messages/services/actions (v0 provisional) | **Implemented & compiled** |
 | `embodied_sim` | `ament_python` | MuJoCo world, scenario generation, robot model, camera/TF, controllers, safety/contact monitoring, ROS 2 `sim_node`, privileged provider | **Implemented & verified** |
 | `embodied_motion` | `ament_python` | Kinematics, Mink IK, isolated planning scene, collision checks, OMPL/direct planning, TOPPRA timing, validation/execution client, independent safety monitor, motion ROS services | **Implemented & verified** |
-| `embodied_perception` | `ament_python` | Grounding DINO/SAM 2.1 integration, inference workers, image processing, detection/segmentation outputs | Scaffold |
+| `embodied_perception` | `ament_python` | Grounding DINO/SAM 2.1 integration, isolated inference worker, observation buffer, query/postprocessing/color/region logic, detection/segmentation outputs, ROS perception node | **Implemented & verified** |
 | `embodied_scene` | `ament_python` | RGB-D reconstruction, 3D localization, tracking, geometric estimation, spatial relations, structured scene graphs | Scaffold |
 | `embodied_skills` | `ament_python` | Geometric grasp synthesis and reusable manipulation skills | Scaffold |
 | `embodied_task_planning` | `ament_python` | Local LLM client, structured schemas, referring-expression handling, deterministic validation, plan repair | Scaffold |
 | `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
-| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side ground-truth client, future metrics/runner | **Utilities implemented** |
+| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
+| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, future full runner | **Utilities + perception metrics implemented** |
 
 ## 5. Architectural decisions
 
@@ -346,7 +397,10 @@ required. It publishes its own `/safety/monitor_status` and
   frame rate. Perception runs at task start, after relevant manipulation
   actions, when observations are stale, after relevant execution failures, and
   when verification/recovery requires fresh observations.
-- **Status:** Configuration and topic contract implemented; perception workers
+- **Status:** Implemented in `embodied_perception`: `/perception/detect` is
+  event-driven only (no camera-rate inference), uses a bounded synchronized
+  observation buffer with freshness/reset checks, and runs real pinned models
+  in an isolated worker process. Triggering by a future executive remains
   planned.
 
 ### D4 — Independent planning state
@@ -396,7 +450,10 @@ required. It publishes its own `/safety/monitor_status` and
   motion planning and ROS integration tests run with `eval_mode=false` and the
   runtime ROS graph contains no `/sim_eval` service or client. The controlled
   physics-validation/transport fixtures are isolated and use privileged state
-  or test-only IK by design where disclosed.
+  or test-only IK by design where disclosed. `embodied_perception` has static
+  boundary checks and no privileged imports or `/sim_eval` clients; its
+  runtime ROS graph is verified absent of privileged interfaces. Evaluator-only
+  instance masks are exposed only when `sim_node` starts with `eval_mode=true`.
 - **Limitation:** Architectural boundary, not a complete security sandbox.
 
 ### D8 — Reactive behavior-tree execution
@@ -435,10 +492,14 @@ required. It publishes its own `/safety/monitor_status` and
   safety monitoring, e-stop, or cancellation. Use isolated workers/callback
   groups and resource profiles.
 - **Status:** `sim_node` isolates physics and rendering threads; action/service
-  callbacks are reentrant and bounded. Perception/LLM workers are planned.
-  Software rendering in the dedicated worker can increase CPU usage and
-  occasional control jitter (measured mean <0.5 ms, max <5 ms at 1–2 Hz), while
-  safety response remained ~13–20 ms in measured tests.
+  callbacks are reentrant and bounded. Perception runs in a dedicated spawned
+  worker process with bounded single-request queueing, cancellation/timeout
+  termination, and worker restart; concurrent safety validation showed
+  responsive clock/joint callbacks and motion/cancel/e-stop during real CPU
+  inference. LLM worker isolation remains planned. Software rendering in the
+  dedicated worker can increase CPU usage and occasional control jitter
+  (measured mean <0.5 ms, max <5 ms at 1–2 Hz), while safety response remained
+  ~13–20 ms in measured tests.
 
 ### D12 — Minimal dependency architecture
 
@@ -502,8 +563,11 @@ required. It publishes its own `/safety/monitor_status` and
     shutdown exits with code 0 and no invalid-context publish errors.
 11. **Local LLM / perception foundation:** Ollama 0.40.22 + `qwen3:1.7b` and
     pinned Grounding DINO Tiny / SAM 2.1 Hiera Tiny CPU inference were validated
-    in the foundation; final model choice and runtime integration remain
-    planned. `py_trees_ros` requires admin apt install.
+    in the foundation. Perception runtime integration now uses the pinned
+    models locally in an isolated worker; the SAM 2.1 checkpoint's `sam2_video`
+    model-type warning is recorded and the verified single-image API is used.
+    Local LLM planning remains planned. `py_trees_ros` requires admin apt
+    install.
 12. **No MoveIt 2 / ros2_control:** deliberately excluded per D12.
 13. **Controller compatibility:** the existing simulation arm controller's
     historical smoothstep interpolation was extended with optional velocity-aware cubic
@@ -568,7 +632,10 @@ required. It publishes its own `/safety/monitor_status` and
   cancellation 0.066 s. Earlier simulation measurements: e-stop service-to-
   aborted-goal latency 12.7–14.0 ms with camera active, ~12.8 ms with camera
   off; cancellation 19.4–20.2 ms with camera active, ~15.1 ms with camera off.
-  Budget: ≤0.5 s at rtf ≥ 1; all measured values remain below budget. This is
+  Stop-response latencies remain tens of milliseconds and below the 0.5 s
+  budget; the stale-stream escalation (`0.697 s`) includes the 0.5 s
+  simulation-time stale threshold plus 0.15 s sustained policy and evaluation/
+  e-stop round-trip, so it is not a strict 0.5 s end-to-end claim. This is
   simulation safety, not hardware-certified safety.
 
 ## 8. Recovery architecture (planned)
@@ -593,6 +660,7 @@ cancellation, and e-stop for skill/executive use.
 | ROS motion interfaces | Services + bringup | `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene`, `motion.launch.py` with `eval_mode=false` default |
 | Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
 | Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client implemented; full evaluator/benchmark runner planned |
-| Perception / scene / skills / LLM / executive | Full autonomy | Foundation dependency validation only; functional nodes planned |
+| Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
+| Scene / skills / LLM / executive | Full autonomy | Planned; scene graph, manipulation skills, local LLM planner, and behavior-tree executive not implemented |
 | Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

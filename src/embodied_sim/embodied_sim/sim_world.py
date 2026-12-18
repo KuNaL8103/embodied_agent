@@ -945,6 +945,7 @@ class SimWorld:
             old_model_version = int(self._model_version)
             new_name = scenario_name or self._scenario_name
             new_seed = int(self._seed if seed is None else seed)
+            same_scenario = new_name == self._scenario_name and new_seed == int(self._seed)
             if preserve_clock is None:
                 preserve_clock = self._preserve_clock_default
             active_arm = self.arm_controller.active_goal_id
@@ -966,7 +967,17 @@ class SimWorld:
             reset_time = old_time if preserve_clock else 0.0
             if increment_generation:
                 self._reset_generation += 1
-            self._build_world(initial=False, reset_time=reset_time)
+            if same_scenario:
+                # Reuse the compiled model for deterministic same-scenario
+                # resets; rebuilding the MJCF model can block the physics loop
+                # for close to the monitor's stale-state timeout under load.
+                self._apply_initial_state(reset_time=reset_time)
+                self._model_version += 1
+                self._last_contact_summary = ContactSummary()
+                self._last_arm_output = None
+                self._last_gripper_output = None
+            else:
+                self._build_world(initial=False, reset_time=reset_time)
             new_arm_q, new_fingers = robot_joint_positions(self.robot_map, self.data.qpos)
             self.arm_controller.reset(float(self.data.time), new_arm_q)
             self.gripper_controller.reset(float(self.data.time), new_fingers)

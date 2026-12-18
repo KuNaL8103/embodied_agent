@@ -1,8 +1,23 @@
 # Privileged simulator state for evaluation only. Server must exist only in explicit eval_mode.
 string[] object_ids
+builtin_interfaces/Time image_stamp
+uint32 reset_generation
+bool include_instance_masks
 ---
 bool success
 string[] object_ids
 string[] labels
 geometry_msgs/Pose[] poses
+string[] categories
+string[] colors
+string[] visibility_groups
+float32[] visible_fraction
+bool[] border_truncated
+uint32 mask_width
+uint32 mask_height
+uint32[] mask_rle_offsets
+uint32[] mask_rle_counts
+builtin_interfaces/Time stamp
+string frame_id
+uint32 reset_generation
 string message

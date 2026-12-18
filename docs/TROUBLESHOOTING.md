@@ -75,9 +75,12 @@ dependency validation** from **potential issues** for future work.
   a model of type sam2... may yield errors".
 - **Root cause:** `facebook/sam2.1-hiera-tiny` config declares `Sam2VideoModel`
   architecture; `Sam2Model` is used for single-image box-conditioned segmentation.
-- **Resolution/limitation:** inference produced valid non-empty aligned masks for
-  all detection boxes; warning and workaround documented. Re-evaluate during perception integration
-  if Transformers provides a better-supported image/wrapper API.
+- **Resolution/limitation:** the runtime perception pipeline uses the verified
+  single-image `Sam2Model`/`Sam2Processor` API, records the warning in model
+  metadata (`model_type_warning_observed=true`), and produced valid non-empty
+  masks across the 40-scene frozen validation (0 empty-mask/segmentation
+  failures). The warning is not suppressed; re-evaluate if Transformers provides
+  a better-supported image wrapper API.
 
 ### 8. TOPPRA default parametrizer exceeded acceleration constraint
 
@@ -365,6 +368,50 @@ dependency validation** from **potential issues** for future work.
   validation in bounded batches with cooldowns and do not substitute GPU
   temperature for CPU thermal monitoring.
 
+## C. Perception integration issues and resolutions
+
+### 32. Perception request returns `MISSING_OBSERVATION` or `RESET_INVALIDATED`
+
+- **Symptom:** `/perception/detect` returns `STALE_OBSERVATION` with
+  `failure_code=MISSING_OBSERVATION` or `RESET_INVALIDATED`, or an evaluator
+  client sees an observation id not yet present in the node.
+- **Root cause:** the camera topics are best-effort; the evaluator client can
+  assemble all four messages for a frame a few milliseconds before the
+  perception node commits its synchronized RGB-D bundle, or a frame can belong
+  to an older reset generation. The node intentionally rejects missing/stale
+  observations rather than substituting a different frame.
+- **Resolution:** request an explicit `observation_id` after the node has
+  committed it, retry with the next fresh frame in an evaluator capture loop, or
+  leave `observation_id` empty to select the latest committed eligible bundle.
+  After a scenario reset, discard old frames/ids; results from inference started
+  before a reset are discarded with `RESET_INVALIDATED`. The frozen ROS
+  validation preserved all capture retries and earlier failed attempts under
+  `artifacts/perception/final/ros/attempts/`.
+
+### 33. Perception worker timeout, cancellation, or crash
+
+- **Symptom:** `PERCEPTION_BUSY`, `TIMEOUT`, `CANCELLED`, `MODEL_UNAVAILABLE`,
+  `WORKER_STARTUP_FAILED`, or `WORKER_CRASHED`.
+- **Root cause:** one inference request is active at a time; worker startup
+  verifies pinned local model files; cancellation/timeout use bounded terminate/
+  restart; crashes are isolated to the worker process.
+- **Resolution:** retry after the active request completes; ensure local pinned
+  snapshots exist (`./scripts/download_models.sh`); verify `model_root`/config
+  hash and `resource_profile:=cpu_only` (GPU profiles are rejected as
+  unverified). Check `/perception` metadata for `worker_diagnostics` and stage
+  timings. Do not load duplicate model copies concurrently; CPU inference is
+  tens of seconds per scene and uses ~2 GiB worker RSS.
+
+### 34. Perception debug image not received or model-type warning
+
+- **Symptom:** no `/perception/debug_image` message or a SAM `sam2_video`
+  warning in logs.
+- **Root cause/resolution:** debug images are published only when
+  `return_debug_image=true` or `debug_image_enabled=true`; the publisher is
+  reliable volatile depth 1, so a subscriber must be active before the request
+  completes. The SAM 2.1 checkpoint warning is expected and recorded in model
+  metadata; masks are still validated. See also issue 7.
+
 ## D. Potential issues for future tasks
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on
@@ -384,9 +431,11 @@ dependency validation** from **potential issues** for future work.
 - **Local LLM connectivity:** Ollama must listen on loopback; use explicit
   timeouts, `think:false` for structured tasks, and unload models after use.
   Keep `CUDA_VISIBLE_DEVICES=""`/`num_gpu:0` for CPU-only runs.
-- **Model memory usage:** Grounding DINO + SAM 2.1 sequential CPU run peaked
-  ~2.47 GiB process RSS; do not load both simultaneously on constrained hosts
-  without measured capacity. Always release models and monitor RAM.
+- **Model memory usage:** the perception worker keeps Grounding DINO + SAM 2.1
+  resident and measured ~2.0 GiB RSS; total validation process trees peaked
+  ~3.3 GiB with simulator/monitor/motion and worker restarts. Do not run
+  multiple model-heavy processes concurrently on constrained hosts; release
+  workers after validation and monitor RAM.
 - **Missing system dependencies:** `python3.12-venv`, `colcon`, `rosdep`, `cmake`,
   `g++`, `git`, `curl` are required; `setup_env.sh` reports actionable errors if
   absent. Do not assume sudo access.

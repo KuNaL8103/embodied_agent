@@ -3,12 +3,18 @@
 <package format="3">
   <name>embodied_perception</name>
   <version>0.1.0</version>
-  <description>Open-vocabulary detection, segmentation, inference workers, image processing, and structured detection outputs (scaffold; functionality planned).</description>
+  <description>Open-vocabulary detection, segmentation, query processing, deterministic color classification, mask encoding, RGB-D observation buffering, isolated inference worker, and structured detection outputs.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

@@ -1,34 +1,311 @@
+# Open-vocabulary visual perception configuration.
+# Models are pinned snapshots used locally with local_files_only=true.
 perception:
+  schema_version: 2
   event_driven: true
   stages:
     - inventory_pass
     - targeted_detection
-  inventory_vocabulary: [cube, block, container, cup, fruit, table]
+
+  # Generic discovery lexicon (not derived from any scenario object list).
+  inventory_vocabulary:
+    - cube
+    - cuboid
+    - block
+    - rectangular block
+    - cylinder
+    - container
+    - tray
+    - bowl
+    - cup
+    - apple
+    - orange
+    - banana-like object
+    - ball
+    - fruit
+    - box
+    - irregular object
+    - marked region
+
+  query:
+    max_queries_per_request: 128
+    max_query_chars: 120
+    max_prompt_tokens: 250
+    separator: ". "
+    trailing_punctuation: "."
+    lowercase: true
+    drop_duplicate_queries: true
+    # Curated generic prompt groups for inventory discovery. Grouping keeps
+    # competing shape terms in separate Grounding DINO prompts; each list is
+    # still subject to real tokenizer token limits and batching.
+    inventory_prompt_batches:
+      - [cube, cuboid, block, rectangular block, container, tray, bowl, cup, apple, orange, banana-like object, ball, fruit, box, irregular object]
+      - [cylinder]
+      - [marked region]
+
+  # Canonical categories are fixed before evaluation. Phrases are matched
+  # longest-first against normalized query tokens. Canonical labels preserve
+  # generic family terms (block, fruit, ball) instead of forcing a specific
+  # category guess.
+  categories:
+    canonical_phrases:
+      rectangular_block:
+        - rectangular block
+        - rectangular_block
+      elongated_fruit:
+        - banana-like object
+        - banana like object
+        - elongated fruit
+        - banana
+      irregular_composite:
+        - irregular object
+        - irregular composite
+      marked_region:
+        - marked region
+        - marked_region
+        - target region
+      container:
+        - container
+        - bin
+        - box
+      cup:
+        - cup
+        - mug
+      cube:
+        - cube
+        - cuboid
+      cylinder:
+        - cylinder
+      tray:
+        - tray
+      bowl:
+        - bowl
+      apple:
+        - apple
+      orange:
+        - orange fruit
+        - orange
+      ball:
+        - ball
+      fruit:
+        - fruit
+      block:
+        - block
+      table:
+        - table
+    synonyms:
+      cube: [block, cuboid]
+      rectangular_block: [block]
+      block: [cube, cuboid, rectangular_block]
+      container: [bin, box]
+      cup: [mug]
+      orange: [orange fruit]
+      elongated_fruit: [banana, banana-like object, banana like object]
+      irregular_composite: [irregular object]
+      marked_region: [marked region, marked_region, target region]
+      fruit: [apple, orange, elongated_fruit]
+      ball: [apple, orange]
+    family_groups:
+      block_family: [cube, rectangular_block, block]
+      fruit_family: [apple, orange, elongated_fruit, fruit]
+      spherical_family: [apple, orange, ball]
+    color_terms:
+      - red
+      - green
+      - blue
+      - yellow
+      - orange
+      - purple
+      - pink
+      - brown
+      - cyan
+      - white
+      - black
+      - gray
+      - grey
 
   detection:
     backend: transformers_grounding_dino
     model_id: IDEA-Research/grounding-dino-tiny
     revision: a2bb814dd30d776dcf7e30523b00659f4f141c71
     cache_subdir: grounding-dino-tiny
+    license: Apache-2.0
+    device: cpu
+    precision: float32
     box_threshold: 0.25
     text_threshold: 0.25
-    device: cpu
+    # Category/compatibility overrides applied after model inference.
+    category_box_thresholds:
+      cube: 0.25
+      block: 0.25
+      rectangular_block: 0.33
+      cylinder: 0.35
+      container: 0.35
+      tray: 0.35
+      bowl: 0.35
+      cup: 0.30
+      apple: 0.40
+      orange: 0.30
+      elongated_fruit: 0.42
+      irregular_composite: 0.40
+      marked_region: 0.25
+    max_queries_per_batch: 32
+    max_detections_per_batch: 100
+    min_bbox_area_px: 64.0
+    min_bbox_side_px: 4.0
+    border_margin_px: 2.0
+    max_clipped_area_fraction: 0.5
+    max_bbox_area_fraction: 0.20
+    # Optional deterministic geometry guard for categories where bbox shape is
+    # a documented generic prior (vertical cylinders are taller than wide).
+    category_max_aspect_ratio:
+      cylinder: 0.74
 
   segmentation:
     backend: transformers_sam2
     model_id: facebook/sam2.1-hiera-tiny
     revision: de431c4043854a71d8101e17995dfe596bf101a5
     cache_subdir: sam2.1-hiera-tiny
+    license: Apache-2.0
     device: cpu
+    precision: float32
+    min_mask_area_px: 64
+    min_mask_quality: 0.35
+    min_mask_inside_box_fraction: 0.5
+    box_expansion_px: 4.0
+    max_mask_area_fraction: 0.25
+    max_boxes_per_prompt_batch: 8
+    keep_box_only_on_segmentation_failure: true
+
+  postprocessing:
+    duplicate_suppression:
+      box_iou_threshold: 0.85
+      mask_iou_threshold: 0.80
+      same_synonym_group_only: true
+      preserve_nested_containers: true
+      nested_container_min_box_iou: 0.15
+      nested_max_area_ratio: 0.80
+    ambiguity:
+      min_candidates: 2
+      min_candidate_confidence: 0.15
+      confidence_separation_threshold: 0.20
+      color_compatibility_required: true
+      unknown_color_compatible: true
+      require_multiple_categories_flag: true
+
+  color_classifier:
+    unknown_label: unknown
+    erosion_pixels: 2
+    min_mask_pixels: 24
+    specular_value_threshold: 235
+    specular_saturation_threshold: 45
+    dark_value_threshold: 45
+    low_saturation_threshold: 45
+    white_value_threshold: 190
+    brown_max_value: 135
+    color_confidence_min: 0.35
+    mixed_color_min_fraction: 0.65
+    # Reference sRGB palette used only for confidence distance calculations.
+    palette:
+      red: [214, 38, 38]
+      green: [42, 170, 60]
+      blue: [42, 76, 216]
+      yellow: [226, 205, 42]
+      orange: [238, 126, 24]
+      purple: [130, 64, 178]
+      cyan: [42, 178, 190]
+      pink: [226, 120, 165]
+      brown: [125, 78, 42]
+      white: [232, 232, 232]
+      black: [30, 30, 30]
+      gray: [150, 150, 155]
+    hue_sectors_deg:
+      red: [[345.0, 360.0], [0.0, 15.0]]
+      orange: [[15.0, 46.0]]
+      yellow: [[46.0, 75.0]]
+      green: [[75.0, 165.0]]
+      cyan: [[165.0, 195.0]]
+      blue: [[195.0, 255.0]]
+      purple: [[255.0, 300.0]]
+      pink: [[300.0, 345.0]]
+
+  region_detector:
+    enabled: true
+    backend: classical_hsv_region
+    query_terms:
+      - marked region
+      - marked_region
+      - target region
+    hue_bands_deg:
+      green: [[106.0, 160.0]]
+      blue: [[196.0, 254.0]]
+      yellow: [[40.0, 82.0]]
+    saturation_min: 0.45
+    value_min: 0.35
+    value_max: 1.0
+    min_area_px: 200
+    max_area_fraction: 0.05
+    min_rectangularity: 0.20
+    max_rectangularity: 0.70
+    min_solidity: 0.65
+    aspect_ratio_range: [1.30, 2.50]
+    morph_kernel: 5
+    max_edge_density: 0.08
+    border_margin_px: 2.0
+    confidence: 0.80
 
   rgbd:
+    color_topic: /camera/color/image_raw
+    depth_topic: /camera/depth/image_raw
+    color_info_topic: /camera/color/camera_info
+    depth_info_topic: /camera/depth/camera_info
+    clock_topic: /clock
+    diagnostics_topic: /diagnostics
     color_encoding: rgb8
     depth_encoding: 32FC1
     depth_units: meters
+    depth_aligned_with_color: true
     optical_frame: camera_color_optical_frame
     invalid_depth_handling: filter_nonfinite_and_nonpositive
-    depth_aligned_with_color: true
     optional_noise_model: supported_in_simulation_camera
+    buffer_size: 8
+    max_observation_age_sim_s: 5.0
+    max_observation_age_wall_s: 5.0
+    fresh_for_manipulation_max_age_sim_s: 2.0
+    observation_wait_timeout_s: 4.0
+    require_depth_for_bundle: true
+
+  models:
+    root_env: EMBODIED_MODEL_DIR
+    default_model_root: models/huggingface
+    local_files_only: true
+    trust_remote_code: false
+
+  profiles:
+    default: cpu_only
+    verified:
+      - cpu_only
+    unverified:
+      - gpu_split
+      - gpu_full
+
+  worker:
+    mode: process
+    startup_timeout_s: 30.0
+    default_timeout_s: 120.0
+    max_timeout_s: 600.0
+    cancel_terminate_grace_s: 1.0
+    shutdown_timeout_s: 5.0
+    cpu_threads: 4
+    reject_when_busy: true
+    max_pending_requests: 0
+    max_restarts_per_request: 0
+
+  debug_image:
+    topic: /perception/debug_image
+    enabled_default: false
+    box_thickness: 2
+    mask_alpha: 0.45
 
   outputs:
     scene_graph_topic: /scene/graph

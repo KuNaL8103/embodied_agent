@@ -313,11 +313,18 @@ class MotionStackHarness:
         request.reason = reason
         return self.call_service("reset_safety", request)
 
+    def _robot_cfg(self) -> Any:
+        cached = getattr(self, "_robot_cfg_cache", None)
+        if cached is None:
+            from embodied_sim.configuration import load_robot_config
+
+            cached = load_robot_config(ROOT / "config")
+            self._robot_cfg_cache = cached
+        return cached
+
     def wait_nominal_home(self, timeout_s: float = 15.0) -> None:
         tolerance = 0.06
-        from embodied_sim.configuration import load_robot_config
-
-        robot_cfg = load_robot_config(ROOT / "config")
+        robot_cfg = self._robot_cfg()
         names = list(robot_cfg.ros_joint_names)
         home = np.asarray(robot_cfg.home_arm_qpos, dtype=float)
 
@@ -344,9 +351,7 @@ class MotionStackHarness:
             ) from exc
 
     def current_arm_positions(self) -> list[float]:
-        from embodied_sim.configuration import load_robot_config
-
-        robot_cfg = load_robot_config(ROOT / "config")
+        robot_cfg = self._robot_cfg()
         joints = self.latest["joints"]
         return [float(joints.get(name, 0.0)) for name in robot_cfg.ros_joint_names]
 

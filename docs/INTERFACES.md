@@ -1,12 +1,14 @@
 # ROS 2 Interfaces — embodied_agent
 
-**Status:** `embodied_sim` and `embodied_motion` expose the implemented
-simulation and motion interfaces described in this document. Custom
-`embodied_interfaces` messages/services/actions remain provisional v0
-definitions. Functional perception, scene, skills, planner, executive, and
-full evaluation nodes are not yet implemented; their rows are marked planned.
-Motion services require explicit collision-object inputs and do not query
-privileged simulator state.
+**Status:** `embodied_sim`, `embodied_motion`, and `embodied_perception` expose
+the implemented simulation, motion, and open-vocabulary perception interfaces
+described in this document. Custom `embodied_interfaces` messages/services/
+actions remain provisional v0 definitions. Scene understanding, manipulation
+skills, LLM planning, behavior-tree executive, and full evaluation nodes are not
+yet implemented; their rows are marked planned. Motion services require explicit
+collision-object inputs and do not query privileged simulator state. Perception
+uses camera-derived observations only and contains no privileged-service
+clients.
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -19,7 +21,7 @@ build` and `colcon test`.
 | --- | --- |
 | `SafetyStatus.msg` | `builtin_interfaces/Time stamp`, `string state` (`NOMINAL`, `DEGRADED`, `ESTOP`, `FAULT`), `bool estop_engaged`, `string[] active_faults`, `string message` |
 | `TaskStatus.msg` | `stamp`, `string task_id`, `string state` (`IDLE`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELED`, `RECOVERING`), `string current_skill`, `float32 progress` in `[0,1]`, `string message` |
-| `ObjectDetection.msg` | `string detection_id`, `string label`, `float32 confidence` in `[0,1]`, `float32[4] bbox_xyxy` in source-image pixels `[x_min,y_min,x_max,y_max]`, `float32 mask_area_fraction` |
+| `ObjectDetection.msg` | `detection_id`, `label` (canonical category), `matched_query`, `model_text_label`, `confidence` in `[0,1]`, `bbox_xyxy[4]` in source-image pixels `[x_min,y_min,x_max,y_max]`, `bbox_area_px`, `mask_valid`, `mask_width`, `mask_height`, `mask_rle_counts[]` (row-major background-first RLE), `mask_area_px`, `mask_area_fraction`, `mask_quality`, `color`, `color_confidence`, `color_unknown`, `color_ambiguous`, `flags[]`, `border_truncated`, `ambiguous`, `ambiguity_reason`, `ambiguity_candidate_ids[]`, `ambiguity_candidate_scores[]`, `source` (`grounding_dino`, `grounding_dino_box_only`, or `classical_region`), `source_observation_id`, `segmentation_failure` |
 | `ObjectNode.msg` | `string object_id`, `string label`, `geometry_msgs/Pose pose` in `SceneGraph.header.frame_id`, `geometry_msgs/Vector3 size` in meters, `string frame_id`, `float32 confidence`, `bool tracked`, `Time last_seen` |
 | `SpatialRelation.msg` | `string subject_id`, `string predicate` (e.g. `left_of`, `right_of`, `in_front_of`, `behind`, `inside`, `on`), `string object_id`, `float32 confidence` |
 | `SceneGraph.msg` | `std_msgs/Header header`, `string scene_id`, `ObjectNode[] objects`, `SpatialRelation[] relations` |
@@ -28,7 +30,7 @@ build` and `colcon test`.
 
 | Action | Goal | Result | Feedback |
 | --- | --- | --- | --- |
-| `DetectObjects` | `mode` (`INVENTORY`/`TARGETED`), `queries[]`, `instruction`, `return_debug_image` | `success`, `stamp`, `frame_id`, `ObjectDetection[] detections`, `error_message` | `phase`, `progress` |
+| `DetectObjects` | `mode` (`INVENTORY`/`TARGETED`), `queries[]`, `instruction`, `return_debug_image`, `observation_id` (empty selects latest eligible committed bundle), `timeout_sec` (0 uses configured default), `box_threshold_override`, `text_threshold_override`, `resource_profile` | `success`, `completion_status` (`SUCCESS`/`EMPTY`/`PARTIAL`/`FAILED`/`TIMEOUT`/`CANCELLED`/`STALE_OBSERVATION`), `stamp`, `frame_id`, `source_observation_id`, `image_width`, `image_height`, `reset_generation`, `requested_queries[]`, `processed_queries[]`, detector/segmenter model IDs and revisions, `resource_profile`, `device`, `ObjectDetection[] detections`, `warnings[]`, `errors[]`, `failure_code`, `failure_message`, `stage_timings_json`, `ambiguity_json`, `metadata_json`, `error_message` | `phase` (`WAITING_FOR_OBSERVATION`, `LOADING_DETECTOR`, `LOADING_SEGMENTER`, `DETECTING`, `SEGMENTING`, `FILTERING`, `CLASSIFYING_COLOR`, `FINALIZING`), `progress` (reserved 0.0) |
 | `UpdateScene` | `reason`, `force_refresh` | `success`, `SceneGraph graph`, `error_message` | `phase`, `progress` |
 | `ExecuteSkill` | `skill_name` (catalog only), `target_object_id`, `reference_object_id`, `placement_relation`, `target_pose`, `use_target_pose` | `success`, `skill_name`, `message` | `phase`, `progress` |
 | `PlanTask` | `mode` (`EXTRACT_QUERIES`/`PLAN`/`REPAIR`), `instruction`, `scene_graph_json`, `previous_plan_json`, `failure_context` | `success`, `mode`, `result_json` (schema-validated JSON; never executable code/commands), `error_message` | `phase`, `progress` |
@@ -45,7 +47,7 @@ build` and `colcon test`.
 | `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec`, `target_pose`, `frame_id`, `use_pose_goal`, `planning_backend`, `expected_scene_version` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message`, `failure_reason`, `planning_backend`, `scene_version`, `reset_generation`, `planning_time_sec`, `timed_trajectory`, `waypoint_count`, `path_length`, `min_sampled_clearance_m`, `geometric_path[]` | Implemented on `motion_service_node`; joint or pose goal (`rrt_connect` or `direct_interpolation`), returns timed trajectory + flattened geometric path; `expected_scene_version=0` skips exact-version check |
 | `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4) |
 | `GetSceneGraph` | `request_id` | `available`, `SceneGraph graph`, `message` | Planned scene query |
-| `GetGroundTruth` | `object_ids[]` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `message` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only |
+| `GetGroundTruth` | `object_ids[]`, optional exact `image_stamp` + `reset_generation`, `include_instance_masks` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `categories[]`, `colors[]`, `visibility_groups[]`, `visible_fraction[]`, `border_truncated[]`, `mask_rle_offsets[]`, `mask_rle_counts[]`, `mask_width`, `mask_height`, `stamp`, `frame_id`, `reset_generation`, `message` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only. Legacy `object_ids[]`-only calls preserve the original pose-list behavior; mask-capable calls render instance masks from the exact cached observation snapshot (`stamp` + `reset_generation`) and include marked-region entries |
 
 ## 2. Implemented `sim_node` interfaces
 
@@ -196,7 +198,9 @@ scenario resets may randomize camera position/target.
 ### Diagnostics fields (no privileged object coordinates/identities)
 
 - `simulation`: state, scenario name, seed, scenario hash, config hash, sim
-  time, reset generation, model version, eval mode.
+  time, reset generation, model version, eval mode, reset-in-progress flag
+  (used by the independent safety monitor to grant reset grace during model
+  rebuilds).
 - `simulation_timing`: physics timestep/steps, physics steps per wall second,
   control steps, simulation/wall control frequency, real-time factor target and
   achieved, control-loop jitter mean/max, elapsed sim/wall time, physics loop
@@ -272,6 +276,53 @@ publishes `/safety/status`, never writes actuator controls, and never generates
 motion. Thresholds and grace/timing defaults are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md) and `config/safety.yaml`.
 
+### Implemented perception interfaces
+
+`perception_node` (`embodied_perception`) exposes `/perception/detect`
+(`DetectObjects`) and `/perception/debug_image` (`sensor_msgs/Image`, `rgb8`,
+reliable volatile depth 1, published only when requested or when
+`debug_image_enabled=true`; no continuous inference stream).
+
+- **Observation selection and freshness:** `observation_id` of the form
+  `obs-g<reset_generation>-t<stamp_ns>` selects an exact synchronized RGB-D
+  bundle from the bounded observation buffer; empty selects the latest eligible
+  committed bundle. Missing observations return `STALE_OBSERVATION` with
+  `failure_code=MISSING_OBSERVATION` or `RESET_INVALIDATED`; observations older
+  than the configured simulation/wall freshness limits return
+  `STALE_OBSERVATION`; a reset generation change during inference discards the
+  late result with `RESET_INVALIDATED`. Results report
+  `source_observation_id`, `reset_generation`, observation age, and
+  `scene_freshness` (`CURRENT`/`AGED`/`RESET_INVALIDATED`).
+- **Modes and queries:** `INVENTORY` uses the configured generic vocabulary
+  when `queries` is empty or explicit inventory terms; `TARGETED` requires
+  non-empty referring phrases (max 128 queries, token/chars limits). Queries
+  are normalized, canonicalized, deduplicated, and batched for Grounding DINO;
+  unsupported phrases produce no invented detections. `marked region` queries
+  use the explicitly labeled classical HSV region backend.
+- **Concurrency/cancellation/timeout:** one inference request may be active;
+  concurrent goals are rejected with `PERCEPTION_BUSY`. ROS goal cancellation
+  returns `CANCELLED`; cooperative worker cancellation is bounded by a terminate/
+  restart grace, and late results are suppressed. Per-request timeout returns
+  `TIMEOUT` with `INFERENCE_TIMEOUT`, terminates an unresponsive worker, and
+  discards late results. Worker startup/model-load/crash failures return
+  structured codes (`MODEL_UNAVAILABLE`, `MODEL_LOAD_FAILED`,
+  `WORKER_STARTUP_FAILED`, `WORKER_CRASHED`, etc.) and recover on later requests.
+- **Result semantics:** detections carry category, matched query, confidence,
+  pixel bbox, box area, RLE instance mask, mask quality/area, deterministic
+  color classification, flags, ambiguity metadata, source backend, and source
+  observation id. `metadata_json` contains stage timings, model revisions,
+  device/profile, observation ages, pipeline/filter/suppression statistics,
+  worker diagnostics, and debug-image publication metadata. No executable
+  commands, actuator commands, or privileged simulator data are returned.
+- **Resource profiles:** `cpu_only` is verified; `gpu_split`/`gpu_full` are
+  defined but unverified and rejected with `UNVERIFIED_RESOURCE_PROFILE`.
+- **Launch:** `perception.launch.py` accepts `scenario`, `seed`, `headless`,
+  `viewer`, `eval_mode` (default `false`), `rtf`, `camera_rate`,
+  `camera_width`, `camera_height`, `config_dir`, `perception_config`,
+  `model_root`, `resource_profile` (default `cpu_only`), `debug_image`,
+  `perception_timeout`, `include_motion`, and `rviz`. With `eval_mode=false`
+  the privileged `/sim_eval/get_ground_truth` service is absent.
+
 ### `motion.launch.py`
 
 `ros2 launch embodied_bringup motion.launch.py` launches `sim_node`,
@@ -284,18 +335,16 @@ existing arguments and adds `config_dir` for explicit configuration roots.
 
 ### Planned nodes and interfaces
 
-Planned nodes: `perception_node` (`embodied_perception`), `scene_node`
-(`embodied_scene`), `skill_server_node` (`embodied_skills`),
-`task_planner_node` (`embodied_task_planning`), `executive_node`
-(`embodied_executive`), `eval_node` (`embodied_eval`).
+Planned nodes: `scene_node` (`embodied_scene`), `skill_server_node`
+(`embodied_skills`), `task_planner_node` (`embodied_task_planning`),
+`executive_node` (`embodied_executive`), `eval_node` (`embodied_eval`).
 
 Planned topics/actions/services not listed above include `/scene/graph`,
-`/scene/markers`, `/scene/get_graph`, `/scene/update`, `/perception/detect`,
-`/perception/debug_image`, `/skills/execute`, `/planner/plan_task`,
-`/executive/execute_instruction`, `/executive/status`, and `/bt/snapshot`.
-Scene-graph objects and perception-derived object frames belong to later
-implementation; they must never be populated from privileged simulator ground
-truth in autonomous paths.
+`/scene/markers`, `/scene/get_graph`, `/scene/update`, `/skills/execute`,
+`/planner/plan_task`, `/executive/execute_instruction`, `/executive/status`,
+and `/bt/snapshot`. Scene-graph objects and perception-derived object frames
+belong to later implementation; they must never be populated from privileged
+simulator ground truth in autonomous paths.
 
 ## 4. Coordinate and sensor conventions
 

@@ -124,6 +124,9 @@ class SimNode(Node):
         self._renderer: RenderingWorker | None = None
         self._goal_counter = 0
         self._goal_counter_lock = threading.Lock()
+        self._reset_in_progress = False
+        self._eval_snapshot_lock = threading.Lock()
+        self._eval_frame_snapshots: deque[tuple[int, int, Any]] = deque(maxlen=16)
 
         # Timing / statistics.
         self._wall_start = time.monotonic()
@@ -239,7 +242,9 @@ class SimNode(Node):
             from embodied_interfaces.srv import GetGroundTruth
             from embodied_sim.privileged import GroundTruthProvider
 
-            self._ground_truth_provider = GroundTruthProvider(self.world)
+            self._ground_truth_provider = GroundTruthProvider(
+                self.world, snapshot_getter=self._eval_snapshot_for
+            )
             self.ground_truth_srv = self.create_service(
                 GetGroundTruth,
                 self.world.sim_cfg.get_ground_truth_service,
@@ -345,6 +350,8 @@ class SimNode(Node):
             stamp_sim_s=stamp_sim,
             frame_id=self.world.calibration.optical_frame_id,
         )
+        if self.eval_mode and frame.snapshot_qpos is not None:
+            self._store_eval_frame_snapshot(frame)
         self.color_pub.publish(color_msg)
         self.depth_pub.publish(depth_msg)
         self.color_info_pub.publish(color_info)
@@ -360,6 +367,23 @@ class SimNode(Node):
 
     def _cancel_callback(self, _goal_handle: Any) -> CancelResponse:
         return CancelResponse.ACCEPT
+
+    def _store_eval_frame_snapshot(self, frame: FrameBundle) -> None:
+        stamp_ns = int(round(float(frame.stamp_sim_s) * 1_000_000_000.0))
+        with self._eval_snapshot_lock:
+            self._eval_frame_snapshots.append(
+                (stamp_ns, int(frame.generation), frame.snapshot_qpos.copy())
+            )
+
+    def _eval_snapshot_for(self, stamp_sim_s: float, reset_generation: int) -> Any:
+        target_ns = int(round(float(stamp_sim_s) * 1_000_000_000.0))
+        with self._eval_snapshot_lock:
+            for stamp_ns, generation, qpos in reversed(self._eval_frame_snapshots):
+                if int(generation) != int(reset_generation):
+                    continue
+                if abs(int(stamp_ns) - target_ns) <= 2:
+                    return qpos.copy()
+        return None
 
     # ------------------------------------------------------------- publishing
     def _publish_state(self, sim_time_s: float) -> None:
@@ -490,6 +514,7 @@ class SimNode(Node):
                 "reset_generation": diag["reset_generation"],
                 "model_version": diag["model_version"],
                 "eval_mode": self.eval_mode,
+                "reset_in_progress": self._reset_in_progress,
             },
             sim_level,
         )
@@ -666,6 +691,11 @@ class SimNode(Node):
         scenario_name = str(request.scenario_id) or None
         with self._reset_mutex:
             old_worker = None
+            # Notify observers before the potentially blocking model rebuild so
+            # the independent safety monitor grants reset grace instead of
+            # interpreting the service's model-swap pause as a stale stream.
+            self._reset_in_progress = True
+            self._publish_diagnostics(force=True)
             try:
                 with self._render_lock:
                     report = self.world.reset(
@@ -687,15 +717,21 @@ class SimNode(Node):
                     self._wall_start = time.monotonic()
                     self._sim_start = self.world.sim_time_s
                 self._start_renderer()
+                self._reset_in_progress = False
                 self._publish_safety(force=True)
                 self._publish_diagnostics(force=True)
             except Exception as exc:  # noqa: BLE001
+                self._reset_in_progress = False
                 with self._render_lock:
                     if self._renderer is None:
                         try:
                             self._start_renderer()
                         except Exception:  # noqa: BLE001
                             pass
+                try:
+                    self._publish_diagnostics(force=True)
+                except Exception:  # noqa: BLE001
+                    pass
                 response.success = False
                 response.message = f"scenario reset failed: {type(exc).__name__}: {exc}"
                 return response
@@ -712,7 +748,73 @@ class SimNode(Node):
             response.success = False
             response.message = "privileged evaluation interface is disabled"
             return response
+        from geometry_msgs.msg import Pose
+
         requested = [str(v) for v in request.object_ids]
+        stamp_msg = request.image_stamp
+        stamp_present = int(stamp_msg.sec) != 0 or int(stamp_msg.nanosec) != 0
+        include_masks = bool(request.include_instance_masks)
+        if include_masks or stamp_present:
+            try:
+                mask_snapshot = self._ground_truth_provider.get_ground_truth_masks(
+                    requested or None,
+                    image_stamp_s=(stamp_to_seconds(stamp_msg) if stamp_present else None),
+                    reset_generation=(int(request.reset_generation) if stamp_present else None),
+                    include_regions=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                response.success = False
+                response.message = f"mask snapshot unavailable: {type(exc).__name__}: {exc}"
+                return response
+            mask_objects = mask_snapshot["objects"]
+            if requested:
+                found = {obj["object_id"] for obj in mask_objects}
+                missing = [oid for oid in requested if oid not in found]
+                if missing:
+                    response.success = False
+                    response.message = f"unknown object ids: {', '.join(sorted(missing))}"
+                    return response
+            response.success = True
+            response.object_ids = []
+            response.labels = []
+            response.poses = []
+            response.categories = []
+            response.colors = []
+            response.visibility_groups = []
+            response.visible_fraction = []
+            response.border_truncated = []
+            response.mask_rle_offsets = []
+            flat_counts: list[int] = []
+            for obj in mask_objects:
+                response.object_ids.append(obj["object_id"])
+                response.labels.append(obj["label"])
+                response.categories.append(obj["category"])
+                response.colors.append(obj["color"])
+                response.visibility_groups.append(obj["visibility_group"])
+                response.visible_fraction.append(float(obj["visible_fraction"]))
+                response.border_truncated.append(bool(obj["border_truncated"]))
+                response.mask_rle_offsets.append(len(flat_counts))
+                flat_counts.extend(int(v) for v in obj["mask_rle_counts"])
+                pose = Pose()
+                position = obj["position_m"]
+                orientation = obj["orientation_xyzw"]
+                pose.position.x = float(position[0])
+                pose.position.y = float(position[1])
+                pose.position.z = float(position[2])
+                pose.orientation.x = float(orientation[0])
+                pose.orientation.y = float(orientation[1])
+                pose.orientation.z = float(orientation[2])
+                pose.orientation.w = float(orientation[3])
+                response.poses.append(pose)
+            response.mask_rle_offsets.append(len(flat_counts))
+            response.mask_rle_counts = flat_counts
+            response.mask_width = int(mask_snapshot["width"])
+            response.mask_height = int(mask_snapshot["height"])
+            response.stamp = make_stamp(float(mask_snapshot["sim_time_s"]))
+            response.frame_id = str(mask_snapshot["frame_id"])
+            response.reset_generation = int(mask_snapshot["reset_generation"])
+            response.message = str(mask_snapshot["message"])
+            return response
         snapshot = self._ground_truth_provider.get_ground_truth(requested or None)
         objects = snapshot["objects"]
         if requested:
@@ -722,8 +824,6 @@ class SimNode(Node):
                 response.success = False
                 response.message = f"unknown object ids: {', '.join(sorted(missing))}"
                 return response
-        from geometry_msgs.msg import Pose
-
         response.success = True
         response.object_ids = []
         response.labels = []
@@ -742,6 +842,9 @@ class SimNode(Node):
             pose.orientation.z = float(orientation[2])
             pose.orientation.w = float(orientation[3])
             response.poses.append(pose)
+        response.stamp = make_stamp(float(snapshot["sim_time_s"]))
+        response.frame_id = self.world.sim_cfg.world_frame
+        response.reset_generation = int(snapshot["reset_generation"])
         response.message = (
             f"sim_time_s={snapshot['sim_time_s']:.6f} "
             f"reset_generation={snapshot['reset_generation']} "

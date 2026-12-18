@@ -11,7 +11,11 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         (
             "share/embodied_bringup/launch",
-            ["launch/sim.launch.py", "launch/motion.launch.py"],
+            [
+                "launch/sim.launch.py",
+                "launch/motion.launch.py",
+                "launch/perception.launch.py",
+            ],
         ),
         ("share/embodied_bringup/rviz", ["rviz/sim.rviz"]),
     ],
@@ -19,7 +23,7 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Launch files, RViz configuration, system configuration, and environment diagnostic probe node for the embodied_agent simulation and robotics stack.",
+    description="Launch files for simulation, motion planning, and perception, RViz configuration, system configuration, and environment diagnostic probe node for the embodied_agent robotics stack.",
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={

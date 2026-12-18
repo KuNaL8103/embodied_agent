@@ -13,6 +13,14 @@ resource_safety:
   gpu_temperature_limit_c: 80
   abort_on_thermal_limit: true
   explicit_command_timeouts: true
+perception:
+  device: cuda
+  precision: float32
+  cpu_threads: 4
+  keep_models_resident_between_requests: false
+  sequential_model_residency: true
+  release_models_on_worker_shutdown: true
+  verified: false
 llm:
   backend: ollama
   model_family: qwen3

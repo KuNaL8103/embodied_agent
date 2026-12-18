@@ -39,6 +39,7 @@ class SafetyMonitorCore:
         self.velocity_limits = np.asarray(self.robot_cfg.joint_velocity_limits, dtype=float)
         self._first_wall_s: float | None = None
         self._reset_grace_until_wall_s = -math.inf
+        self._reset_in_progress_until_wall_s = -math.inf
         self._reset_generation: int | None = None
 
         self._sim_estop = False
@@ -173,6 +174,14 @@ class SafetyMonitorCore:
             "gripper": str(controllers.get("gripper_controller_state", "") or ""),
         }
         self._diagnostics_safety_state = values_by_status.get("safety", {}).get("safety_state")
+        reset_in_progress = simulation.get("reset_in_progress")
+        if reset_in_progress is not None:
+            if str(reset_in_progress).strip().lower() == "true":
+                self._reset_in_progress_until_wall_s = float(wall_time_s) + max(
+                    self.cfg.reset_grace_wall_s, 2.0
+                )
+            else:
+                self._reset_in_progress_until_wall_s = -math.inf
         if "reset_generation" in simulation:
             try:
                 generation = int(float(simulation["reset_generation"]))
@@ -198,6 +207,8 @@ class SafetyMonitorCore:
         if self._first_wall_s is None:
             return True
         if wall_time_s < self._first_wall_s + self.cfg.startup_grace_wall_s:
+            return True
+        if wall_time_s < self._reset_in_progress_until_wall_s:
             return True
         return wall_time_s < self._reset_grace_until_wall_s
 

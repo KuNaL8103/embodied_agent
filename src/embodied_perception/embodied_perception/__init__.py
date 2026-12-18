@@ -1,3 +1,3 @@
-"""Open-vocabulary detection, segmentation, inference workers, image processing, and structured detection outputs (scaffold; functionality planned)."""
+"""Open-vocabulary visual perception subsystem (Grounding DINO Tiny + SAM 2.1)."""
 
 __version__ = "0.1.0"

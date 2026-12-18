@@ -359,6 +359,14 @@ class PerceptionRosHarness:
         status.values = [self._KeyValue(key="reset_generation", value=str(int(reset_generation)))]
         array.status = [status]
         self.diag_pub.publish(array)
+        self.wait_until(
+            lambda: (
+                self.perception.buffer.reset_generation_known
+                and self.perception.buffer.reset_generation == int(reset_generation)
+            ),
+            2.0,
+            "observation reset generation update",
+        )
         self.color_pub.publish(color_msg)
         self.depth_pub.publish(depth_msg)
         self.color_info_pub.publish(info)

@@ -1,3 +1,3 @@
-"""RGB-D reconstruction, 3D localization, object tracking, geometric estimation, spatial relationships, and structured scene graphs (scaffold; functionality planned)."""
+"""RGB-D 3D scene understanding, persistent tracking, spatial reasoning and scene graphs."""
 
 __version__ = "0.1.0"

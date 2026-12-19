@@ -75,7 +75,15 @@ def test_expected_console_entry_points_are_defined():
     assert "safety_monitor_node = embodied_motion.safety_monitor_node:main" in motion_setup
     perception_setup = (SRC / "embodied_perception" / "setup.py").read_text(encoding="utf-8")
     assert "perception_node = embodied_perception.perception_node:main" in perception_setup
-    implemented = ("embodied_bringup", "embodied_sim", "embodied_motion", "embodied_perception")
+    scene_setup = (SRC / "embodied_scene" / "setup.py").read_text(encoding="utf-8")
+    assert "scene_node = embodied_scene.scene_node:main" in scene_setup
+    implemented = (
+        "embodied_bringup",
+        "embodied_sim",
+        "embodied_motion",
+        "embodied_perception",
+        "embodied_scene",
+    )
     for package in PYTHON_PACKAGES:
         if package in implemented:
             continue

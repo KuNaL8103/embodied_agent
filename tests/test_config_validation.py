@@ -29,6 +29,7 @@ def test_all_repository_configs_are_valid():
         "robot.yaml": "valid",
         "simulation.yaml": "valid",
         "perception.yaml": "valid",
+        "scene.yaml": "valid",
         "profiles/cpu_only.yaml": "valid",
         "profiles/gpu_split.yaml": "valid",
         "profiles/gpu_full.yaml": "valid",

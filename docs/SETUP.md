@@ -197,9 +197,11 @@ colcon build --symlink-install
 ```
 
 Builds 10 packages including `embodied_interfaces` via `ament_cmake`/`rosidl`,
-and installs simulation/motion configuration YAML, `sim.launch.py`,
-`motion.launch.py`, the optional RViz config, and console scripts
-`motion_service_node`/`safety_monitor_node` into package share/bin directories.
+and installs simulation/motion/perception/scene configuration YAML,
+`sim.launch.py`, `motion.launch.py`, `perception.launch.py`,
+`scene.launch.py`, the optional RViz config, and console scripts
+`motion_service_node`/`safety_monitor_node`/`perception_node`/`scene_node` into
+package share/bin directories.
 `colcon build` requires the
 project venv active on the audited host because `~/.local/bin/python3.12`
 otherwise shadows `/usr/bin/python3.12` in CMake's Python discovery.
@@ -229,6 +231,18 @@ python3 scripts/validation/motion_planning_validation.py execute --experiment B 
 python3 scripts/validation/motion_planning_validation.py carried
 python3 scripts/validation/motion_planning_validation.py safety
 python3 scripts/generate_motion_demos.py
+
+# Scene-understanding validation/demo scripts (evidence under gitignored artifacts/scene_understanding/)
+python3 scripts/validation/scene_validation.py manifest
+python3 scripts/validation/scene_validation.py freeze
+python3 scripts/validation/scene_validation.py evaluate-offline --split calibration
+python3 scripts/validation/scene_validation.py evaluate-offline --split final --max-scenes 4 --save-cloud-seeds 1014
+python3 scripts/validation/scene_validation.py summarize --split final
+python3 scripts/validation/scene_tracking_validation.py
+python3 scripts/validation/scene_motion_study.py
+python3 scripts/validation/scene_live_validation.py --max-cases 4
+python3 scripts/validation/scene_live_validation.py --tracking-sequence
+python3 scripts/generate_scene_demos.py
 ```
 
 See [TESTING.md](TESTING.md) for tiers, observed counts, and evidence.
@@ -305,7 +319,37 @@ default configuration/model roots; `perception_timeout` sets the default action
 timeout. The action `/perception/detect` and `/perception/debug_image` are
 described in [INTERFACES.md](INTERFACES.md).
 
-### 3.10 Configuration files
+### 3.10 RGB-D scene-understanding launch
+
+```bash
+source scripts/env.sh
+colcon build --symlink-install
+ros2 launch embodied_bringup scene.launch.py \
+    scenario:=basic_pick_place seed:=1011 headless:=true viewer:=false \
+    eval_mode:=false camera_rate:=1.0 resource_profile:=cpu_only \
+    perception_timeout:=300.0 scene_timeout:=300.0 \
+    observation_wait_timeout:=25.0 include_motion:=true include_scene:=true rviz:=false
+```
+
+`scene.launch.py` starts `sim_node`, `perception_node`, `scene_node`, and (by
+default) `safety_monitor_node`/`motion_service_node`. It exposes `/scene/update`
+(`UpdateScene`), `/scene/graph`, `/scene/get_graph`, `/scene/markers`, and
+`/scene/diagnostics`; each update requests `/perception/detect` for one
+synchronized RGB-D observation and returns a validated scene graph plus a
+`collision_scene_json` payload accepted by `/motion/update_planning_scene`.
+`scene_config` overrides `config/scene.yaml`; `observation_wait_timeout` extends
+the synchronized-observation wait for slow/loaded hosts. With
+`eval_mode:=false` (default) `/sim_eval/get_ground_truth` is absent. CPU-only
+perception takes tens of seconds per update, so the scene node labels an
+unchanged-generation observation as `STABLE_AGED` after the short freshness
+window while still allowing planning when robot joints and camera transform stay
+stable; all other freshness/stability cases are rejected or marked non-planning-
+usable with structured codes. The independent safety monitor may legitimately
+latch an e-stop if heavy CPU inference starves wall-clock ROS streams on a
+constrained host; verify the robot is stopped and call `/safety/reset` before
+issuing motion. See [INTERFACES.md](INTERFACES.md) for schemas.
+
+### 3.11 Configuration files
 
 | File | Purpose |
 | --- | --- |
@@ -316,6 +360,7 @@ described in [INTERFACES.md](INTERFACES.md).
 | `config/motion.yaml` | Supported pose frames, static table geometry matching simulation, collision clearances/resolution, IK/Mink parameters and frozen tolerances, Cartesian steps/limits, OMPL RRT-Connect/simplification parameters, TOPPRA configuration, trajectory/executor settings, ROS motion service names/concurrency |
 | `config/safety.yaml` | Monitor topics/service, joint/velocity/workspace tolerances, warning margins, stale-state/clock-stall/startup/reset/sustained timings, evaluation/publish rates, e-stop retry interval |
 | `config/perception.yaml` | Pinned model IDs/revisions, thresholds, inventory prompt groups, canonical categories/synonyms/color terms, duplicate/nested policy, color classifier palette/thresholds, classical region HSV bands, observation-buffer freshness/limits, worker/action/output/resource settings |
+| `config/scene.yaml` | Scene output/robot-base frames and D9 convention, observation freshness/stable-aged planning limits, point-cloud/table-plane/geometry estimation settings, semantic consistency labels/duplicates, unknown-obstacle discovery and robot exclusion, tracking lifecycle/thresholds, spatial-relation thresholds, collision conversion padding/container/offline policy, scene interface/output/node settings |
 | `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
 | `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |
 
@@ -323,7 +368,7 @@ described in [INTERFACES.md](INTERFACES.md).
 
 | Profile | PyTorch | GPU residency | Behavior |
 | --- | --- | --- | --- |
-| `cpu_only` (validated) | `torch==2.6.0+cpu` | 0 models; `llm.num_gpu=0`; perception keeps verified local CPU models resident as configured | CPU-only inference, RAM monitoring, no GPU thermal requirement; perception worker ~2 GiB RSS with both models loaded |
+| `cpu_only` (validated) | `torch==2.6.0+cpu` | 0 models; `llm.num_gpu=0`; perception keeps verified local CPU models resident as configured | CPU-only inference, RAM monitoring, no GPU thermal requirement; perception worker ~2 GiB RSS with both models loaded; live scene-validation process trees peaked ~4.1 GiB including simulator/scene/monitor/motion services, offline scene process mean ~755 MiB RSS |
 | `gpu_split` (defined, not validated) | `torch==2.6.0+cu124` spec | max 1 model; sequential residency; release after inference | GPU memory/temperature monitoring, thermal limit 80 °C, abort on thermal limit |
 | `gpu_full` (defined, not validated) | CUDA spec | max 2 resident models | Requires measured hardware capacity and thermal/memory monitoring |
 

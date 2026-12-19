@@ -310,6 +310,72 @@ def validate_profile(config: dict[str, Any], expected_profile: str | None = None
         raise ConfigError("llm.think must be false to disable unnecessary thinking output")
 
 
+def validate_scene_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("scene_understanding",), "scene config")
+    block = config["scene_understanding"]
+    _require_keys(
+        block,
+        (
+            "schema_version",
+            "coordinate_frames",
+            "observation_freshness",
+            "rgbd",
+            "point_cloud",
+            "table_plane",
+            "geometry",
+            "semantic_consistency",
+            "obstacle_discovery",
+            "tracking",
+            "spatial_reasoning",
+            "collision_conversion",
+            "perception_interface",
+            "outputs",
+            "node",
+        ),
+        "scene_understanding",
+    )
+    if block["schema_version"] != 1:
+        raise ConfigError("scene_understanding.schema_version must be 1")
+    convention = block["coordinate_frames"].get("spatial_convention", {})
+    expected = {
+        "positive_x": "forward_away_from_robot",
+        "positive_y": "left",
+        "positive_z": "up",
+        "left_of": "positive_y",
+        "right_of": "negative_y",
+        "in_front_of": "closer_to_robot",
+        "behind": "farther_from_robot",
+    }
+    for key, value in expected.items():
+        if convention.get(key) != value:
+            raise ConfigError(
+                f"scene_understanding coordinate_frames.spatial_convention.{key} must be {value!r}"
+            )
+    rgbd = block["rgbd"]
+    if rgbd.get("depth_encoding") != "32FC1" or rgbd.get("depth_units") != "meters":
+        raise ConfigError("scene_understanding.rgbd must use 32FC1 depth in meters")
+    if rgbd.get("depth_aligned_with_color") is not True:
+        raise ConfigError("scene_understanding.rgbd.depth_aligned_with_color must be true")
+    prior = block["table_plane"]["static_table_prior"]
+    _require_keys(
+        prior,
+        ("center_m", "half_extents_m", "top_surface_z_m", "normal_world", "prior_source"),
+        "scene_understanding.table_plane.static_table_prior",
+    )
+    if prior["prior_source"] != "static_config":
+        raise ConfigError("table plane static prior must be labeled static_config")
+    if block["tracking"]["confirm_hits"] < 1:
+        raise ConfigError("scene_understanding.tracking.confirm_hits must be >= 1")
+    if block["spatial_reasoning"]["lateral_separation_min_m"] <= 0:
+        raise ConfigError("scene spatial separation thresholds must be positive")
+    if block["collision_conversion"]["collision_frame_id"] not in (
+        "world",
+        "panda_link0",
+        "robot_base",
+    ):
+        raise ConfigError("unsupported scene collision_conversion.collision_frame_id")
+
+
 def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     """Validate all repository configs and profiles; return a summary mapping."""
     root = Path(config_dir)
@@ -320,6 +386,8 @@ def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     summary["simulation.yaml"] = "valid"
     validate_perception_config(load_yaml(root / "perception.yaml"))
     summary["perception.yaml"] = "valid"
+    validate_scene_config(load_yaml(root / "scene.yaml"))
+    summary["scene.yaml"] = "valid"
     profiles_dir = root / "profiles"
     for profile_name in PROFILES:
         path = profiles_dir / f"{profile_name}.yaml"

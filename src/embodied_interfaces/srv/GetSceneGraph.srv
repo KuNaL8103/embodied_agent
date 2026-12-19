@@ -1,5 +1,12 @@
 string request_id
+bool require_planning_usable
 ---
 bool available
 embodied_interfaces/SceneGraph graph
 string message
+# Extended scene-understanding fields.
+string graph_json
+bool planning_usable
+string freshness_state
+uint64 scene_version
+uint64 reset_generation

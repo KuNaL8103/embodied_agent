@@ -3,12 +3,22 @@
 <package format="3">
   <name>embodied_scene</name>
   <version>0.1.0</version>
-  <description>RGB-D reconstruction, 3D localization, object tracking, geometric estimation, spatial relationships, and structured scene graphs (scaffold; functionality planned).</description>
+  <description>Calibrated RGB-D reconstruction, 3D localization and geometry estimation, depth-based unknown obstacle discovery, persistent multi-object tracking, deterministic spatial relations, structured scene graphs, collision-scene conversion, and ROS 2 scene understanding node.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
+  <exec_depend>embodied_perception</exec_depend>
+  <exec_depend>embodied_motion</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

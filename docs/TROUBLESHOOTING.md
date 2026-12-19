@@ -292,14 +292,14 @@ dependency validation** from **potential issues** for future work.
 
 ### 27. Planned execution fails near goal tolerance or with tracking error
 
-- **Symptom:** earlier final execution attempt A07 ended with tracking/goal
+- **Symptom:** earlier final execution attempt 07 ended with tracking/goal
   boundary failure despite a collision-free planned path.
-- **Root cause:** controller final-error acceptance boundary at default 0.03 rad
+- **Root cause:** controller final-error tolerance boundary at default 0.03 rad
   and insufficient margin for measured settling; tracking deviation from
   aggressive trajectory timing.
 - **Resolution:** `TrajectoryExecutor` requests a tighter explicit goal
   tolerance (half the configured 0.03 rad, clamped ≥0.005 rad) so settling occurs
-  away from the controller acceptance boundary, monitors feedback tracking error
+  away from the controller tolerance boundary, monitors feedback tracking error
   at 0.08 rad, and uses conservative timing. Earlier failed attempt evidence is
   preserved under `artifacts/motion_planning/execution/attempts/`; the corrected
   configuration was revalidated on all 50+50 frozen final cases with zero
@@ -412,7 +412,118 @@ dependency validation** from **potential issues** for future work.
   completes. The SAM 2.1 checkpoint warning is expected and recorded in model
   metadata; masks are still validated. See also issue 7.
 
-## D. Potential issues for future tasks
+## D. Scene-understanding and perception-to-motion issues
+
+### 35. Scene update returns `STABLE_AGED` or is not planning usable
+
+- **Symptom:** `/scene/update` succeeds but graph metadata reports
+  `scene_freshness=STABLE_AGED`, `ROBOT_MOVED_DURING_INFERENCE`,
+  `CAMERA_MOVED`, `STALE_OBSERVATION`, `RESET_INVALIDATED`, or
+  `TF_UNAVAILABLE`, or `/scene/get_graph` reports `planning_usable=false`.
+- **Root cause:** CPU-only perception inference takes tens of seconds. A graph
+  stays planning-usable after the short `CURRENT` window only as
+  `STABLE_AGED` when reset generation, robot joint positions (≤0.02 rad drift)
+  and camera transform (≤0.01 m / ≤0.01 rad drift) remained unchanged and the
+  observation is within the configured planning-age limits (600 s sim / 900 s
+  wall). Robot/camera motion, missing TF/joint samples, reset, or age beyond
+  limits make the graph non-planning-usable by design.
+- **Resolution:** hold the arm/camera stationary during inference; inspect
+  `/scene/diagnostics` (`scene_freshness`, `last_failure_code`, observation ages,
+  transform provenance, tracker/TF stats). Do not relabel an invalid graph as
+  usable or lower freshness thresholds to hide drift. Request a new update after
+  a reset or motion; graphs from an old reset generation are invalidated and must
+  not be used for planning.
+
+### 36. `JOINT_STATE_UNAVAILABLE`, `MISSING_OBSERVATION`, or observation wait failures
+
+- **Symptom:** `/scene/update` fails with `JOINT_STATE_UNAVAILABLE` (no
+  `/joint_states` sample within tolerance of the observation timestamp),
+  `MISSING_OBSERVATION` (no synchronized RGB-D bundle), or a timeout/cancel
+  code.
+- **Root cause:** the scene node requests perception for one exact synchronized
+  RGB-D observation and pairs it with timestamp-correct TF and joint state.
+  Best-effort camera/info streams can take longer to commit under host load;
+  rapid reset transitions can drop stale-generation frames; and a teardown bug
+  previously cleared the node's joint-state history on every `/diagnostics`
+  message instead of only when `reset_generation` changed (fixed so repeated
+  same-generation diagnostics retain joint history).
+- **Resolution:** verify `/camera/*`, `/joint_states`, `/tf`, `/tf_static`, and
+  `/diagnostics` are publishing with consistent stamps; increase
+  `observation_wait_timeout` (for example `25.0` s) for slow hosts; avoid
+  concurrent updates (they return `SCENE_BUSY`); retry after reset stabilizes.
+  Failure codes and partial diagnostics are preserved in `/scene/diagnostics`
+  and action metadata rather than substituted with stale data.
+
+### 37. Scene update busy, cancelled, or perception dependency fails
+
+- **Symptom:** `SCENE_BUSY`, `CANCELLED`, `PERCEPTION_TIMEOUT`,
+  `PERCEPTION_BUSY`, `PERCEPTION_UNAVAILABLE`, or `OBSERVATION_IDENTITY_MISMATCH`.
+- **Root cause:** scene updates are single-active; scene node calls the
+  existing `/perception/detect` action and enforces one request at a time,
+  bounded wait/timeouts, cancellation, exact observation identity, and result
+  schema validation. Perception worker/model failures surface as structured
+  failure codes.
+- **Resolution:** wait for the active update to finish or cancel it, then retry;
+  confirm perception models are local (`./scripts/download_models.sh`) and
+  `/perception` diagnostics show a healthy worker; inspect `/scene/diagnostics`
+  `last_failure_code` and stage timings. Do not run concurrent scene updates or
+  multiple model-heavy stacks on a constrained host.
+
+### 38. Scene-derived collision payload rejected or blocks motion
+
+- **Symptom:** `/motion/update_planning_scene` rejects `collision_scene_json`,
+  or planned motion collides with a conservative unknown obstacle/container.
+- **Root cause:** motion service rejects `source_mode="offline_artifact_replay"`
+  as non-authoritative; payloads must be planning-usable, generation/version
+  consistent, and schema-valid. Hollow containers are decomposed into bottom +
+  walls (cups into bottom cylinder + wall boxes), cups with unsupported hollow
+  interiors use explicitly labeled conservative solid geometry, and unknown
+  depth obstacles use conservative OBBs with occlusion/uncertainty padding.
+- **Resolution:** obtain `collision_scene_json` from a live planning-usable
+  `UpdateScene` result; inspect object metadata
+  (`collision_representation`, `geometry_source`, padding/uncertainty). Offline
+  recorded graphs are for evaluation/planning studies only and must be passed
+  through explicit opt-in isolated-scene APIs, never as live planning scenes.
+  If an obstacle is genuinely in the way, choose another goal or re-observe
+  after motion; do not strip padding or weaken collision policies.
+
+### 39. Independent safety monitor e-stops during long CPU inference
+
+- **Symptom:** `/safety/monitor_status` shows `ESTOP`/`FAULT` with
+  `joint_state_stale: joint state age ... wall` after a long CPU-only perception
+  request, and motion is rejected with `safety state is ESTOP`.
+- **Root cause:** on a heavily loaded CPU-only host, software model inference
+  can starve ROS processes enough that wall-clock joint-state/clock age exceeds
+  the independent monitor's configured stale limits (1.0 s joint / 1.5 s clock).
+  This is a conservative safety response, not a scene bug; the simulator
+  latches `ESTOP` across scenario resets.
+- **Resolution:** keep the robot stationary, verify it is stopped and goals are
+  inactive, then call `/safety/reset` (or rely on the validation harness's
+  documented recovery) so the monitor releases its latch upon observing
+  authoritative `NOMINAL`; avoid concurrent CPU-heavy workloads during live
+  motion. Never weaken safety thresholds or edit live simulation state to avoid
+  the latch. Live scene validation preserves and reports every monitor trip and
+  recovery event.
+
+### 40. Scene geometry, yaw, or unknown obstacles differ from simulator ground truth
+
+- **Symptom:** estimated dimensions are approximate, yaw is reported
+  unobservable or differs by symmetry period, or depth-derived unknown obstacles
+  appear for missed semantic objects; some occluded objects are missing.
+- **Root cause:** scene geometry is derived from single-view calibrated RGB-D
+  and perception masks, not privileged simulator poses. Hidden back faces are
+  inferred/conservatively padded; yaw is unobservable for rotationally symmetric
+  shapes (cylinders/cups/spheres), period π/2 for cubes/squares and π for
+  rectangular boxes; semantic misses can leave visible depth clusters labeled
+  `unknown_obstacle`; best-effort capture and occlusion limit visibility.
+- **Resolution:** treat estimates and uncertainty fields as first-class
+  evidence; use evaluator-side independent metrics
+  (`embodied_eval.scene_metrics`) for validation and never feed ground truth
+  into autonomous scene code. Preserve `partial_observation`, geometry flags,
+  abstentions, and conservative padding. Do not claim hidden-object recovery or
+  exact exchange re-identification from a single view.
+
+## E. Potential issues for future tasks
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on
   Ubuntu 24.04/ROS Jazzy; keep NumPy 1.26.4 matching apt. If a dependency forces

@@ -446,6 +446,14 @@ class MotionServiceNode(Node):
                 response.message = "scene JSON must be an object or object list"
                 response.scene_version = self.scene.version
                 return response
+            if str(payload.get("source_mode", "")) == "offline_artifact_replay":
+                response.success = False
+                response.message = (
+                    "offline artifact replay collision scenes are not accepted as an "
+                    "authoritative live planning scene"
+                )
+                response.scene_version = self.scene.version
+                return response
             with self._scene_lock:
                 result = self.scene.update_payload(
                     payload, remove_missing=bool(request.remove_missing)

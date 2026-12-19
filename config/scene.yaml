@@ -1,0 +1,272 @@
+# RGB-D 3D scene understanding, tracking, spatial reasoning and scene graph configuration.
+# All geometry is derived from synchronized RGB-D observations and explicit static configuration.
+scene_understanding:
+  schema_version: 1
+
+  coordinate_frames:
+    # Scene output frame and robot-centric reference frame (decision D9).
+    scene_frame: world
+    robot_base_frame: panda_link0
+    camera_optical_frame: camera_color_optical_frame
+    # The pinned Panda base coincides with the world origin (verified by TF).
+    robot_base_pose_in_world:
+      translation_m: [0.0, 0.0, 0.0]
+      orientation_xyzw: [0.0, 0.0, 0.0, 1.0]
+    spatial_convention:
+      positive_x: forward_away_from_robot
+      positive_y: left
+      positive_z: up
+      left_of: positive_y
+      right_of: negative_y
+      in_front_of: closer_to_robot
+      behind: farther_from_robot
+
+  observation_freshness:
+    # Short window for an observation/graph to be considered CURRENT.
+    fresh_max_age_sim_s: 5.0
+    fresh_max_age_wall_s: 5.0
+    # CPU perception inference takes tens of seconds. A captured observation remains
+    # usable for planning as STABLE_AGED when the reset generation is unchanged,
+    # the robot joints did not move beyond max_robot_joint_drift_rad, the camera
+    # transform did not move, and no newer update superseded it, within the hard
+    # planning age limits below.
+    allow_stable_aged_scene_for_planning: true
+    max_planning_scene_age_sim_s: 600.0
+    max_planning_scene_age_wall_s: 900.0
+    max_robot_joint_drift_rad: 0.02
+    max_camera_translation_drift_m: 0.01
+    max_camera_rotation_drift_rad: 0.01
+    # TF lookups must match the observation timestamp within this tolerance.
+    tf_max_time_offset_s: 0.015
+    # Reuse an existing graph only when it is very recent and no reset occurred.
+    graph_reuse_max_age_sim_s: 2.0
+
+  rgbd:
+    color_topic: /camera/color/image_raw
+    depth_topic: /camera/depth/image_raw
+    color_info_topic: /camera/color/camera_info
+    depth_info_topic: /camera/depth/camera_info
+    clock_topic: /clock
+    diagnostics_topic: /diagnostics
+    joint_states_topic: /joint_states
+    tf_topic: /tf
+    tf_static_topic: /tf_static
+    optical_frame: camera_color_optical_frame
+    depth_encoding: 32FC1
+    depth_units: meters
+    depth_aligned_with_color: true
+    buffer_size: 8
+    require_depth: true
+    min_depth_m: 0.05
+    max_depth_m: 5.0
+
+  point_cloud:
+    # Mask boundary erosion removes mixed foreground/background pixels. Small masks
+    # use reduced erosion so legitimate small objects are preserved.
+    mask_erosion_pixels: 2
+    small_mask_area_px: 400
+    small_mask_erosion_pixels: 1
+    # Local depth-discontinuity rejection (flying pixels / mixed edges).
+    depth_discontinuity_threshold_m: 0.012
+    discontinuity_window_size: 3
+    # Robust radial outlier rejection around the cloud median.
+    outlier_mad_scale: 5.0
+    min_valid_depth_fraction: 0.20
+    min_valid_depth_pixels: 24
+    min_points_before_filter: 24
+    # Bounded voxel downsampling and 3D DBSCAN dominant cluster selection.
+    voxel_size_m: 0.004
+    cluster_eps_m: 0.016
+    cluster_min_points: 4
+    dominant_cluster_min_ratio: 0.25
+    keep_small_object_min_points: 16
+    max_points_per_instance: 60000
+    max_mask_pixels: 400000
+
+  table_plane:
+    # Explicit static environment geometry used as a consistency check and ROI.
+    static_table_prior:
+      center_m: [0.45, 0.0, 0.24]
+      half_extents_m: [0.35, 0.45, 0.02]
+      top_surface_z_m: 0.26
+      normal_world: [0.0, 0.0, 1.0]
+      prior_source: static_config
+    enabled: true
+    ransac_distance_threshold_m: 0.004
+    ransac_iterations: 300
+    ransac_sample_limit_points: 20000
+    ransac_seed: 0
+    support_roi_margin_m: 0.06
+    max_candidate_plane_z_m: 0.90
+    min_inliers: 500
+    min_inlier_ratio: 0.12
+    normal_angle_tolerance_deg: 10.0
+    height_tolerance_m: 0.03
+    residual_p90_max_m: 0.008
+    confidence_threshold: 0.45
+    allow_static_prior_fallback: false
+
+  geometry:
+    min_object_height_m: 0.008
+    max_object_height_m: 0.50
+    min_footprint_extent_m: 0.010
+    max_footprint_extent_m: 0.50
+    top_band_height_m: 0.006
+    top_band_fraction: 0.12
+    top_surface_min_points: 10
+    support_contact_tolerance_m: 0.012
+    support_plane_outlier_tolerance_m: 0.006
+    min_support_height_above_table_m: 0.012
+    sphere_fit_max_rms_m: 0.006
+    circle_fit_min_points: 10
+    circle_fit_max_rms_m: 0.006
+    roundness_tolerance_ratio: 1.12
+    yaw_observability_min_extent_ratio: 1.08
+    footprint_occlusion_boundary_fraction: 0.06
+    base_position_uncertainty_m: 0.003
+    base_dimension_uncertainty_m: 0.004
+    depth_sigma_m: 0.0015
+    pixel_xy_sigma_m: 0.0015
+    partial_position_uncertainty_m: 0.012
+    partial_dimension_uncertainty_m: 0.015
+    default_container_wall_thickness_m: 0.008
+    container_wall_thickness_tolerance_m: 0.010
+    container_bottom_thickness_m: 0.006
+    min_interior_points: 10
+    manipulation_quality_min: 0.55
+    manipulation_uncertainty_max_m: 0.035
+
+  semantic_consistency:
+    # Scene-level duplicate suppression across labels and detections.
+    duplicate_mask_iou_threshold: 0.50
+    duplicate_footprint_iou_threshold: 0.60
+    duplicate_center_distance_m: 0.035
+    duplicate_height_overlap_min: 0.30
+    preserve_nested_containers: true
+    visual_region_labels: [marked_region]
+    container_labels: [container, tray, bowl, cup]
+    box_labels: [cube, rectangular_block, block, container, tray, obstacle]
+    cylinder_labels: [cylinder, cup]
+    sphere_labels: [apple, orange, ball, fruit]
+    elongated_labels: [elongated_fruit, banana-like object]
+    irregular_labels: [irregular_composite, irregular object]
+    min_physical_height_m: 0.008
+    flat_visual_region_max_height_m: 0.004
+    max_semantic_confidence_for_geometry: 1.0
+
+  obstacle_discovery:
+    enabled: true
+    workspace_margin_m: 0.12
+    table_clearance_m: 0.006
+    max_height_above_table_m: 0.60
+    voxel_size_m: 0.010
+    cluster_eps_m: 0.018
+    cluster_min_points: 10
+    min_height_m: 0.008
+    min_footprint_extent_m: 0.012
+    semantic_membership_margin_m: 0.008
+    semantic_membership_fraction: 0.50
+    semantic_point_assignment_margin_m: 0.012
+    occlusion_padding_m: 0.012
+    obstacle_uncertainty_m: 0.018
+    max_clusters: 32
+    max_points_for_clustering: 50000
+    robot_exclusion:
+      enabled: true
+      frame_ids:
+        [panda_link0, panda_link1, panda_link2, panda_link3, panda_link4,
+         panda_link5, panda_link6, panda_link7, panda_hand, panda_leftfinger,
+         panda_rightfinger]
+      chain_frame_ids:
+        [panda_link0, panda_link1, panda_link2, panda_link3, panda_link4,
+         panda_link5, panda_link6, panda_link7, panda_hand]
+      base_frame_id: panda_link0
+      base_radius_m: 0.14
+      base_height_m: 0.333
+      link_radius_m: 0.12
+      hand_radius_m: 0.12
+      finger_radius_m: 0.10
+      segment_radius_m: 0.12
+      margin_m: 0.020
+
+  tracking:
+    confirm_hits: 2
+    tentative_max_misses: 2
+    occlusion_timeout_s: 8.0
+    lost_timeout_s: 20.0
+    stale_timeout_s: 30.0
+    association_distance_m: 0.080
+    association_distance_per_uncertainty: 2.5
+    max_association_distance_m: 0.200
+    base_cost_gate: 1.0
+    label_mismatch_penalty: 0.25
+    color_mismatch_penalty: 0.20
+    size_mismatch_penalty: 0.15
+    geometry_overlap_bonus: 0.15
+    duplicate_merge_distance_m: 0.030
+    duplicate_merge_footprint_iou: 0.60
+    velocity_update_min_displacement_m: 0.012
+    max_speed_m_s: 0.50
+    uncertainty_growth_m_per_s: 0.002
+    uncertainty_growth_max_m: 0.080
+    max_tracks: 100
+    timestamp_epsilon_s: 0.0001
+
+  spatial_reasoning:
+    # D9 robot-centric convention (panda_link0): +x forward, +y left.
+    lateral_separation_min_m: 0.015
+    depth_separation_min_m: 0.015
+    relation_deadband_m: 0.005
+    near_distance_m: 0.080
+    near_deadband_m: 0.012
+    support_contact_tolerance_m: 0.012
+    support_footprint_overlap_min_fraction: 0.35
+    inside_xy_margin_m: 0.004
+    inside_min_xy_containment_fraction: 0.80
+    inside_vertical_clearance_min_m: 0.005
+    inside_below_rim_min_m: 0.005
+    size_ratio_threshold: 1.15
+    size_deadband_ratio: 0.05
+    obstruction_corridor_width_m: 0.080
+    obstruction_corridor_height_margin_m: 0.020
+    obstruction_start_radius_m: 0.100
+    obstruction_include_unknown_obstacles: true
+    geometry_quality_confidence_floor: 0.25
+    partial_confidence_scale: 0.75
+    uncertain_confidence_multiplier: 0.5
+    min_relation_confidence: 0.05
+
+  collision_conversion:
+    default_padding_m: 0.005
+    uncertainty_padding_scale: 1.0
+    min_geometry_dimension_m: 0.004
+    container_wall_thickness_m: 0.006
+    container_bottom_thickness_m: 0.004
+    include_unknown_obstacles: true
+    include_visual_regions: false
+    require_planning_usable: true
+    collision_frame_id: world
+
+  perception_interface:
+    detect_action: /perception/detect
+    mode: INVENTORY
+    resource_profile: cpu_only
+    default_timeout_s: 300.0
+    max_timeout_s: 600.0
+    observation_wait_timeout_s: 10.0
+    action_result_timeout_margin_s: 5.0
+
+  outputs:
+    graph_topic: /scene/graph
+    markers_topic: /scene/markers
+    diagnostics_topic: /scene/diagnostics
+    get_graph_service: /scene/get_graph
+    update_action: /scene/update
+
+  node:
+    reject_concurrent_updates: true
+    max_warnings: 64
+    marker_visualization: true
+    marker_scale_m: 0.01
+    diagnostics_publish_period_s: 1.0
+    shutdown_timeout_s: 5.0

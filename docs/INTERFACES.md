@@ -1,14 +1,15 @@
 # ROS 2 Interfaces — embodied_agent
 
-**Status:** `embodied_sim`, `embodied_motion`, and `embodied_perception` expose
-the implemented simulation, motion, and open-vocabulary perception interfaces
-described in this document. Custom `embodied_interfaces` messages/services/
-actions remain provisional v0 definitions. Scene understanding, manipulation
-skills, LLM planning, behavior-tree executive, and full evaluation nodes are not
-yet implemented; their rows are marked planned. Motion services require explicit
-collision-object inputs and do not query privileged simulator state. Perception
-uses camera-derived observations only and contains no privileged-service
-clients.
+**Status:** `embodied_sim`, `embodied_perception`, `embodied_scene`, and
+`embodied_motion` expose the implemented simulation, perception, scene-
+understanding, and motion interfaces described in this document. Custom
+`embodied_interfaces` messages/services/actions remain provisional v0
+definitions. Manipulation skills, LLM planning, behavior-tree executive, and full
+evaluation nodes are not yet implemented; their rows are marked planned. Motion
+services require explicit collision-object inputs and do not query privileged
+simulator state. Perception and scene understanding use camera-derived
+observations, TF/joint state, and perception outputs only and contain no
+privileged-service clients.
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -22,16 +23,16 @@ build` and `colcon test`.
 | `SafetyStatus.msg` | `builtin_interfaces/Time stamp`, `string state` (`NOMINAL`, `DEGRADED`, `ESTOP`, `FAULT`), `bool estop_engaged`, `string[] active_faults`, `string message` |
 | `TaskStatus.msg` | `stamp`, `string task_id`, `string state` (`IDLE`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELED`, `RECOVERING`), `string current_skill`, `float32 progress` in `[0,1]`, `string message` |
 | `ObjectDetection.msg` | `detection_id`, `label` (canonical category), `matched_query`, `model_text_label`, `confidence` in `[0,1]`, `bbox_xyxy[4]` in source-image pixels `[x_min,y_min,x_max,y_max]`, `bbox_area_px`, `mask_valid`, `mask_width`, `mask_height`, `mask_rle_counts[]` (row-major background-first RLE), `mask_area_px`, `mask_area_fraction`, `mask_quality`, `color`, `color_confidence`, `color_unknown`, `color_ambiguous`, `flags[]`, `border_truncated`, `ambiguous`, `ambiguity_reason`, `ambiguity_candidate_ids[]`, `ambiguity_candidate_scores[]`, `source` (`grounding_dino`, `grounding_dino_box_only`, or `classical_region`), `source_observation_id`, `segmentation_failure` |
-| `ObjectNode.msg` | `string object_id`, `string label`, `geometry_msgs/Pose pose` in `SceneGraph.header.frame_id`, `geometry_msgs/Vector3 size` in meters, `string frame_id`, `float32 confidence`, `bool tracked`, `Time last_seen` |
-| `SpatialRelation.msg` | `string subject_id`, `string predicate` (e.g. `left_of`, `right_of`, `in_front_of`, `behind`, `inside`, `on`), `string object_id`, `float32 confidence` |
-| `SceneGraph.msg` | `std_msgs/Header header`, `string scene_id`, `ObjectNode[] objects`, `SpatialRelation[] relations` |
+| `ObjectNode.msg` | `object_id`, `label`, `geometry_msgs/Pose pose` in `SceneGraph.header.frame_id` (`world`), `geometry_msgs/Vector3 size` in meters, `frame_id`, `confidence`, `tracked`, `last_seen`; extended scene fields: `frame_local_detection_ids[]`, `aliases[]`, `color`, `color_confidence`, `color_unknown`, `color_ambiguous`, `node_kind` (`semantic_object`/`unknown_obstacle`/`visual_region`), `is_unknown_obstacle`, `shape`, `yaw_rad`, `yaw_observable`, `yaw_period_rad`, `footprint_center_xy`, `footprint_yaw_rad`, `footprint_length_m`, `footprint_width_m`, `footprint_area_m2`, `volume_m3`, `geometry_valid`, `geometry_quality`, `geometry_rejection_reasons[]`, `flags[]`, `semantic_confidence`, `identity_confidence`, `position_uncertainty_m`, `dimension_uncertainty_m`, `partial_observation`, `occlusion_boundary_fraction`, `visibility_state` (`VISIBLE`/`OCCLUDED`/`UNOBSERVED`), `tracking_state` (`TENTATIVE`/`CONFIRMED`/`LOST`/`STALE`), `source_observation_id`, `timestamp_s`, `support_surface`, `support_height_m`, `candidate_graspable_width_m`, `manipulation_eligible`, `collision_relevant`, `interior_json`, `measured_quantities_json`, `inferred_quantities_json` |
+| `SpatialRelation.msg` | `subject_id`, `predicate` (`left_of`, `right_of`, `in_front_of`, `behind`, `near`, `inside`, `on_top_of`, `supported_by`, `larger_than`, `smaller_than`, `obstructing`), `object_id`, `confidence`, `status` (`ASSERTED`/`UNCERTAIN`/`UNKNOWN`), `evidence_json` |
+| `SceneGraph.msg` | `std_msgs/Header header`, `scene_id`, `ObjectNode[] objects`, `SpatialRelation[] relations`; metadata: `schema_version`, `scene_version`, `reset_generation`, `observation_id`, `observation_timestamp_s`, `completion_timestamp_s`, `frame_id`, `robot_base_frame`, `scene_freshness` (`CURRENT`/`STABLE_AGED`/`STALE`/`RESET_INVALIDATED`/`TF_UNAVAILABLE`), `planning_usable`, `scene_quality` (`NOMINAL`/`UNCERTAIN`/`DEGRADED`/`INVALID`), `processing_status` (`OK`/`DEGRADED`/`FAILED`), `source_mode` (`live_ros`/`offline_artifact_replay`/`synthetic_fixture`), `config_hash`, `table_plane_json`, `obstacle_summary_json`, `relation_summary_json`, `tracking_summary_json`, `rejected_detections_json`, `stage_timings_json`, `warnings_json`, `known_limitations_json`, `abstentions_json`, `metadata_json` |
 
 ### Actions
 
 | Action | Goal | Result | Feedback |
 | --- | --- | --- | --- |
 | `DetectObjects` | `mode` (`INVENTORY`/`TARGETED`), `queries[]`, `instruction`, `return_debug_image`, `observation_id` (empty selects latest eligible committed bundle), `timeout_sec` (0 uses configured default), `box_threshold_override`, `text_threshold_override`, `resource_profile` | `success`, `completion_status` (`SUCCESS`/`EMPTY`/`PARTIAL`/`FAILED`/`TIMEOUT`/`CANCELLED`/`STALE_OBSERVATION`), `stamp`, `frame_id`, `source_observation_id`, `image_width`, `image_height`, `reset_generation`, `requested_queries[]`, `processed_queries[]`, detector/segmenter model IDs and revisions, `resource_profile`, `device`, `ObjectDetection[] detections`, `warnings[]`, `errors[]`, `failure_code`, `failure_message`, `stage_timings_json`, `ambiguity_json`, `metadata_json`, `error_message` | `phase` (`WAITING_FOR_OBSERVATION`, `LOADING_DETECTOR`, `LOADING_SEGMENTER`, `DETECTING`, `SEGMENTING`, `FILTERING`, `CLASSIFYING_COLOR`, `FINALIZING`), `progress` (reserved 0.0) |
-| `UpdateScene` | `reason`, `force_refresh` | `success`, `SceneGraph graph`, `error_message` | `phase`, `progress` |
+| `UpdateScene` | `reason`, `force_refresh` | `success`, `SceneGraph graph`, `error_message`, `completion_status` (`SUCCESS`/`FAILED`/`CANCELLED`/`STALE_OBSERVATION`), `failure_code`, `graph_json` (schema-validated full JSON), `collision_scene_json` (motion `UpdatePlanningScene`-compatible payload), `metadata_json`, `llm_view_json` | `phase` (`CAPTURING_OBSERVATION`, `REQUESTING_PERCEPTION`, qualitative labels; `progress` 0.0) |
 | `ExecuteSkill` | `skill_name` (catalog only), `target_object_id`, `reference_object_id`, `placement_relation`, `target_pose`, `use_target_pose` | `success`, `skill_name`, `message` | `phase`, `progress` |
 | `PlanTask` | `mode` (`EXTRACT_QUERIES`/`PLAN`/`REPAIR`), `instruction`, `scene_graph_json`, `previous_plan_json`, `failure_context` | `success`, `mode`, `result_json` (schema-validated JSON; never executable code/commands), `error_message` | `phase`, `progress` |
 | `ExecuteInstruction` | `instruction`, `allow_clarification_request` | `success`, `task_id`, `message`, `clarification_question` | `state`, `current_skill`, `progress` |
@@ -45,8 +46,8 @@ build` and `colcon test`.
 | `ResetSafety` | `reason` | `success`, `message` | Implemented on `sim_node`; requires no active goals, low velocities, and no active contact faults |
 | `SolveIK` | `target_pose`, `seed_joint_positions[]`, `frame_id`, `position_tolerance_m`, `orientation_tolerance_rad`, `max_iterations`, `timeout_sec`, `number_of_restarts` | `success`, `joint_positions[]`, `position_error_m`, `orientation_error_rad`, `message`, `failure_reason`, `solve_time_sec`, `restarts_used`, `iterations` | Implemented on `motion_service_node`; TCP pose `panda_hand_tcp` in `world`/`panda_link0`/`robot_base`; zero tolerance/timeout/iteration/restart fields use configured defaults |
 | `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec`, `target_pose`, `frame_id`, `use_pose_goal`, `planning_backend`, `expected_scene_version` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message`, `failure_reason`, `planning_backend`, `scene_version`, `reset_generation`, `planning_time_sec`, `timed_trajectory`, `waypoint_count`, `path_length`, `min_sampled_clearance_m`, `geometric_path[]` | Implemented on `motion_service_node`; joint or pose goal (`rrt_connect` or `direct_interpolation`), returns timed trajectory + flattened geometric path; `expected_scene_version=0` skips exact-version check |
-| `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4) |
-| `GetSceneGraph` | `request_id` | `available`, `SceneGraph graph`, `message` | Planned scene query |
+| `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4); accepts `UpdateScene` `collision_scene_json` payloads and rejects `source_mode="offline_artifact_replay"` as non-authoritative live planning input |
+| `GetSceneGraph` | `request_id`, `require_planning_usable` | `available`, `SceneGraph graph`, `message`, `graph_json`, `planning_usable`, `freshness_state`, `scene_version`, `reset_generation` | Implemented on `scene_node`; returns latest graph (including reset-invalidated graphs with `planning_usable=false`), supports requiring planning-usable freshness |
 | `GetGroundTruth` | `object_ids[]`, optional exact `image_stamp` + `reset_generation`, `include_instance_masks` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `categories[]`, `colors[]`, `visibility_groups[]`, `visible_fraction[]`, `border_truncated[]`, `mask_rle_offsets[]`, `mask_rle_counts[]`, `mask_width`, `mask_height`, `stamp`, `frame_id`, `reset_generation`, `message` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only. Legacy `object_ids[]`-only calls preserve the original pose-list behavior; mask-capable calls render instance masks from the exact cached observation snapshot (`stamp` + `reset_generation`) and include marked-region entries |
 
 ## 2. Implemented `sim_node` interfaces
@@ -214,7 +215,7 @@ scenario resets may randomize camera position/target.
   render queue depth/busy/pending, worker alive, RGB/depth/total latencies,
   observation age (sim/wall), achieved publish rate.
 
-## 3. Implemented motion interfaces and planned nodes
+## 3. Implemented perception, scene, and motion interfaces
 
 ### Motion service compatibility and semantics
 
@@ -323,6 +324,49 @@ reliable volatile depth 1, published only when requested or when
   `perception_timeout`, `include_motion`, and `rviz`. With `eval_mode=false`
   the privileged `/sim_eval/get_ground_truth` service is absent.
 
+### Implemented scene-understanding interfaces
+
+`scene_node` (`embodied_scene`) runs as a separate process and exposes:
+
+| Interface | Type | QoS / semantics |
+| --- | --- | --- |
+| `/scene/update` | `embodied_interfaces/action/UpdateScene` | Event-driven action; one active update at a time (concurrent request returns `SCENE_BUSY`). Captures a synchronized RGB-D observation, requests `/perception/detect` for that exact `observation_id`, runs the ROS-independent scene pipeline, updates tracking, publishes the graph/markers, and returns typed graph, full JSON, compact planner view, collision payload, and metadata. Cancellation/timeout return structured statuses; perception/observation failures map to structured `failure_code` values (for example `MISSING_OBSERVATION`, `PERCEPTION_TIMEOUT`, `RESET_INVALIDATED`, `JOINT_STATE_UNAVAILABLE`, `CAMERA_MOVED`, `ROBOT_MOVED_DURING_INFERENCE`). |
+| `/scene/graph` | `embodied_interfaces/msg/SceneGraph` | Reliable, transient-local, depth 1; latest graph including metadata JSON fields; reset invalidation publishes a graph with `scene_freshness=RESET_INVALIDATED`, `planning_usable=false`, and the new generation. |
+| `/scene/get_graph` | `embodied_interfaces/srv/GetSceneGraph` | Synchronous query of the latest graph, optional `require_planning_usable=true`; returns typed graph + JSON, freshness/version/generation, and planning usability. |
+| `/scene/markers` | `visualization_msgs/msg/MarkerArray` | Reliable, volatile; colored 3D boxes for semantic objects, unknown obstacles, and visual regions with text labels, plus line markers for asserted/uncertain spatial relations (bounded counts); reset publishes `DELETEALL`. |
+| `/scene/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | Reliable; status `scene_node` with `scene_version`, `reset_generation`, `planning_usable`, `scene_freshness`, `processing_status`, `scene_quality`, counts, failure code, stage timings, last update latency, observation ages, transform provenance, tracker/TF stats, active update id, and process RSS when available. |
+
+**Freshness policy and planning usability:** `CURRENT` applies within 5 s
+simulation/wall age. CPU-only perception inference can exceed that window while
+the arm is held; if reset generation, robot joint positions
+(`max_robot_joint_drift_rad` = 0.02 rad) and camera transform drift
+(translation ≤ 0.01 m, rotation ≤ 0.01 rad) stayed unchanged during inference,
+the graph is labeled `STABLE_AGED` and remains planning-usable up to configured
+planning-age limits (600 s simulation / 900 s wall), with explicit warnings that
+unattended object motion cannot be excluded from a single view. Reset generation
+changes, robot/camera motion, stale observations, or missing TF/joint samples
+make the graph non-planning-usable with structured failure codes.
+
+**Collision payload:** `UpdateScene.collision_scene_json` contains the
+`embodied_scene_collision_scene_v1` schema with `scene_id`, `scene_version`,
+`reset_generation`, `observation_id`, `scene_freshness`, `source_mode`,
+`replace=true`, and typed `objects[]` compatible with `/motion/update_planning_scene`
+(`perception_estimate` provenance, padding/uncertainty, container decomposition
+metadata, and unknown-obstacle conservative OBB metadata). The motion service
+rejects payloads marked `source_mode="offline_artifact_replay"`. Planning
+requests continue to enforce `expected_scene_version` and return
+`SCENE_CHANGED` when the planning-scene version changes.
+
+**Launch:** `scene.launch.py` launches `sim_node`, `perception_node`,
+`scene_node`, and optionally `safety_monitor_node`/`motion_service_node`
+(`include_motion`, `include_scene`, `rviz`). Arguments: `scenario`, `seed`,
+`headless`, `viewer`, `eval_mode` (default `false`), `rtf`, `camera_rate`,
+`camera_width`, `camera_height`, `config_dir`, `perception_config`,
+`scene_config`, `model_root`, `resource_profile`, `debug_image`,
+`perception_timeout`, `scene_timeout`, `observation_wait_timeout`,
+`include_motion`, `include_scene`, and `rviz`. With `eval_mode=false` the
+privileged `/sim_eval/get_ground_truth` service is absent.
+
 ### `motion.launch.py`
 
 `ros2 launch embodied_bringup motion.launch.py` launches `sim_node`,
@@ -335,15 +379,14 @@ existing arguments and adds `config_dir` for explicit configuration roots.
 
 ### Planned nodes and interfaces
 
-Planned nodes: `scene_node` (`embodied_scene`), `skill_server_node`
-(`embodied_skills`), `task_planner_node` (`embodied_task_planning`),
-`executive_node` (`embodied_executive`), `eval_node` (`embodied_eval`).
+Planned nodes: `skill_server_node` (`embodied_skills`),
+`task_planner_node` (`embodied_task_planning`), `executive_node`
+(`embodied_executive`), and `eval_node` (`embodied_eval`).
 
-Planned topics/actions/services not listed above include `/scene/graph`,
-`/scene/markers`, `/scene/get_graph`, `/scene/update`, `/skills/execute`,
+Planned topics/actions/services not listed above include `/skills/execute`,
 `/planner/plan_task`, `/executive/execute_instruction`, `/executive/status`,
-and `/bt/snapshot`. Scene-graph objects and perception-derived object frames
-belong to later implementation; they must never be populated from privileged
+and `/bt/snapshot`. Scene graphs and perception-derived object geometry are
+implemented in `scene_node` and must never be populated from privileged
 simulator ground truth in autonomous paths.
 
 ## 4. Coordinate and sensor conventions
@@ -365,5 +408,11 @@ simulator ground truth in autonomous paths.
   `+y` left, `+z` up), or alias `robot_base`. Planning results reference the
   same static table geometry as the simulation and explicitly supplied
   collision objects in supported frames; no movable-object TF frames are used.
+- **Scene frames:** scene graph poses/geometry are expressed in `world`
+  (`frame_id`); D9 spatial relations are computed in `panda_link0`
+  (robot-base frame, +x forward/away, +y left, +z up; "in front of" = closer to
+  robot). Unknown obstacles and partial/occluded geometry carry explicit
+  uncertainty and conservative collision padding; no movable-object TF frames
+  are published.
 - **Inference outputs:** JSON schema-validated by Pydantic; no executable code,
   shell commands, raw actuator commands, or joint trajectories from the LLM.

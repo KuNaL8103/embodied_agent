@@ -2,6 +2,132 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — RGB-D 3D scene understanding and spatial reasoning
+
+### Added
+
+- **`embodied_scene` calibrated RGB-D pipeline:** direct NumPy back-projection
+  from synchronized RGB-D/CameraInfo (`32FC1` metric depth aligned with RGB,
+  optical-frame convention), mask-eroded instance point-cloud extraction with
+  depth-discontinuity/flying-pixel rejection, radial outlier filtering, bounded
+  voxel downsampling, and 3D connected-component clustering. Deterministic
+  depth-derived table/support plane estimation with RANSAC, static table prior
+  consistency checks, and structured plane failure statuses (no silent prior
+  substitution unless configured).
+- **Object localization, geometry, and semantic consistency:** single-view
+  geometry for boxes/blocks/containers/trays/cups/cylinders/spheres/capsules/
+  irregular objects, support-z alignment, hollow-interior bottom/wall/rim
+  estimation, explicit position/dimension uncertainty, quality and
+  partial-observation flags, symmetry-aware yaw observability, cross-label
+  duplicate merging with nested container/object preservation, geometric
+  consistency rejection of implausible detections, and depth-derived unlabeled
+  `unknown_obstacle` discovery with robot exclusion from timestamp-correct link
+  TF poses and conservative occlusion/uncertainty padding.
+- **Persistent tracking and scene graph:** lightweight timestamp-aware 3D
+  multi-object tracker with Hungarian association, label/color/dimension gates,
+  monotonic persistent IDs, `TENTATIVE`/`CONFIRMED`/`OCCLUDED`/`LOST`/`STALE`
+  lifecycle, duplicate merging, reset-generation invalidation without ID reuse,
+  out-of-order rejection, uncertainty growth, and damped visibility shifts;
+  Pydantic schema-validated scene graph (`SceneGraphModel`) with finite-pose/
+  relation-endpoint validation, compact planner/LLM view, warnings,
+  abstentions, and known limitations.
+- **Deterministic D9 spatial reasoning:** robot-base-frame (`panda_link0`, +x
+  forward/away, +y left, +z up; in front of = closer to robot) `left_of`/
+  `right_of`, `in_front_of`/`behind`, `near`, `inside`, `on_top_of`,
+  `supported_by`, `larger_than`/`smaller_than`, and `obstructing` relations with
+  separation/deadbands, evidence JSON, confidence, and asserted/uncertain/unknown
+  status; unknown obstacles participate in obstruction checks.
+- **Collision-scene conversion:** scene graphs convert to motion
+  `CollisionObject` payloads with explicit geometry source/uncertainty/padding,
+  hollow container decomposition into bottom + four walls (cup bottom cylinder
+  + 12 wall boxes), conservative OBBs for unknown obstacles, and rejection of
+  stale/reset/version-mismatched graphs; offline artifact-replay payloads are
+  labeled `offline_artifact_replay` and rejected by `/motion/update_planning_scene`
+  as authoritative live planning scenes.
+- **ROS 2 scene integration:** `scene_node` with `/scene/update` (`UpdateScene`),
+  `/scene/graph`, `/scene/get_graph` (`GetSceneGraph`), `/scene/markers`
+  (`MarkerArray` boxes/labels/relation lines), and `/scene/diagnostics`; exact
+  observation-id perception requests, timestamp-correct TF/joint context,
+  single-active update, cancellation/timeout, reset invalidation, post-inference
+  `CURRENT`/`STABLE_AGED` planning freshness policy, and no privileged services
+  in `eval_mode=false`. Extended `ObjectNode.msg`, `SpatialRelation.msg`,
+  `SceneGraph.msg`, `GetSceneGraph.srv`, and `UpdateScene.action` with structured
+  graph/collision/planner-view outputs; added `scene.launch.py` and
+  `config/scene.yaml` validation.
+- **Independent evaluator metrics and validation tooling:** `embodied_eval`
+  scene localization/geometry/relation/unknown-obstacle metrics derived from
+  privileged ground truth only in evaluator code; frozen calibration/final
+  manifests and config hashes; resumable offline recorded-observation runner
+  with provenance verification against settled simulator state; resumable live
+  ROS scene→motion runner with bounded batches, attempt preservation, safety
+  recovery recording, and resource telemetry; deterministic synthetic tracking
+  fixtures; isolated offline perception-derived planning study; public
+  demonstration generator; static/runtime scene privileged-boundary checks.
+
+### Validated
+
+- **Calibration (3 compatible genuine observations):** 3/3 scenes, 8/8
+  visible GT matched, XY median 4.00 mm (target ≤10 mm), mean 3.21 mm, p95
+  5.08 mm, max 5.12 mm; height error median 0.017 mm; support accuracy 100%.
+- **Final 40-scene offline evaluation (frozen development seeds, independent
+  evaluator GT, provenance-verified recorded RGB-D):** 40/40 scenes success;
+  219/238 visible physical GT matched (92.0%; visible recall 94.8%, partial
+  69.2%); XY error mean 3.51 mm, median **4.04 mm**, p95 6.48 mm, max 31.82 mm
+  (three >20 mm outliers investigated: capsule mislabeled as cylinder, narrow
+  merged/partially occluded cube footprints); height error median 0.030 mm;
+  long/short dimension error median 4.69/6.00 mm; footprint IoU mean 0.796;
+  87 yaw-observable median 1.25e-6 rad, p95 0.204 rad; spatial conditional
+  accuracy 97.23% (3726/3832), precision 96.53%, 0 contradictory relations;
+  20 unknown obstacle nodes, 0 false unknown, 19/19 unmatched visible GT
+  covered (XY median 2.99 mm), 10/10 obstacle-category GT collision-covered;
+  downstream pipeline mean 0.887 s (median 0.744, p95 1.553), process RSS mean
+  755 MiB (max 782 MiB).
+- **Live ROS validation (20 fresh development scenes, real pinned models,
+  `eval_mode=false`, bounded batches):** 20/20 perception → scene graph →
+  planning-scene update → OMPL RRT-Connect → `FollowJointTrajectory`
+  executions successful with zero unintended contacts, `NOMINAL` safety,
+  20/20 stale-version and post-update obsolete-plan `SCENE_CHANGED` rejections,
+  and runtime absence of privileged interfaces; all `STABLE_AGED` planning-
+  usable with warnings; scene update wall mean 94.24 s (median 84.73, p95
+  161.02, max 195.30), downstream mean 5.32 s, planning mean 5.12 s, execution
+  mean 0.788 s; min sampled clearance 23.1 mm; process-tree peak RSS 4103.95
+  MiB. Independent monitor wall-stale e-stops under host CPU contention caused
+  11 explicit reset recoveries across 9/20 cases (all recorded); 27 attempt
+  files including 6 earlier failed attempts were preserved.
+- **Tracking and planning studies:** synthetic 10/10 scenarios passed (0
+  duplicates/ID switches, occlusion/reappearance, reset new ID, lifecycle,
+  out-of-order rejection, damped surface shift); genuine live 3-update
+  sequence succeeded with persistent ID stability 1.0, 0 duplicate tracks,
+  ≤0.026 mm drift and 13.4 ms in-flight e-stop check; offline perceived-scene
+  motion study showed direct `INVALID_PATH` vs RRT-Connect success for semantic
+  container decomposition (seed 1011) and unknown obstacles (seed 1018), and
+  rejected stale/replay/version-mismatched inputs.
+- **Tests and media:** 30 scene-focused tests (25 unit/evaluator + 5
+  architecture), total suites 299 unit, 28 architecture, 12 non-render sim, 29
+  non-render integration, 8 render, 2 real-model tests; Ruff clean; 10-package
+  colcon build and 22 colcon tests passed; five genuine scene figures 63–315
+  KB generated from saved evidence.
+
+### Known limitations
+
+- Single-view RGB-D cannot observe fully occluded objects or prove free space
+  behind visible surfaces; back faces and dimensions are approximate and carry
+  explicit uncertainty; yaw is unobservable for rotationally symmetric objects
+  and modulo symmetry for cubes/boxes.
+- CPU-only perception inference takes tens of seconds per update; the scene
+  node labels unchanged-generation graphs as `STABLE_AGED` with warnings rather
+  than pretending they are `CURRENT`. On a heavily loaded CPU-only host, model
+  inference can starve wall-clock ROS streams enough that the independent safety
+  monitor latches an e-stop; validation records every trip and performs an
+  explicit safety reset before motion.
+- Semantic misses can appear as depth-derived unknown obstacles; those are
+  conservatively padded and unlabeled. Visually identical exchanged objects
+  cannot be reliably re-identified from single-view association; hidden
+  geometry/occlusion is not recovered.
+- Scene-understanding validation uses frozen development seeds and recorded or
+  live development observations; held-out benchmark seeds 9001–9100 remain
+  untouched and full-system benchmark results remain **NOT RUN**.
+
 ## [Unreleased] — Open-vocabulary visual perception
 
 ### Added
@@ -101,15 +227,17 @@ All notable changes to `embodied_agent` are documented in this file.
   55.7 s, max 119.7 s) and worker memory is ~2 GiB; GPU profiles unverified.
 - Detection precision remains modest (54.3%); irregular composite/static
   obstacle categories were not recalled, orange and partially occluded objects
-  are weaker, and masks are 2D box-prompted outputs without 3D geometry.
+  are weaker, and masks are 2D box-prompted outputs; 3D geometry is estimated
+  separately from calibrated depth with explicit uncertainty.
 - Best-effort RGB-D topics occasionally require evaluator observation-capture
   retries (10/40 final scenes used 1–3 retries; 12 earlier runner attempts are
   preserved as failures under `artifacts/perception/final/ros/attempts/`).
 - CPU thermal telemetry is unavailable in WSL2; bounded batches were run with
   external host monitoring; simulation safety is not hardware certification.
-- Scene understanding, manipulation skills, local LLM planning, behavior-tree
-  executive, and full-system benchmark runner remain not implemented; all
-  full-system benchmark results remain **NOT RUN**.
+- At this milestone, scene understanding, manipulation skills, local LLM
+  planning, behavior-tree executive, and full-system benchmark runner were not
+  yet implemented; RGB-D scene understanding is implemented in a subsequent
+  release. All full-system benchmark results remain **NOT RUN**.
 
 ## [Unreleased] — Kinematics, collision-aware motion planning, and safety supervision
 
@@ -249,9 +377,10 @@ All notable changes to `embodied_agent` are documented in this file.
 
 - Motion validation uses explicit controlled obstacle/carry fixtures and frozen
   development seeds, not perception-derived scenes or full-system benchmarks.
-  Perception, scene graph, grasp selection, LLM planner, executive, and full
-  benchmark runner remain planned; all full-system benchmark results remain
-  **NOT RUN**.
+  At this milestone, perception, scene graph, grasp selection, LLM planner,
+  executive, and full benchmark runner were planned (perception and scene
+  understanding were added in subsequent releases); all full-system benchmark
+  results remain **NOT RUN**.
 - Collision checking is discretized (~0.02 rad path resolution; ~0.015 rad
   OMPL internal validity) and resolution-dependent, not a continuous-collision
   proof; configured margins are not a universal guarantee for tracking error or
@@ -358,8 +487,10 @@ All notable changes to `embodied_agent` are documented in this file.
 
 ### Known limitations
 
-- Autonomous perception, scene graph, planning, skills, LLM planner, executive,
-  and benchmark runner nodes remain planned; no benchmark episodes executed.
+- At this milestone, autonomous perception, scene graph, planning, skills, LLM
+  planner, executive, and benchmark runner nodes were planned (perception,
+  motion planning, and scene understanding were added in subsequent releases);
+  no benchmark episodes executed.
 - CPU-only software EGL rendering limits sustained 640×480 RGB-D camera
   throughput to roughly 5–6 Hz upper bound; default conservative rate is 1 Hz
   (2 Hz verified at 320×240). Rendering increases CPU usage; control jitter

@@ -2,9 +2,10 @@
 
 This document defines the architecture baseline, its non-negotiable constraints,
 the implemented simulation/ROS 2 integration, the implemented event-driven
-open-vocabulary perception subsystem, and the implemented kinematics/collision-
-aware motion-planning and safety-supervision subsystem. The broader autonomous
-stack (scene graph, manipulation skills, local LLM planning, behavior-tree
+open-vocabulary perception subsystem, the implemented RGB-D 3D scene-
+understanding and spatial-reasoning subsystem, and the implemented kinematics/
+collision-aware motion-planning and safety-supervision subsystem. The broader
+autonomous stack (manipulation skills, local LLM planning, behavior-tree
 executive, full benchmark runner) is planned and not yet implemented.
 
 ## 1. System context
@@ -19,7 +20,7 @@ flowchart TB
     V --> BT[Behavior-tree executive]
     BT --> SK[Reusable manipulation skills]
     BT --> PER[Event-driven perception\nGrounding DINO + SAM 2.1]
-    PER --> SC[3D scene graph\nRGB-D Open3D + tracking]
+    PER --> SC[RGB-D scene understanding + tracking\nscene_node implemented]
     SC --> BT
     SC --> PL[Motion planning\nMink IK + isolated scene + OMPL + TOPPRA]
     PL --> EXEC[Trajectory executor + independent safety monitor]
@@ -32,14 +33,17 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (perception and motion implemented; remaining autonomy planned)
+## 2. End-to-end pipeline (perception, scene understanding, and motion implemented; remaining autonomy planned)
 
-The target autonomy pipeline is shown below; scene understanding, skills, LLM
-planning, executive, and full benchmark runner remain planned. Perception
-(pinned Grounding DINO Tiny + SAM 2.1 Hiera Tiny in an isolated worker process)
-and the motion-planning/runtime portion (Mink IK, isolated planning scene,
-OMPL, TOPPRA, trajectory validation/execution, and safety monitor) are
-implemented and available as ROS-independent libraries and ROS nodes/services:
+The target autonomy pipeline is shown below; manipulation skills, LLM planning,
+executive, and full benchmark runner remain planned. Perception (pinned
+Grounding DINO Tiny + SAM 2.1 Hiera Tiny in an isolated worker process), RGB-D
+scene understanding (metric reconstruction, localization/geometry, tracking,
+spatial relations, validated scene graph, depth-derived unknown obstacles, and
+collision-payload conversion), and the motion-planning/runtime portion (Mink IK,
+isolated planning scene, OMPL, TOPPRA, trajectory validation/execution, and
+safety monitor) are implemented and available as ROS-independent libraries and
+ROS nodes/services:
 
 ```text
 Natural-language instruction
@@ -76,8 +80,11 @@ flowchart TB
     SIM[sim_node\nsingle live actuator owner] -->|/clock| ALL[use_sim_time consumers]
     SIM -->|/joint_states| ALL
     SIM -->|/tf, /tf_static| ALL
-    SIM -->|/camera/color/*, /camera/depth/*| PER[perception_node
-implemented]
+    SIM -->|/camera/color/*, /camera/depth/*| PER[perception_node\nimplemented]
+    PER -->|/perception/detect action| SCENE[scene_node\nimplemented]
+    SCENE -->|/scene/graph, /scene/markers, /scene/get_graph| CLIENT
+    SCENE -->|UpdateScene collision_scene_json| CLIENT
+    SIM -->|/diagnostics, /joint_states, /tf| SCENE
     SIM -->|/diagnostics| MON[safety_monitor_node\nimplemented]
     SIM -->|/safety/status| ALL
     CLIENT[TrajectoryExecutor / motion_service clients] -->|FollowJointTrajectory, reset, estop| SIM
@@ -98,7 +105,7 @@ Node implementation status:
 | `safety_monitor_node` | **Implemented and verified** (`embodied_motion`); separate process observing legitimate ROS interfaces |
 | `motion_service_node` | **Implemented and verified** (`embodied_motion`); thin ROS wrapper over ROS-independent motion library |
 | `perception_node` | **Implemented and verified** (`embodied_perception`); event-driven action, isolated inference worker process |
-| `scene_node` | Planned (`embodied_scene` scaffold) |
+| `scene_node` | **Implemented and verified** (`embodied_scene`); event-driven `/scene/update`, graph markers/query, freshness/reset checks, collision payload |
 | `skill_server_node` | Planned (`embodied_skills` scaffold) |
 | `task_planner_node` | Planned (`embodied_task_planning` scaffold) |
 | `executive_node` | Planned (`embodied_executive` scaffold) |
@@ -145,6 +152,49 @@ evaluator masks, never inside autonomous perception. Best-effort camera topics
 can occasionally require an evaluator-side capture retry before the node
 commits a synchronized bundle; the node deterministically rejects missing or
 stale observations rather than substituting another frame.
+
+### `embodied_scene` subsystem
+
+`embodied_scene` is a ROS-independent calibrated RGB-D scene-understanding
+library with a thin ROS 2 node. It consumes only camera-derived RGB-D
+observations, `CameraInfo`, timestamp-correct TF transforms, legitimate robot
+joint state, and open-vocabulary perception results from `/perception/detect`.
+It never imports `embodied_sim.privileged` or `embodied_eval`, never references
+`/sim_eval` or ground-truth state, and never writes actuators or live simulator
+state.
+
+| Module | Responsibility |
+| --- | --- |
+| `configuration.py` | Loads/validates `config/scene.yaml`: output/robot-base frames and D9 spatial convention, freshness/planning-age limits, RGB-D/point-cloud/table/geometry settings, semantic consistency, obstacle discovery/robot exclusion, tracking, relation thresholds, collision padding, node parameters, and canonical config hash |
+| `geometry.py` | Direct NumPy calibrated back-projection (`X=(u-cx)z/fx`, optical frame), mask-eroded instance point extraction, depth-discontinuity/flying-pixel rejection, radial outlier filtering, bounded voxel downsampling, 3D connected-component clustering, minimum-area rectangle, circle/sphere fitting, yaw canonicalization/symmetry helpers, and oriented 3D box geometry |
+| `support.py` | Deterministic depth-derived RANSAC table/support plane estimation in a bounded ROI, static table prior used only as a consistency check/bounded ROI (no silent fallback unless configured), normal/height/residual/confidence validation and structured failure statuses |
+| `objects.py` | Single-view geometry estimation (box, cylinder, sphere, elongated/capsule, irregular/container/tray/cup, unknown obstacle), support-z alignment, hollow container interior bottom/wall/rim estimation, quality/uncertainty bounds, partial-observation flags, and yaw observability/symmetry periods |
+| `obstacles.py` | Depth-residual unknown obstacle discovery after semantic-mask removal and robot exclusion built from timestamp-correct link TF poses; clustering, conservative OBB fitting, explicit occlusion/uncertainty padding, and unlabeled depth-derived node metadata |
+| `tracking.py` | Hungarian association using 3D distance, uncertainty gates, label/color/dimension compatibility, and footprint overlap; persistent monotonic scene IDs; `TENTATIVE`/`CONFIRMED`/`OCCLUDED`/`LOST`/`STALE` lifecycle; duplicate merging; reset-generation invalidation without ID reuse; damped visibility shifts vs confirmed motion; uncertainty growth; out-of-order rejection |
+| `relations.py` | Deterministic D9 robot-base spatial reasoning: `left_of`/`right_of`, `in_front_of`/`behind`, `near`, `inside`, `on_top_of`, `supported_by`, `larger_than`/`smaller_than`, and `obstructing` with separation/deadband thresholds, evidence JSON, status (`ASSERTED`/`UNCERTAIN`/`UNKNOWN`), and confidence; unknown obstacles participate in obstruction checks |
+| `graph.py` | Pydantic schema-validated `SceneGraphModel` and compact planner/LLM view: finite poses/dimensions, unique object IDs, validated relation endpoints, node kinds (`semantic_object`, `unknown_obstacle`, `visual_region`), metadata/freshness/planning-usability, known limitations and abstentions |
+| `pipeline.py` | Orchestrates mask decode, point clouds, table/object geometry, cross-label semantic consistency and nested container preservation, support resolution, unknown obstacle discovery, tracking updates, spatial relations, validation, serialization, stage timings, and explicit `source_mode` labeling |
+| `collision.py` | Converts planning-usable scene graphs into motion `CollisionObject` payloads with uncertainty/occlusion padding; decomposes hollow containers into bottom + four walls and cups into bottom cylinder + wall boxes; uses conservative OBBs for unknown obstacles; rejects stale/reset/version-mismatched graphs and offline replay payloads by default |
+| `ros_conversions.py` / `ros_transforms.py` | Typed ROS graph/relation messages, JSON conversion, visualization markers, direct Image/CameraInfo parsing, timestamp-indexed TF store, and transform/rotation drift checks without object TF frames |
+| `scene_node.py` | ROS 2 `/scene/update` action, `/scene/graph`, `/scene/get_graph`, `/scene/markers`, `/scene/diagnostics`; synchronized camera buffer, exact observation-id perception request, observation-time joint/TF context, single active update, cancellation/timeout, post-inference freshness/stability assessment, reset invalidation, marker rendering, and runtime no-privileged-interface behavior |
+
+**Scene freshness and planning usability:** a graph is `CURRENT` when captured
+within the short observation window. Because CPU-only perception inference takes
+tens of seconds, a captured graph remains usable as `STABLE_AGED` (up to the
+configured planning-age limit) only when the reset generation is unchanged,
+robot joint drift remains below `max_robot_joint_drift_rad`, and camera
+translation/rotation drift remains below configured limits; otherwise the node
+returns `ROBOT_MOVED_DURING_INFERENCE`, `CAMERA_MOVED`, `STALE_OBSERVATION`,
+`RESET_INVALIDATED`, or `TF_UNAVAILABLE`. `STABLE_AGED` is explicitly labeled as
+single-view evidence that cannot exclude unattended object motion.
+
+**Unknown obstacles and collision conversion:** visible depth occupancy not
+explained by semantic instance masks or the robot becomes `unknown_obstacle`
+nodes without invented labels. Their collision geometry is a conservative OBB
+with explicit occlusion/uncertainty padding. Offline artifact-replay graphs are
+labeled `source_mode="offline_artifact_replay"`; the motion service rejects
+that source mode as authoritative live planning input, and offline planning
+studies must opt in explicitly when constructing an isolated planning scene.
 
 ### `embodied_motion` subsystem
 
@@ -358,12 +408,12 @@ required. It publishes its own `/safety/monitor_status` and
 | `embodied_sim` | `ament_python` | MuJoCo world, scenario generation, robot model, camera/TF, controllers, safety/contact monitoring, ROS 2 `sim_node`, privileged provider | **Implemented & verified** |
 | `embodied_motion` | `ament_python` | Kinematics, Mink IK, isolated planning scene, collision checks, OMPL/direct planning, TOPPRA timing, validation/execution client, independent safety monitor, motion ROS services | **Implemented & verified** |
 | `embodied_perception` | `ament_python` | Grounding DINO/SAM 2.1 integration, isolated inference worker, observation buffer, query/postprocessing/color/region logic, detection/segmentation outputs, ROS perception node | **Implemented & verified** |
-| `embodied_scene` | `ament_python` | RGB-D reconstruction, 3D localization, tracking, geometric estimation, spatial relations, structured scene graphs | Scaffold |
+| `embodied_scene` | `ament_python` | Calibrated RGB-D reconstruction, 3D localization/geometry, semantic consistency, depth-derived unknown obstacles, tracking, deterministic spatial relations, validated scene graphs, markers, collision conversion, ROS scene node | **Implemented & verified** |
 | `embodied_skills` | `ament_python` | Geometric grasp synthesis and reusable manipulation skills | Scaffold |
 | `embodied_task_planning` | `ament_python` | Local LLM client, structured schemas, referring-expression handling, deterministic validation, plan repair | Scaffold |
 | `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
-| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, future full runner | **Utilities + perception metrics implemented** |
+| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
+| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, future full runner | **Utilities + perception/scene metrics implemented** |
 
 ## 5. Architectural decisions
 
@@ -407,8 +457,8 @@ required. It publishes its own `/safety/monitor_status` and
 
 - **Decision:** Collision-aware motion planning operates on an isolated MuJoCo
   planning model constructed from known static geometry, explicit estimated
-  object geometry/poses (future perception-derived inputs), and legitimate robot
-  state. Planning never mutates live simulation. Carried-object attachment may
+  object geometry/poses (including perception-derived collision payloads), and
+  legitimate robot state. Planning never mutates live simulation. Carried-object attachment may
   occur only in the isolated planning model for collision checking.
 - **Status:** Implemented in `embodied_motion.planning_scene`: each `PlanningScene`
   owns an isolated `MjModel`/`MjData` built from the known Panda XML, known
@@ -417,10 +467,16 @@ required. It publishes its own `/safety/monitor_status` and
   Snapshot/version checks reject stale planning/execution; carried attachment is
   isolated only. Tests verify planning/IK do not mutate live `SimWorld` state.
   Live simulation has no object-robot weld or attachment constraints.
-- **Limitations:** Planning scenes currently use explicit controlled-fixture or
-  applied inputs; perception-driven scene population is a later milestone.
-  Collision checking is discretized and resolution-dependent, not a continuous
-  proof, and clearance margins are not a universal guarantee.
+  Perception-derived scene graphs convert to explicit motion collision payloads
+  (semantic objects, decomposed hollow containers, and conservative unknown-
+  obstacle OBBs) with provenance and padding; live ROS validation demonstrated
+  scene → planning-scene update → collision-aware plan → execution. Offline
+  artifact-replay payloads are rejected as authoritative live planning scenes.
+- **Limitations:** Planning scenes consume explicit collision payloads rather
+  than automatically subscribing to scene updates; single-view hidden geometry
+  and occlusion remain conservative estimates. Collision checking is discretized
+  and resolution-dependent, not a continuous proof, and clearance margins are
+  not a universal guarantee.
 
 ### D5 — Reusable manipulation skills
 
@@ -452,8 +508,13 @@ required. It publishes its own `/safety/monitor_status` and
   physics-validation/transport fixtures are isolated and use privileged state
   or test-only IK by design where disclosed. `embodied_perception` has static
   boundary checks and no privileged imports or `/sim_eval` clients; its
-  runtime ROS graph is verified absent of privileged interfaces. Evaluator-only
-  instance masks are exposed only when `sim_node` starts with `eval_mode=true`.
+  runtime ROS graph is verified absent of privileged interfaces. `embodied_scene`
+  has static AST boundary tests and runtime `eval_mode=false` ROS graph checks;
+  scene graphs are built only from camera-derived observations, TF/joint state,
+  and perception results. `embodied_eval.scene_metrics` lives only in the
+  evaluator package and computes independent metrics from privileged ground
+  truth. Evaluator-only instance masks are exposed only when `sim_node` starts
+  with `eval_mode=true`.
 - **Limitation:** Architectural boundary, not a complete security sandbox.
 
 ### D8 — Reactive behavior-tree execution
@@ -469,20 +530,24 @@ required. It publishes its own `/safety/monitor_status` and
 - **Decision:** Robot-base frame `panda_link0`: `+x` forward/away from robot,
   `+y` left, `+z` up; left/right = ±y; "in front of" = closer to the robot;
   "behind" = farther. Stored in `config/robot.yaml`.
-- **Status:** Convention validated by config tests; camera/robot frames are
-  published consistently in TF.
+- **Status:** Implemented in `embodied_scene.relations` using the robot-base
+  frame transform, with deterministic separation/deadband thresholds, evidence
+  output, and independent evaluator ground-truth relation checks; also validated
+  by config tests and consistent TF frames.
 
 ### D10 — RGB-D convention
 
 - **Decision:** Depth `32FC1` in meters, aligned with RGB; document intrinsics,
   optical frame, extrinsics, depth semantics, invalid depth, optional
   noise/dropout. Prefer direct `sensor_msgs/Image` ↔ NumPy conversion.
-- **Status:** Implemented and calibrated. MuJoCo depth is already metric z-depth
-  along the camera viewing axis (no second nonlinear conversion). Invalid,
-  non-positive, and out-of-range/background pixels are 0.0; noise/dropout default
-  to disabled. Camera intrinsics use `fx=fy=0.5*H/tan(fovy/2)`,
-  `cx=(W-1)/2`, `cy=(H-1)/2` for pixel-center convention. Optical frame is
-  `camera_color_optical_frame` (`z` forward, `x` right, `y` down).
+- **Status:** Implemented, calibrated, and consumed by `embodied_scene` direct
+  NumPy back-projection and instance point-cloud extraction. MuJoCo depth is
+  already metric z-depth along the camera viewing axis (no second nonlinear
+  conversion). Invalid, non-positive, and out-of-range/background pixels are
+  0.0; noise/dropout default to disabled. Camera intrinsics use
+  `fx=fy=0.5*H/tan(fovy/2)`, `cx=(W-1)/2`, `cy=(H-1)/2` for pixel-center
+  convention. Optical frame is `camera_color_optical_frame` (`z` forward,
+  `x` right, `y` down).
 - **Limitation:** Software EGL rendering on the CPU-only host limits sustained
   rates to roughly 1–2 Hz depending on resolution.
 
@@ -511,7 +576,8 @@ required. It publishes its own `/safety/monitor_status` and
   `diagnostic_msgs`, `rosgraph_msgs`, `geometry_msgs`, `std_msgs`,
   `builtin_interfaces`). `embodied_motion` directly integrates Mink 1.4.0,
   OMPL 2.0.3 (`RRTConnect`), MuJoCo distance queries, and TOPPRA 0.6.11
-  (`ParametrizeConstAccel`).
+  (`ParametrizeConstAccel`). `embodied_scene` uses direct NumPy geometry and
+  Pydantic graph validation without adding new heavy robotics middleware.
 
 ## 6. Verified compatibility findings and limitations
 
@@ -651,7 +717,7 @@ cancellation, and e-stop for skill/executive use.
 
 | Area | Proposed | Implemented & verified |
 | --- | --- | --- |
-| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_motion` / `embodied_bringup` / `embodied_eval` functional |
+| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_bringup` / `embodied_eval` functional |
 | Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, RGB-D, actions/services |
 | Cameras | Calibrated RGB-D | 640×480 calibrated EGL rendering, `rgb8`/`32FC1` ROS topics, ≤1.504 mm back-projection error |
 | Control | Joint trajectory + gripper actions | Feedback Hermite/smoothstep arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop, validation/execution client |
@@ -661,6 +727,7 @@ cancellation, and e-stop for skill/executive use.
 | Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
 | Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client implemented; full evaluator/benchmark runner planned |
 | Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
-| Scene / skills / LLM / executive | Full autonomy | Planned; scene graph, manipulation skills, local LLM planner, and behavior-tree executive not implemented |
+| Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
+| Skills / LLM / executive | Remaining autonomy | Planned; manipulation skills, local LLM planner, and behavior-tree executive not implemented |
 | Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

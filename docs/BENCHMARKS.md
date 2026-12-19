@@ -131,13 +131,13 @@ are documented in [TESTING.md](TESTING.md) Section 5, with per-case evidence
 under gitignored `artifacts/motion_planning/`.
 
 These are component validations on controlled explicit fixtures, not
-autonomous task benchmark results: perception, scene understanding, LLM
-planning, skills, executive, and the full benchmark runner remain planned, and
-all benchmark profiles/metrics and full-system ablations above remain
-**NOT RUN**. The motion-planning success/latency metric definitions in Section
-4 will be applied to held-out perception-driven tasks only after those
-components exist; development-seed controlled results must not be reported as
-held-out benchmark performance.
+autonomous task benchmark results: LLM planning, skills, executive, and the full
+benchmark runner remain planned, and all benchmark profiles/metrics and
+full-system ablations above remain **NOT RUN**. The motion-planning
+success/latency metric definitions in Section 4 will be applied to held-out
+perception-driven tasks only after those components exist; development-seed
+controlled or recorded-observation results must not be reported as held-out
+benchmark performance.
 
 Independent evaluation tooling added alongside simulation includes canonical
 scenario/configuration/physical-state hashing, scenario/episode identities,
@@ -164,3 +164,54 @@ color conditional accuracy 97.3%; 0 final duplicates. Action wall latency mean
 RSS ~2.0 GiB. These are component measurements on development scenes, not
 full-system benchmark episodes; all benchmark profiles and ablations above
 remain **NOT RUN**.
+
+## 9. Scene-understanding component validation (not benchmark results)
+
+`embodied_scene` was validated on frozen development seeds using calibrated
+recorded RGB-D observations (explicitly labeled offline artifact replay for
+measurement) and live ROS perception-to-scene-to-motion runs with
+`eval_mode=false`. Independent evaluator metrics in `embodied_eval.scene_metrics`
+derive localization/geometry/relation/unknown-obstacle ground truth separately
+from privileged simulator state and never feed autonomous scene code. Offline
+recorded-observation graphs are rejected by the motion service as authoritative
+live planning scenes; live validation runs fresh real-model perception through
+`/scene/update`, updates the isolated planning scene, plans with OMPL
+RRT-Connect, executes through `FollowJointTrajectory`, and checks independent
+safety/contact diagnostics.
+
+Scene-understanding component validation on frozen development seeds (not
+benchmark results):
+
+- Calibration (3 compatible genuine observations): 3/3 success, 8/8 visible GT
+  matched; XY error median 4.00 mm (target ≤10 mm), mean 3.21 mm, p95 5.08 mm,
+  max 5.12 mm.
+- Final 40-scene offline evaluation (provenance-verified recorded RGB-D,
+  independent evaluator ground truth, frozen config/manifest hashes): 40/40
+  scenes success; 219/238 visible physical GT matched (92.0%; visible 94.8%,
+  partially occluded 69.2%); XY error mean 3.51 mm, median **4.04 mm**, p95
+  6.48 mm, max 31.82 mm (three >20 mm outliers investigated); height error
+  median 0.030 mm; dimension error median 4.69/6.00 mm; footprint IoU mean
+  0.796; support accuracy 100%; 87 yaw-observable median error 1.25e-6 rad;
+  spatial conditional accuracy 97.23% (3726/3832), precision 96.53%, 0
+  contradictory relations; 20 unknown obstacle nodes, 0 false unknown, 19/19
+  unmatched visible GT covered (100%), 10/10 obstacle-category GT
+  collision-covered; downstream pipeline mean 0.887 s (median 0.744, p95 1.553).
+- Live ROS validation (20 fresh development scenes, real pinned models,
+  `eval_mode=false`, fresh `/scene/update` → planning-scene update → OMPL
+  RRT-Connect → `FollowJointTrajectory`): 20/20 success, zero unintended
+  contacts, `NOMINAL` safety, 20/20 stale/post-update plan `SCENE_CHANGED`
+  rejections, runtime boundary clean; scene update mean 94.24 s (median 84.73,
+  p95 161.02, max 195.30), downstream mean 5.32 s, planning mean 5.12 s,
+  execution mean 0.788 s; process-tree peak RSS 4103.95 MiB; monitor wall-stale
+  e-stop recoveries recorded explicitly.
+- Tracking: synthetic 10/10 scenarios passed; genuine live 3-update sequence
+  3/3 update success, persistent ID stability 1.0, 0 duplicate tracks.
+- Offline perceived-scene planning study: semantic/container and unknown-obstacle
+  direct-vs-RRT cases verified; offline replay rejected as authoritative live
+  planning input.
+
+Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles and
+ablations remain **NOT RUN**.
+
+Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles and
+ablations remain **NOT RUN**.

@@ -1,9 +1,18 @@
+# Event-driven scene understanding update request.
 string reason
 bool force_refresh
 ---
 bool success
 SceneGraph graph
 string error_message
+
+# Extended scene-understanding result fields.
+string completion_status    # SUCCESS | FAILED | CANCELLED | STALE_OBSERVATION
+string failure_code
+string graph_json
+string collision_scene_json  # JSON payload compatible with /motion/update_planning_scene
+string metadata_json
+string llm_view_json
 ---
 string phase
-float32 progress
+float32 progress         # Qualitative phases are reported; progress is 0.0

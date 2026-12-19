@@ -2,8 +2,10 @@
 
 This roadmap describes the project's validated capabilities and planned
 technical features. Planned capabilities are not yet implemented; validated
-motion-planning studies use controlled explicit fixtures and are not
-perception-driven or full-system benchmark results.
+motion-planning studies use controlled explicit fixtures or explicitly labeled
+recorded-observation scene graphs, and live scene validation exercises
+development-seed perception-to-motion flows; none are full-system benchmark
+results.
 
 ## Status overview
 
@@ -14,7 +16,7 @@ perception-driven or full-system benchmark results.
 | RGB-D calibration, TF2 hierarchy, trajectory and gripper controllers, contact safety, evaluation boundary utilities | **Validated** |
 | Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
 | Event-driven open-vocabulary perception | **Validated** |
-| 3D scene understanding and spatial reasoning | Planned |
+| RGB-D 3D scene understanding and spatial reasoning | **Validated** |
 | Reusable geometric manipulation skills | Planned |
 | Local LLM symbolic planning and deterministic validation | Planned |
 | Reactive behavior-tree executive and autonomous recovery | Planned |
@@ -161,13 +163,62 @@ perception-driven or full-system benchmark results.
   These are perception component validations, not full-system benchmark
   results; all benchmark results remain **NOT RUN**.
 
+### RGB-D 3D scene understanding and spatial reasoning
+
+- `embodied_scene` implements a calibrated RGB-D pipeline: direct NumPy
+  back-projection, mask-eroded instance point clouds with depth-discontinuity/
+  outlier/voxel/clustering filtering, deterministic RANSAC table-support planes
+  with static-prior consistency checks, single-view object geometry (boxes,
+  containers/trays/cups with hollow-interior modeling, cylinders, spheres,
+  capsules, irregular objects), explicit uncertainty/quality/partial
+  observations, cross-label semantic consistency and nested container
+  preservation, and robot-excluded depth-residual discovery of unlabeled
+  `unknown_obstacle` OBBs with conservative padding.
+- Persistent multi-object tracking uses Hungarian association, monotonic IDs,
+  occlusion/confirmed/lost/stale lifecycle, duplicate merging, reset-generation
+  invalidation without reuse, and explicit non-claims for visually identical
+  exchanges. Deterministic robot-base (D9) spatial reasoning emits axis/near/
+  containment/support/size/obstruction relations with evidence JSON,
+  confidence, and asserted/uncertain/unknown status.
+- `scene_node` exposes `/scene/update`, `/scene/graph`, `/scene/get_graph`,
+  `/scene/markers`, and `/scene/diagnostics` with exact-observation perception
+  requests, timestamp-correct TF/joint context, single-active update,
+  cancellation/timeout, reset invalidation, `CURRENT`/`STABLE_AGED` planning
+  freshness, and no privileged interfaces in `eval_mode=false`. Scene graphs
+  convert to motion collision payloads (including container decomposition and
+  unknown-obstacle OBBs); offline artifact-replay payloads are rejected as
+  authoritative live planning input.
+- Frozen calibration/final manifests and configuration hashes, resumable
+  offline recorded-observation and live ROS scene-to-motion validation runners
+  with preserved attempts, independent evaluator geometry/spatial/unknown-
+  obstacle metrics, deterministic synthetic and genuine live tracking checks,
+  offline perception-derived planning study, tests/boundary checks, public
+  demonstrations, and documentation.
+
+Component validation (frozen development seeds, independent evaluator ground
+truth, CPU-only): calibration 3/3 scenes and 8/8 GT matched with median XY
+4.00 mm; final 40-scene offline reconstruction 40/40 success, 219/238 visible
+physical GT matched (92.0%; visible 94.8%, partial 69.2%), median XY **4.04 mm**
+(≤10 mm target), mean 3.51 mm, p95 6.48 mm (three >20 mm outliers investigated),
+height error median 0.030 mm, dimension error median 4.69/6.00 mm, footprint
+IoU mean 0.796, support accuracy 100%; 87 yaw-observable median error 1.25e-6
+rad; spatial conditional accuracy 97.23% with 0 contradictions; unknown
+obstacles 20 nodes/0 false unknown, 19/19 unmatched visible GT covered, 10/10
+obstacle-category GT collision-covered; offline pipeline mean 0.887 s. Live
+ROS validation on 20 fresh development scenes with real pinned models and
+`eval_mode=false` completed 20/20 perception → scene → planning → execution
+flows with **zero unintended contacts**, `NOMINAL` safety, 20/20 stale/obsolete
+plan `SCENE_CHANGED` rejections, and runtime no privileged interfaces; scene
+update mean 94.24 s dominated by CPU model inference, downstream pipeline mean
+5.32 s, planning mean 5.12 s, execution mean 0.788 s, process-tree peak RSS
+4103.95 MiB. Synthetic tracking 10/10 scenarios and genuine live 3-update
+sequence passed (ID stability 1.0, 0 duplicate tracks). Offline
+perception-derived direct-vs-RRT planning study verified semantic/container and
+unknown-obstacle collision effects. Five genuine public figures (63–315 KB)
+and tests/build evidence were added; all full-system benchmark results remain
+**NOT RUN**.
+
 ## Planned capabilities
-
-### 3D scene understanding and spatial reasoning
-
-- RGB-D reconstruction, object localization/tracking, spatial relation
-  inference using the robot-base convention, and structured scene graphs with
-  visualization markers derived from observations only.
 
 ### Reusable geometric manipulation skills
 

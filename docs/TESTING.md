@@ -1,12 +1,13 @@
 # Testing and Validation — embodied_agent
 
 The repository has verified simulation/ROS 2 integration, event-driven
-open-vocabulary visual perception, and the kinematics/collision-aware
-motion-planning and safety-supervision subsystem locally and in CPU-only CI.
-Scene understanding, manipulation skills, LLM planner, behavior-tree executive,
-and benchmark execution remain **not yet implemented**; all full-system
-benchmark results remain **NOT RUN**. Perception and motion-planning studies
-below are component validation on frozen development scenes/controlled explicit
+open-vocabulary visual perception, calibrated RGB-D 3D scene understanding and
+spatial reasoning, and the kinematics/collision-aware motion-planning and
+safety-supervision subsystem locally and in CPU-only CI. Manipulation skills,
+LLM planner, behavior-tree executive, and benchmark execution remain **not yet
+implemented**; all full-system benchmark results remain **NOT RUN**. Perception,
+scene-understanding, and motion-planning studies below are component validation
+on frozen development scenes/recorded or live observations/controlled explicit
 fixtures, not autonomous or benchmark results.
 
 ## 1. Test categories and pytest markers
@@ -15,9 +16,9 @@ Configured in `pyproject.toml` (`--strict-markers`):
 
 | Marker | Meaning | Current contents |
 | --- | --- | --- |
-| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, isolated-live-state checks, plus architecture-marked tests |
-| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references) |
-| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test |
+| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, scene geometry/point-cloud/table-plane/object-estimation/obstacle/tracking/spatial-relation/graph/collision-conversion tests, evaluator scene localization/geometry/relation/unknown-obstacle metrics, isolated-live-state checks, plus architecture-marked tests |
+| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references); `embodied_scene` isolation checks (no privileged/evaluator imports, no simulator runtime imports/actuator writes, no `/sim_eval` references) |
+| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test; scene ROS integration tests with synthetic calibrated observations/mock perception (update action/graph/markers/get_graph, freshness `CURRENT`/`STABLE_AGED`/robot-camera-motion rejection, reset invalidation/new IDs, missing TF/joint/observation/perception failures, cancellation/timeout/busy/callback responsiveness, invalid depth/table failure/unknown obstacles, runtime no-privileged-interface audit) |
 | `sim` | Headless simulation tests | Simulation core (model, stability, motion, gripper, safety, reset/replay, TF), physics-validation fixture smoke, RGB-D calibration (also `render`) |
 | `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety, motion safety responsiveness during active rendering; requires headless EGL |
 | `models` | Real pretrained-model inference | `tests/test_perception_real_models.py` (real pinned pipeline and real ROS action with local weights); foundation smoke `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07 |
@@ -91,6 +92,20 @@ python3 scripts/validation/motion_planning_validation.py summarize-execution --e
 python3 scripts/validation/motion_planning_validation.py carried
 python3 scripts/validation/motion_planning_validation.py safety
 python3 scripts/generate_motion_demos.py
+
+# Scene-understanding validation and demonstrations (artifacts/scene_understanding/)
+pytest -m unit tests/test_scene_*.py tests/test_eval_scene_metrics.py
+pytest -m integration tests/test_ros_scene_integration.py
+python3 scripts/validation/scene_validation.py manifest
+python3 scripts/validation/scene_validation.py freeze
+python3 scripts/validation/scene_validation.py evaluate-offline --split calibration
+python3 scripts/validation/scene_validation.py evaluate-offline --split final --max-scenes 4 --save-cloud-seeds 1014
+python3 scripts/validation/scene_validation.py summarize --split final
+python3 scripts/validation/scene_tracking_validation.py
+python3 scripts/validation/scene_motion_study.py
+python3 scripts/validation/scene_live_validation.py --max-cases 4
+python3 scripts/validation/scene_live_validation.py --tracking-sequence
+python3 scripts/generate_scene_demos.py
 ```
 
 `scripts/validate_grasp_physics.py` in ROS mode launches `sim_node` with
@@ -111,6 +126,24 @@ held-out autonomous benchmark seeds (9001–9100) are untouched. Failed earlier
 planning/execution attempts are preserved under
 `artifacts/motion_planning/results/attempts/` and
 `artifacts/motion_planning/execution/attempts/`.
+
+`scripts/validation/scene_validation.py` is the resumable offline scene runner:
+`manifest` builds frozen calibration/final scene manifests from genuine recorded
+perception artifacts (with provenance verified against settled simulator
+state), `freeze` records configuration/manifest hashes, `evaluate-offline`
+reconstructs graphs from recorded synchronized observations and independently
+evaluates localization/geometry/relations/unknown obstacles (preserving earlier
+attempts, optionally saving genuine point clouds), and `summarize` aggregates
+metrics. Recorded-observation graphs are explicitly labeled
+`source_mode="offline_artifact_replay"` and rejected as authoritative live
+planning scenes. `scene_live_validation.py` is the resumable bounded-batch live
+ROS runner (`--max-cases`, `--case-seeds`, `--retry-failed`, `--force`) that runs
+fresh real-model perception through `scene_node` and executes collision-aware
+motion on development seeds with `eval_mode=false`; `--tracking-sequence` runs
+three genuine consecutive live updates for persistent-ID tracking and safety
+concurrency. `scene_motion_study.py` performs isolated offline planning studies
+on genuine reconstructed graphs; `scene_tracking_validation.py` runs
+deterministic synthetic tracking fixtures.
 
 ## 3. Test tiers and CI coverage
 
@@ -142,9 +175,10 @@ libraries (`libegl1`, `libgl1`, `libx11-6`, `libudev1`, `libusb-1.0-0`) and the
 standard ROS 2 Jazzy simulation interface packages (`control_msgs`,
 `diagnostic_msgs`, `tf2_ros`, `tf2_msgs`) needed by `sim_node`. It runs pinned
 asset fetch **before** unit tests, `scripts/setup_env.sh`, lint/format, unit and
-architecture tests (including motion unit/isolation tests), `colcon build`,
-`colcon test`, `colcon test-result`, non-rendering integration tests (including
-motion ROS integration), headless non-rendering simulation tests, and
+architecture tests (including motion/perception/scene unit/isolation tests),
+`colcon build`, `colcon test`, `colcon test-result`, non-rendering integration
+tests (including motion ROS integration and scene ROS mock integration),
+headless non-rendering simulation tests, and
 lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote CI status for the
 current commit is verified on `main` before reporting completion.
 
@@ -154,17 +188,16 @@ current commit is verified on `main` before reporting completion.
 | --- | --- | --- |
 | `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **269 passed** (includes simulation, motion, perception unit/worker/config/model/metrics tests and architecture markers) |
-| `pytest -m architecture tests/architecture` | PASS | **23 passed** (privileged boundary fixtures/checks + runtime/actuator/import/fixture isolation + `embodied_motion` and `embodied_perception` isolation checks) |
+| `pytest -m unit tests` | PASS | **299 passed** (50 deselected; includes simulation, motion, perception and scene unit/worker/config/model/metrics tests and architecture markers) |
+| `pytest -m architecture tests/architecture` | PASS | **28 passed** (23 prior + 5 scene boundary/calibration-input isolation checks covering `embodied_motion`, `embodied_perception`, and `embodied_scene`) |
 | `pytest -m "sim and not render" tests` | PASS | **12 passed** |
-| `pytest -m render tests` | PASS individually / contention caveat | **8 tests passed individually or in low-load runs** (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering); combined selection runs under intermittent external host contention had timing-sensitive failures (camera publish rate 0.0–0.41 Hz; rendering-worker reset timeout), preserved in logs |
-| `pytest -m sim tests` | PASS for non-render / contention caveat | **12 non-render passed**; render subset passed individually/low-load; combined 17-test selection not obtained under host contention |
-| `pytest -m "integration and not render" tests` | PASS (non-model) + model caveat | **21 passed** non-model ROS/integration suite in one run; opt-in real-model ROS action test passed in a clean run and in the latest rerun all functional assertions passed (teardown log assertion failed under host contention after launch SIGTERM escalation) |
-| `pytest -m integration tests` | PASS in selected runs | **19 non-render + 3 render** tests in selected runs (local EGL; real-model ROS test requires local pinned weights and is opt-in) |
-| `pytest -m models tests/test_perception_real_models.py` | PASS in clean run / contention caveat | **2 passed** in a clean run (real pinned pipeline + real ROS action; ~2.4 min combined); latest rerun pipeline passed, ROS action functional assertions passed, teardown log assertion failed under host contention |
-| `colcon build --symlink-install` | PASS | **10 packages finished**; interfaces compiled; configuration/scenario/motion/perception config/launch/RViz data and console scripts installed |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
-| Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Earlier baseline 221 passed before perception additions; selected final suites were run separately and overlap; no full-system benchmark claim |
+| `pytest -m render tests` | PASS | **8 passed** clean in 26.15 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering) |
+| `pytest -m "integration and not render" tests` | PASS | **29 passed** together (non-model ROS/integration suite including 7 scene ROS mock integration tests) |
+| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 83.68 s (real pinned pipeline + real ROS action) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 29.0 s; interfaces compiled; configuration/scenario/motion/perception/scene config/launch/RViz data and console scripts installed |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (19.4 s) |
+| Scene-focused tests | PASS | **30 passed** (25 new unit/evaluator tests + 5 scene architecture tests; overlapping with totals above) |
+| Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
 | Controller-compatible grasp regression | PASS | Representative ROS episodes after controller change: cube seed 1021 lift `0.1503 m`, cylinder seed 1041 lift `0.1475 m`, both `SUCCESS` under `artifacts/simulation/grasp_validation/controller_compat/` |
 | `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
 | Environment audit | PASS | WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS Jazzy, NumPy 1.26.4, EGL headless rendering, CPU thermal telemetry unavailable |
@@ -471,6 +504,52 @@ saved RGB observation: 7/7 detections matched, max confidence difference
 `1.9e-8`, minimum mask IoU `1.0`, 7/7 color/source agreement (`artifacts/
 perception/equivalence/equivalence.json`).
 
+### RGB-D scene-understanding validation
+
+Evidence: `artifacts/scene_understanding/` (frozen calibration/final manifests,
+offline recorded-observation scenes, saved graphs/point clouds, live ROS cases
+and preserved attempts, synthetic live tracking evidence, motion study, demos).
+Calibration used three compatible genuine calibration observations (ROS seed
+1001 and ROS-free seeds 1007/1008); older calibration artifacts with mismatched
+perception configuration hashes were excluded rather than overwritten. Final
+evaluation used frozen `config/scene.yaml` (config hash
+`7780cf29ceabbe7f8984df7f2a95cb1da8fbd59b582dada350747d1b1f642bc6`, perception
+config hash `b2f4d214c3e7d24baf3611d6624eda54e50ee951ba3feaaee9578aff75061e8c`,
+frozen hash `4518d6aabd2cdd882b0bce3fec9be747c00afec727bddd1d751167da164e1f66`),
+recorded observations provenance-verified against settled simulator state, and
+development seeds only (held-out 9001–9100 untouched).
+
+**Scene-focused tests:** `tests/test_scene_geometry.py` (9), `tests/test_scene_pipeline_tracking.py` (9), `tests/test_scene_graph_collision.py` (5), `tests/test_eval_scene_metrics.py` (2), `tests/ros_scene` mock integration `tests/test_ros_scene_integration.py` (7), and `tests/architecture/test_scene_boundaries.py` (5) cover calibrated back-projection/filters/table/geometry/partial/yaw, pipeline semantic consistency/unknown obstacles/tracking/spatial relations, graph validation/serialization/collision decomposition/payload integration, independent evaluator metrics/GT relations, ROS action/graph/markers/service/freshness/reset/failures/cancellation/unknown-obstacle behavior, and static privileged-boundary isolation.
+
+**Calibration offline evaluation** (`evaluate-offline --split calibration --force`, 3 compatible genuine calibration observations: ROS seed 1001 and ROS-free seeds 1007/1008; older incompatible artifacts excluded/not overwritten): **3/3 scenes success**, 8/8 visible GT matched; XY error mean 3.21 mm / median **4.00 mm** (≤10 mm target) / p95 5.08 mm / max 5.12 mm; height error median 0.017 mm; long/short dimension error median 4.03/6.19 mm; footprint IoU mean 0.805; support accuracy 100%; 5 yaw-observable (median 1.0e-6 rad); spatial conditional accuracy 95.6% (43/45), 0 contradictions; downstream pipeline mean 0.81 s. Frozen config/manifest hashes remained unchanged.
+
+**Final 40-scene offline evaluation** (`evaluate-offline --split final --force --save-cloud-seeds 1014,1030,1033`; provenance-verified recorded observations labeled `offline_artifact_replay`; independent evaluator GT; prior attempts preserved under `attempts/`): **40/40 scenes success**.
+
+| Final metric (development seeds 1011–1060 subset; 238 visible physical GT) | Result |
+| --- | --- |
+| Reconstruction/matching | 219/238 visible physical GT matched (92.0%); VISIBLE 201/212 (94.8%); PARTIALLY_OCCLUDED 18/26 (69.2%); geometry rejection rate mean 11.6% (FLAT_GEOMETRY 24, INVALID_FOOTPRINT 11, INVALID_HEIGHT 11, VISUAL_REGION_NOT_FLAT 5, ROBOT_SURFACE_DETECTION 1) |
+| Localization | XY error mean 3.51 mm, median **4.04 mm** (target ≤10 mm), p95 6.48 mm, max 31.82 mm; absolute height error median 0.030 mm, max 1.97 mm; abs z error mean 0.043 mm, median 0.016 mm |
+| Geometry | long/short dimension error median 4.69/6.00 mm; footprint IoU mean 0.796, median 0.795; support-surface accuracy **100%** (219/219) |
+| Yaw | 87 yaw-observable instances; median 1.25e-6 rad, p95 0.204 rad, max 1.571 rad (three near-square rectangular-block 90° axis/symmetry outliers) |
+| Per-category coverage (matched/visible) | container 40/40, tray 16/16, cup 8/8, obstacle 10/10, cylinder 43/44, rectangular block 17/18, apple 15/16, orange 12/16, cube 49/54, elongated fruit 7/8, irregular composite 2/8 |
+| Unknown obstacles | 20 unknown nodes, **0 false unknown nodes**; 19/19 unmatched visible GT physical instances covered by conservative unknown obstacles (100%; XY median 2.99 mm, mean 4.07 mm); 10/10 obstacle-category GT semantically matched and collision-covered (100%) |
+| Spatial relations (D9 independent GT) | conditional accuracy **97.23%** (3726/3832), precision 96.53% (3726/3860), **0 contradictory predicted relations**; left_of/right_of inclusive accuracy 100.0% (conditional recall 100%), in_front_of/behind 99.65%, near 93.08%, larger/smaller 93.40%, obstructing 91.67% (precision 100%); inside/on_top_of/supported_by had zero eligible matched-pair samples in this final cohort (unit-tested separately; near threshold accuracy 52.9% reported honestly) |
+| Offline timings | downstream total mean 0.887 s (median 0.744, p95 1.553, max 4.872); table plane mean 0.118 s; instance extraction/geometry mean 0.371 s; obstacle discovery mean 0.095 s; relation reasoning mean 0.025 s; semantic consistency mean 0.041 s; tracking mean 0.0014 s; collision conversion mean 0.0007 s; evaluation wall mean 13.84 s (provenance settling/rendering); process RSS mean 755 MiB (max 782 MiB) |
+
+**Worst-case >20 mm XY investigation** (`artifacts/scene_understanding/investigation/worst_cases.json`):
+
+- Seed 1014 `elongated_fruit_0` (31.82 mm): lying capsule ground truth (radius 22 mm, half-length 40 mm, center `[0.368, 0.328, 0.282]`) was detected/labeled as cylinder; point cloud (269 points) from visible curved surface produced an upright cylinder fit (diameter 54 mm, height 43.8 mm, center `[0.389, 0.304, 0.282]`), quality 0.879, not flagged partial; model/symmetry mismatch shifted center 31.8 mm.
+- Seed 1033 `cube_0` (27.49 mm): merged duplicate detections of the same cube; mask boundary bleed (32 extra tabletop pixels) plus oblique-face outlier filtering left retained 280-point cloud in a narrow diagonal strip; top-band minimum-area rectangle produced 54.8×14.3 mm footprint instead of 56.6×56.6 mm cube, shifting center to `[0.666, 0.281]` vs GT `[0.649, 0.303]`; adjacent depth cluster appeared as unknown obstacle; quality 0.860, partial flag false.
+- Seed 1030 `cube_1` (20.45 mm): partially occluded cube (`mask_occluded_boundary` fraction 0.143, partial flag true, quality 0.619, 138 points), merged duplicate detections, footprint 47.1×20.0 mm vs 45.8×45.8 mm cube, center shift 20.45 mm. These were analyzed after freeze without tuning final thresholds; all other matched instances had XY error ≤15.97 mm.
+
+**Live ROS perception → scene → motion validation** (`scripts/validation/scene_live_validation.py`, 20 fresh development scenes, real local models, `scene.launch.py`, `eval_mode=false`, bounded batches; 27 attempt files including 6 earlier failed attempts preserved): **20/20 final SUCCESS**. All 20 `scene_freshness=STABLE_AGED`, planning-usable, `/scene/get_graph` planning-usable, runtime ROS graph free of `/sim_eval`/`/eval/`. Scene update wall mean **94.24 s** (median 84.73, p95 161.02, min 57.33, max 195.30); downstream pipeline mean **5.32 s** (median 3.72, p95 10.89, max 11.59: table plane 0.81 s, instance/geometry 2.50 s, obstacle discovery 0.34 s, relations 0.18 s, semantic consistency 0.22 s, tracking 0.003 s). Planning `rrt_connect` + TOPPRA mean 5.12 s (median 3.99, p95 9.20, max 10.41), first goal delta succeeded 20/20, min sampled clearance 23.1 mm; execution mean 0.788 s (median 0.785, max 0.841), result code 0 20/20, safety `NOMINAL` 20/20, **zero unintended contacts 20/20**, stale expected-version `SCENE_CHANGED` 20/20, post-update obsolete-plan `SCENE_CHANGED` 20/20. Process-tree peak RSS **4103.95 MiB**; available memory minimum 4723.85 MiB; host 1-min load up to 14.60; GPU temp 54.0–65.5 °C with 0 MiB GPU memory; CPU thermal telemetry unavailable. Independent monitor wall-stale e-stops under CPU contention caused 11 explicit reset recoveries across 9/20 cases (4 reset + 7 pre-motion), preserved in `safety_event_log`; every executed motion ran `NOMINAL` with zero unintended contacts. Earlier failures preserved: initial 1012/1016/1019 (`JOINT_STATE_UNAVAILABLE`/`MISSING_OBSERVATION` from joint-history clearing bug, fixed with regression test), 1015 attempt 1 (monitor latch persisted across reset; harness recovery added), 1023/1054 attempt 1 (transient post-reset `MISSING_OBSERVATION` race; retry succeeded). Client-observed max gaps during long inference reached 22.9 s camera / 4.6 s clock/joint (execution gaps ≤0.42 s) under host contention.
+
+**Tracking validation:** synthetic deterministic fixtures passed 10/10 scenarios (ID stability stationary/moving 1.0, 0 duplicates/ID switches, occlusion/reappearance, duplicate merge, reset new ID, lifecycle expiration, out-of-order rejection, damped surface shift, explicit visually-identical exchange non-claim). Genuine live three-update sequence (`--tracking-sequence`, seed 1011, real models, `eval_mode=false`): 3/3 updates success, persistent IDs 3/3 stable (stability 1.0), 0 duplicate tracks created, 1 raw duplicate merged in update 0, drift ≤0.026 mm, TENTATIVE→CONFIRMED lifecycle, in-flight e-stop concurrency check 13.4 ms with explicit reset to `NOMINAL` during active update, no privileged interfaces (`artifacts/scene_understanding/tracking/genuine_sequence.json`).
+
+**Offline perception-derived planning study:** seed 1011 semantic + decomposed container collision payload (7 objects): direct `INVALID_PATH` at 12.29 mm (`right_finger-scene_obj_0002`) vs RRT-Connect success (3 waypoints, 21.73 mm, 1.484 s); seed 1018 unknown-obstacle-only payload (3 OBBs): direct `INVALID_PATH` at 14.90 mm (`left_finger-scene_obj_0009`) vs RRT-Connect success (3 waypoints, 21.70 mm, 0.950 s); stale/unusable/reset-invalidated/version-mismatch rejections verified; planning-scene version 1→2; offline replay rejected by default (`OFFLINE_REPLAY_NOT_AUTHORITATIVE`).
+
+**Public scenes and media:** `scripts/generate_scene_demos.py` generated five figures from genuine saved evidence (`docs/media/scene_rgb_instance_pointclouds.png` 314,909 bytes, `scene_3d_bounding_boxes.png` 149,351 bytes, `scene_spatial_relations.png` 63,527 bytes, `scene_unknown_obstacles.png` 146,690 bytes, `scene_perception_motion.png` 90,630 bytes; all <2 MB) with JSON evidence under `artifacts/scene_understanding/demos/`.
+
 ## 6. Known test limitations
 
 - Rendering/calibration and ROS RGB-D rendering integration tests require
@@ -482,8 +561,11 @@ perception/equivalence/equivalence.json`).
   security sandbox.
 - Validation scripts verify components/dependencies, not a complete autonomous
   manipulation system. Motion-planning studies use explicit controlled obstacle
-  and carried-object fixtures, not perception-derived scenes; no full-system
-  benchmark episodes were executed (all benchmarks NOT RUN).
+  and carried-object fixtures; the offline scene motion study uses genuine
+  recorded perception-derived scene graphs explicitly marked non-authoritative
+  for live planning, while live scene validation uses fresh real-model
+  perception through ROS with `eval_mode=false`. No full-system benchmark
+  episodes were executed (all benchmarks NOT RUN).
 - Motion collision checking is discretized at ~0.02 rad path resolution (and
   ~0.015 rad OMPL internal validity) and is resolution-dependent rather than a
   continuous collision proof; configured clearances are not a universal bound
@@ -498,7 +580,8 @@ perception/equivalence/equivalence.json`).
   frozen development scenes; targeted/safety validation uses a smaller
   predefined set and real CPU inference. Detection precision remains modest
   (54.3%), some categories/occluded objects are missed, and model outputs are
-  box-prompted 2D masks without 3D geometry. Best-effort camera topics can
+  box-prompted 2D masks; 3D geometry is estimated separately from calibrated
+  depth and carries explicit uncertainty. Best-effort camera topics can
   require evaluator observation-capture retries; 10/40 final scenes used 1–3
   retries before inference, and 12 earlier runner attempts are preserved as
   failures. Perception action latency is tens of seconds on CPU; bounded
@@ -506,9 +589,23 @@ perception/equivalence/equivalence.json`).
   no CPU temperature telemetry. SAM 2.1 emits a Transformers model-type
   warning while producing valid masks. These are component perception
   validations, not full-system autonomous benchmarks.
+- Scene understanding is single-view: fully occluded objects/back faces/free
+  space behind visible surfaces cannot be observed, yaw is unobservable for
+  rotationally symmetric objects and modulo symmetry for cubes/boxes, semantic
+  misses can appear as conservative unlabeled unknown obstacles, and visually
+  identical exchanges cannot be reliably re-identified. CPU-only perception
+  inference is slow (tens of seconds per scene), so `STABLE_AGED` planning
+  freshness requires unchanged reset generation/joints/camera within age limits
+  and emits explicit warnings. Under sustained host CPU saturation, the
+  independent safety monitor can legitimately latch an e-stop on stale
+  wall-clock streams; validation records every trip and performs explicit safety
+  reset before motion. Offline artifact replay is non-authoritative for live
+  planning. Scene validation uses development seeds only; held-out benchmark
+  seeds remain untouched.
 - Optional GPU checks were not run: CUDA PyTorch is not installed; CPU-only
   profile validated. Interactive viewer failure is environment-specific (WSLg).
 - Real model tests require downloaded weights (gitignored) and were run
-  individually with bounded timeouts; intentionally excluded from CI.
+  individually with bounded timeouts; intentionally excluded from CI. Real-model
+  scene validation is a local bounded-batch validation script, not a CI suite.
 - `py_trees_ros` and a dedicated Franka ROS description are unavailable in the
   current non-admin environment; documented as optional/future.

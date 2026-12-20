@@ -199,9 +199,9 @@ class MotionStackHarness:
         self.node.create_subscription(
             SafetyStatus, "/safety/monitor_status", on_monitor, qos_latched
         )
-        from rclpy.executors import MultiThreadedExecutor
+        from rclpy.executors import SingleThreadedExecutor
 
-        self._executor = MultiThreadedExecutor(num_threads=4)
+        self._executor = SingleThreadedExecutor()
         self._executor.add_node(self.node)
         self._spin_thread = threading.Thread(
             target=self._spin_loop, name="motion_test_harness_spin", daemon=True
@@ -250,15 +250,11 @@ class MotionStackHarness:
         )
 
     def _spin_loop(self) -> None:
-        while not self._spin_stop.is_set() and rclpy.ok():
-            try:
-                if self._executor is None:
-                    break
-                self._executor.spin_once(timeout_sec=0.02)
-            except Exception:  # noqa: BLE001
-                if self._spin_stop.is_set() or not rclpy.ok():
-                    break
-                time.sleep(0.01)
+        try:
+            if self._executor is not None:
+                self._executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _services_ready(self) -> bool:
         if self.node is None:
@@ -395,15 +391,15 @@ class MotionStackHarness:
 
     def stop(self) -> None:
         self._spin_stop.set()
-        if self._spin_thread is not None:
-            self._spin_thread.join(timeout=1.5)
-            self._spin_thread = None
         if self._executor is not None:
             try:
-                self._executor.shutdown()
+                self._executor.shutdown(timeout_sec=1.0)
             except Exception:  # noqa: BLE001
                 pass
             self._executor = None
+        if self._spin_thread is not None:
+            self._spin_thread.join(timeout=1.5)
+            self._spin_thread = None
         if self.node is not None:
             try:
                 self.node.destroy_node()

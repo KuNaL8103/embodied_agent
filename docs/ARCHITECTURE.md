@@ -327,7 +327,7 @@ latch. It publishes its own `/safety/monitor_status` and
 `/motion/safety_monitor/diagnostics` rather than competing with
 `/safety/status`. High-rate state subscriptions in scene, perception, and motion
 nodes run on dedicated lightweight single-threaded I/O nodes/executors while
-their action/service executors remain separate. On hosts with at least four
+their action/service executors remain separate. On hosts with at least eight
 available logical CPUs, `sim_node` physics/state threads and the independent
 safety monitor are placed on the same lowest logical CPU while CPU-heavy
 renderer/llvmpipe threads are kept on the remaining CPUs; this ties their

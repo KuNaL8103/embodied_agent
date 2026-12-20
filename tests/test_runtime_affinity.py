@@ -20,16 +20,16 @@ def _reset(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_placement_selects_lowest_cpu_and_renders_on_remaining_cpus(monkeypatch):
     _reset(monkeypatch)
     calls: list[set[int]] = []
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {4, 2, 0, 1, 3})
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1, 2, 3, 4, 5, 6, 7})
     monkeypatch.setattr(os, "sched_setaffinity", lambda _pid, cpus: calls.append(set(cpus)))
     report = affinity.configure_safety_core_affinity()
     assert report["enabled"] is True
     assert report["safety_cpu"] == 0
-    assert report["render_cpus"] == [1, 2, 3, 4]
+    assert report["render_cpus"] == [1, 2, 3, 4, 5, 6, 7]
     assert calls == [{0}]
     render_report = affinity.configure_render_thread_affinity()
-    assert render_report == {"enabled": True, "cpus": [1, 2, 3, 4]}
-    assert calls[-1] == {1, 2, 3, 4}
+    assert render_report == {"enabled": True, "cpus": [1, 2, 3, 4, 5, 6, 7]}
+    assert calls[-1] == {1, 2, 3, 4, 5, 6, 7}
     assert affinity.configured_safety_cpu() == 0
 
 
@@ -38,7 +38,7 @@ def test_placement_disabled_on_small_hosts_and_never_changes_affinity(monkeypatc
     history: list[set[int]] = []
 
     class _FakeOS:
-        sched_getaffinity = staticmethod(lambda _pid: {0, 1})
+        sched_getaffinity = staticmethod(lambda _pid: {0, 1, 2, 3})
         sched_setaffinity = staticmethod(lambda _pid, cpus: history.append(set(cpus)))
 
     monkeypatch.setattr(affinity, "os", _FakeOS)

@@ -1266,7 +1266,7 @@ family-level success rates are claimed. Runtime qualification under CPU-only
 host scheduling contention is also incomplete; a monitor scheduling-pause guard
 discounts only the independent monitor's own detected descheduled intervals
 from stream-age timers without changing configured safety thresholds, and on
-hosts with >=4 logical CPUs simulator physics/state threads share one dedicated
+hosts with >=8 logical CPUs simulator physics/state threads share one dedicated
 safety CPU with the independent monitor while rendering/llvmpipe threads use
 the remaining CPUs. High-rate state subscriptions run on dedicated lightweight
 single-threaded I/O executors; measured idle stack CPU dropped from ~430% to

@@ -15,7 +15,7 @@ All notable changes to `embodied_agent` are documented in this file.
   interval from wall stream-age and sustained-fault timers. Configured safety
   thresholds are unchanged; genuine stale streams after resume still fault, and
   immediate joint-limit/velocity/contact faults are unaffected. On hosts with
-  at least four CPUs, simulator physics/state threads and the independent
+  at least eight CPUs, simulator physics/state threads and the independent
   monitor share a dedicated logical safety CPU while renderer/llvmpipe threads
   use the remaining CPUs, so host scheduling pauses affect both together.
   Simulator diagnostics also expose a monotonic explicit safety-reset counter

@@ -309,7 +309,7 @@ class SafetyMonitorNode(Node):
 def _configure_safety_core_affinity() -> dict[str, Any]:
     """Mirror sim_node's dedicated safety CPU placement without importing its runtime.
 
-    Both processes choose the lowest available logical CPU when at least four
+    Both processes choose the lowest available logical CPU when at least eight
     CPUs are available, tying physics/state publishing and the independent
     monitor to the same virtual CPU so host scheduling pauses affect both.
     """
@@ -319,8 +319,8 @@ def _configure_safety_core_affinity() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         report["reason"] = f"{type(exc).__name__}: {exc}"
         return report
-    if len(cpus) < 4:
-        report["reason"] = "fewer than four logical CPUs available"
+    if len(cpus) < 8:
+        report["reason"] = "fewer than eight logical CPUs available"
         return report
     try:
         os.sched_setaffinity(0, {cpus[0]})

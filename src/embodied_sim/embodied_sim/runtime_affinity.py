@@ -5,7 +5,7 @@ independent safety monitor are placed on the same logical CPU, while CPU-heavy
 rendering threads are kept off that CPU on the remaining cores.  This avoids an
 asymmetric host scheduling pause where the simulator is descheduled long enough
 to look stale while the monitor keeps running on another virtual CPU.  Hosts
-with fewer than four available logical CPUs are left unchanged.
+with fewer than eight available logical CPUs are left unchanged.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-MIN_LOGICAL_CPUS_FOR_PLACEMENT = 4
+MIN_LOGICAL_CPUS_FOR_PLACEMENT = 8
 
 _dedicated_safety_cpu: int | None = None
 _render_cpus: tuple[int, ...] = ()

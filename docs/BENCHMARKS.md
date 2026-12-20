@@ -222,8 +222,10 @@ controlled physical fixture (exact fixture geometry, in-process MuJoCo contact
 physics; explicitly not autonomous perception) and a fresh perception-driven
 live ROS pilot using real pinned models, `eval_mode=false`, runtime
 privileged-interface audits, and explicit operator safety-recovery logging.
-Held-out seeds 9001–9100 remain untouched; all benchmark profiles and
-ablations remain **NOT RUN**.
+The controlled fixture is not autonomous live validation, and the live ROS
+evidence is a five-case pilot only; full-family live validation counts and independent per-family physical evaluation remain
+outstanding. Held-out seeds 9001–9100 remain untouched; all benchmark profiles
+and ablations remain **NOT RUN**.
 
 Controlled fixture results (manifest hash
 `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`, 80

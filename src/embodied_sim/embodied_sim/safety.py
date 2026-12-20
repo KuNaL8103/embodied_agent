@@ -46,6 +46,7 @@ class SafetyManager:
         self._message = "simulation safety nominal"
         self._events: list[SafetyEvent] = []
         self._last_reset_reason = ""
+        self._reset_count = 0
 
     def _append_event(self, kind: str, detail: str, sim_time_s: float | None) -> None:
         self._events.append(
@@ -71,6 +72,12 @@ class SafetyManager:
     def estop_latched(self) -> bool:
         with self._lock:
             return self._estop_latched
+
+    @property
+    def reset_count(self) -> int:
+        """Number of successful explicit safety reset requests (including no-ops)."""
+        with self._lock:
+            return self._reset_count
 
     def motion_allowed(self) -> bool:
         with self._lock:
@@ -126,12 +133,14 @@ class SafetyManager:
                 return False, "safety reset rejected: robot is not in a safe stopped state"
             if not self._estop_latched and not self._faults:
                 self._last_reset_reason = reason
+                self._reset_count += 1
                 self._append_event("safety_reset_noop", reason, sim_time_s)
                 return True, "safety already nominal; reset acknowledged"
             self._estop_latched = False
             self._faults = {}
             self._message = "simulation safety nominal after explicit reset"
             self._last_reset_reason = reason
+            self._reset_count += 1
             self._append_event("safety_reset", reason, sim_time_s)
             return True, "safety state reset to NOMINAL"
 

@@ -151,13 +151,10 @@ class RosSkillTransport:
         self.executor = TrajectoryExecutor(config_dir=config_dir, node=node, subscribe=False)
 
     def _spin_monitor(self) -> None:
-        while not self._monitor_stop.is_set():
-            try:
-                self._monitor_executor.spin_once(timeout_sec=0.05)
-            except Exception:  # noqa: BLE001
-                if self._monitor_stop.is_set():
-                    break
-                time.sleep(0.01)
+        try:
+            self._monitor_executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_joint_state(self, message: Any) -> None:
         with self._lock:
@@ -1136,18 +1133,30 @@ def main(args: list[str] | None = None) -> None:
 
         spin_thread = threading.Thread(target=_spin, name="skill_server_spin", daemon=True)
         spin_thread.start()
-        while rclpy.ok() and not stop_event.is_set():
-            time.sleep(0.05)
-        executor.shutdown()
+        while rclpy.ok() and not stop_event.wait(0.05):
+            pass
+        try:
+            executor.shutdown(timeout_sec=2.0)
+        except Exception:  # noqa: BLE001
+            pass
         spin_thread.join(timeout=2.0)
     except KeyboardInterrupt:
         pass
     finally:
-        if server is not None:
-            server.shutdown()
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
         if executor is not None:
             try:
-                executor.shutdown()
+                executor.shutdown(timeout_sec=2.0)
+            except Exception:  # noqa: BLE001
+                pass
+        if server is not None:
+            try:
+                server.shutdown()
             except Exception:  # noqa: BLE001
                 pass
         if rclpy.ok():

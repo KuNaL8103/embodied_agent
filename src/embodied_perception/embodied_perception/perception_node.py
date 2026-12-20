@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import threading
 import time
@@ -47,6 +48,7 @@ class PerceptionNode:
     def __init__(self, parameter_overrides: dict[str, Any] | None = None) -> None:
         from rclpy.action import ActionServer
         from rclpy.callback_groups import ReentrantCallbackGroup
+        from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
         from rclpy.parameter import Parameter
         from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -59,6 +61,12 @@ class PerceptionNode:
             for name, value in sorted((parameter_overrides or {}).items())
         ]
         self.node = Node("perception_node", parameter_overrides=overrides)
+        # Observation/state streams run on a dedicated single-threaded executor
+        # thread so they remain live during long inference callbacks without
+        # making the action executor busy-spin on ready subscriptions.
+        self.io_node = Node(f"perception_node_io_{os.getpid()}_{id(self)}")
+        self._io_executor = SingleThreadedExecutor()
+        self._io_executor.add_node(self.io_node)
         self.node.declare_parameter("config_dir", "")
         self.node.declare_parameter("perception_config", "")
         self.node.declare_parameter("resource_profile", "")
@@ -118,7 +126,6 @@ class PerceptionNode:
             self.default_timeout_s = float(self.config.worker.default_timeout_s)
         self.log = self.node.get_logger()
 
-        self._obs_group = ReentrantCallbackGroup()
         self._action_group = ReentrantCallbackGroup()
         self.buffer = ObservationBuffer(self.config.rgbd)
         self._request_lock = threading.Lock()
@@ -151,33 +158,29 @@ class PerceptionNode:
             durability=DurabilityPolicy.VOLATILE,
         )
         self._subs = [
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 Image,
                 self.config.rgbd.color_topic,
                 self._on_color_image,
                 camera_qos,
-                callback_group=self._obs_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 Image,
                 self.config.rgbd.depth_topic,
                 self._on_depth_image,
                 camera_qos,
-                callback_group=self._obs_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 CameraInfo,
                 self.config.rgbd.color_info_topic,
                 self._on_color_info,
                 camera_info_qos,
-                callback_group=self._obs_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 CameraInfo,
                 self.config.rgbd.depth_info_topic,
                 self._on_depth_info,
                 camera_info_qos,
-                callback_group=self._obs_group,
             ),
         ]
         from diagnostic_msgs.msg import DiagnosticArray
@@ -185,22 +188,24 @@ class PerceptionNode:
 
         self._subs.extend(
             [
-                self.node.create_subscription(
+                self.io_node.create_subscription(
                     Clock,
                     self.config.rgbd.clock_topic,
                     self._on_clock,
                     clock_qos,
-                    callback_group=self._obs_group,
                 ),
-                self.node.create_subscription(
+                self.io_node.create_subscription(
                     DiagnosticArray,
                     self.config.rgbd.diagnostics_topic,
                     self._on_diagnostics,
                     diagnostics_qos,
-                    callback_group=self._obs_group,
                 ),
             ]
         )
+        self._io_thread = threading.Thread(
+            target=self._spin_io_executor, name="perception_node_io_spin", daemon=True
+        )
+        self._io_thread.start()
         self.debug_pub = self.node.create_publisher(
             Image,
             self.debug_image_topic,
@@ -888,6 +893,12 @@ class PerceptionNode:
                     self._active_request_id = None
 
     # --------------------------------------------------------------- shutdown
+    def _spin_io_executor(self) -> None:
+        try:
+            self._io_executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
+
     def shutdown(self) -> None:
         if self._shutdown_complete:
             return
@@ -896,11 +907,24 @@ class PerceptionNode:
             self.action_server.destroy()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            self._io_executor.shutdown(timeout_sec=1.0)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self._io_thread.is_alive():
+                self._io_thread.join(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
         for sub in self._subs:
             try:
-                self.node.destroy_subscription(sub)
+                self.io_node.destroy_subscription(sub)
             except Exception:  # noqa: BLE001
                 pass
+        try:
+            self.io_node.destroy_node()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             self.worker.close()
         except Exception:  # noqa: BLE001
@@ -928,16 +952,24 @@ def main(args: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _request_stop)
     perception_node: PerceptionNode | None = None
     executor: MultiThreadedExecutor | None = None
+    spin_thread: threading.Thread | None = None
     try:
         perception_node = PerceptionNode()
-        executor = MultiThreadedExecutor(num_threads=6)
+        executor = MultiThreadedExecutor(num_threads=4)
         executor.add_node(perception_node.node)
-        try:
-            while rclpy.ok() and not stop_event.is_set():
-                executor.spin_once(timeout_sec=0.05)
-        finally:
-            perception_node.shutdown()
-            executor.shutdown()
+
+        def _spin_executor() -> None:
+            try:
+                executor.spin()
+            except Exception:  # noqa: BLE001
+                pass
+
+        spin_thread = threading.Thread(
+            target=_spin_executor, name="perception_node_ros_spin", daemon=True
+        )
+        spin_thread.start()
+        while rclpy.ok() and not stop_event.wait(0.1):
+            pass
     except KeyboardInterrupt:
         pass
     except Exception as exc:  # noqa: BLE001
@@ -950,6 +982,24 @@ def main(args: list[str] | None = None) -> None:
             print(f"perception_node failed to start: {type(exc).__name__}: {exc}")
         raise
     finally:
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
+        if executor is not None:
+            try:
+                executor.shutdown(timeout_sec=2.0)
+            except Exception:  # noqa: BLE001
+                pass
+        if spin_thread is not None:
+            spin_thread.join(timeout=2.0)
+        if perception_node is not None:
+            try:
+                perception_node.shutdown()
+            except Exception:  # noqa: BLE001
+                pass
         if perception_node is not None:
             try:
                 perception_node.node.destroy_node()

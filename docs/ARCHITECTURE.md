@@ -317,9 +317,25 @@ state, simulator faults/DEGRADED/FAULT, physics-loop errors, and controller
 faults; contact warnings are expected only as defined by the simulator safety
 policy. The monitor latches its own request until the simulator's authoritative
 `/safety/status` explicitly reports a reset; explicit `/safety/reset` remains
-required. It publishes its own `/safety/monitor_status` and
+required. When a timer evaluation resumes after the monitor process itself was
+descheduled for longer than a small multiple of the evaluation period (for
+example during a host/VM scheduling pause), the core discounts only that
+detected unscheduled interval from wall stream-age and sustained-fault timers;
+it does not alter configured thresholds, fabricate observations, or suppress
+immediate limit/contact faults, and genuinely stale streams after resume still
+latch. It publishes its own `/safety/monitor_status` and
 `/motion/safety_monitor/diagnostics` rather than competing with
-`/safety/status`.
+`/safety/status`. High-rate state subscriptions in scene, perception, and motion
+nodes run on dedicated lightweight single-threaded I/O nodes/executors while
+their action/service executors remain separate. On hosts with at least four
+available logical CPUs, `sim_node` physics/state threads and the independent
+safety monitor are placed on the same lowest logical CPU while CPU-heavy
+renderer/llvmpipe threads are kept on the remaining CPUs; this ties their
+host-scheduling pauses together without changing safety thresholds. The
+simulator's diagnostics expose a monotonic explicit safety-reset counter so the
+monitor can clear its own latch after an authoritative reset observed while
+NOMINAL, including when an asynchronous e-stop request raced with the reset;
+ordinary NOMINAL status alone never clears a monitor latch.
 
 ### `embodied_sim` core structure
 

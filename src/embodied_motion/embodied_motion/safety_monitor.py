@@ -68,6 +68,8 @@ class SafetyMonitorCore:
         self._monitor_latch_reason = ""
         self._fault_first_observed_wall_s: float | None = None
         self._last_evaluation: SafetyMonitorEvaluation | None = None
+        self._safety_reset_count: int | None = None
+        self._cleared_safety_reset_count: int | None = None
 
     # ---------------------------------------------------------------- inputs
     def _ensure_started(self, wall_time_s: float) -> None:
@@ -157,6 +159,7 @@ class SafetyMonitorCore:
             self._monitor_latch_reason = ""
             self._fault_first_observed_wall_s = None
         self._sim_estop_previous = self._sim_estop
+        self._maybe_clear_monitor_latch_on_authoritative_reset()
 
     def on_diagnostics(
         self,
@@ -200,7 +203,22 @@ class SafetyMonitorCore:
                         ):
                             self._sustained_onset.pop(key, None)
                 self._reset_generation = generation
+        safety_values = values_by_status.get("safety", {})
+        raw_reset_count = safety_values.get("safety_reset_count")
+        if raw_reset_count not in (None, ""):
+            try:
+                reset_count = int(float(raw_reset_count))
+            except (TypeError, ValueError):
+                reset_count = None
+            if reset_count is not None:
+                if self._safety_reset_count is None:
+                    self._safety_reset_count = reset_count
+                    if self._cleared_safety_reset_count is None:
+                        self._cleared_safety_reset_count = reset_count
+                else:
+                    self._safety_reset_count = reset_count
         self._diagnostics_received_wall_s = float(wall_time_s)
+        self._maybe_clear_monitor_latch_on_authoritative_reset()
 
     # ---------------------------------------------------------------- evaluation
     def _in_grace(self, wall_time_s: float) -> bool:
@@ -232,9 +250,75 @@ class SafetyMonitorCore:
         else:
             warnings.append(f"{key} pending ({elapsed:.3f} s)")
 
-    def evaluate(self, now_wall_s: float | None = None) -> SafetyMonitorEvaluation:
+    def _maybe_clear_monitor_latch_on_authoritative_reset(self) -> None:
+        """Clear a monitor latch only after an explicit simulator safety reset.
+
+        The simulator advertises a monotonically increasing successful
+        ``/safety/reset`` counter (including no-op resets) in diagnostics.  A
+        reset can legitimately race with the monitor's asynchronous e-stop
+        request; clearing on a *new* counter observed while the simulator
+        reports NOMINAL prevents a stale monitor latch without auto-clearing on
+        ordinary NOMINAL status messages or unacknowledged requests.
+        """
+        if self._safety_reset_count is None:
+            return
+        if not self._monitor_latch:
+            self._cleared_safety_reset_count = self._safety_reset_count
+            return
+        if (
+            not self._sim_estop
+            and self._sim_state == "NOMINAL"
+            and self._safety_reset_count != self._cleared_safety_reset_count
+        ):
+            self._monitor_latch = False
+            self._monitor_latch_reason = ""
+            self._fault_first_observed_wall_s = None
+            self._cleared_safety_reset_count = self._safety_reset_count
+
+    def evaluate(
+        self,
+        now_wall_s: float | None = None,
+        *,
+        scheduling_gap_s: float = 0.0,
+    ) -> SafetyMonitorEvaluation:
         now = time.monotonic() if now_wall_s is None else float(now_wall_s)
         self._ensure_started(now)
+        # Distinguish a stale robot stream from the monitor process itself
+        # being descheduled (for example during a host/VM scheduling pause).
+        # When a timer evaluation resumes after a scheduling outage longer
+        # than the configured period, do not charge the monitor's own
+        # unscheduled interval against stream freshness timers or sustained
+        # fault durations.  A genuinely stale stream is still detected on
+        # subsequent normally scheduled evaluations.
+        unavailable_s = 0.0
+        try:
+            scheduling_gap = max(0.0, float(scheduling_gap_s))
+        except (TypeError, ValueError):
+            scheduling_gap = 0.0
+        scheduling_threshold_s = max(0.25, 5.0 * float(self.cfg.evaluation_period_s))
+        if scheduling_gap > scheduling_threshold_s:
+            available_span = (
+                0.0 if self._first_wall_s is None else max(0.0, now - self._first_wall_s)
+            )
+            unavailable_s = min(scheduling_gap, available_span)
+            if unavailable_s > 0.0:
+                # Clip the monitor's unscheduled interval out of the stream-age
+                # reference timestamps received before this resume.  Without
+                # persisting the adjustment, the very next timer tick (20 ms
+                # later, often before resumed DDS messages are drained) would
+                # immediately see the full pre-pause age again.
+                resume_cutoff_wall_s = now - scheduling_gap
+                for attribute in (
+                    "_joint_received_wall_s",
+                    "_last_clock_advance_wall_s",
+                    "_safety_received_wall_s",
+                    "_diagnostics_received_wall_s",
+                ):
+                    value = getattr(self, attribute)
+                    if value is not None and float(value) <= resume_cutoff_wall_s + 1e-6:
+                        setattr(self, attribute, min(now, float(value) + unavailable_s))
+                for key in list(self._sustained_onset):
+                    self._sustained_onset[key] += unavailable_s
         in_grace = self._in_grace(now)
         immediate_faults: list[str] = []
         reasons: list[str] = []
@@ -359,7 +443,7 @@ class SafetyMonitorCore:
                     stale = True
                     stale_detail = "no joint-state observations received"
             else:
-                age_wall = now - self._joint_received_wall_s
+                age_wall = max(0.0, now - self._joint_received_wall_s)
                 if age_wall > self.cfg.stale_joint_state_timeout_wall_s:
                     stale = True
                     stale_detail = f"joint state age {age_wall:.3f} s wall"
@@ -462,6 +546,8 @@ class SafetyMonitorCore:
             metrics["joint_state_stamp_age_sim_s"] = float(
                 max(0.0, self._clock_sim_time_s - self._joint_stamp_sim_s)
             )
+        if unavailable_s > 0.0:
+            metrics["monitor_scheduling_pause_discounted_s"] = float(unavailable_s)
         evaluation = SafetyMonitorEvaluation(
             state=state,
             estop_required=bool(estop_required),

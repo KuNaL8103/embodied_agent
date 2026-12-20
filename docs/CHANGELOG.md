@@ -6,6 +6,32 @@ All notable changes to `embodied_agent` are documented in this file.
 
 ### Added
 
+- **CPU-only runtime reliability improvements:** dedicated lightweight
+  single-threaded I/O nodes/executors now handle high-rate state subscriptions
+  in scene, perception, and motion nodes (avoiding rclpy
+  `MultiThreadedExecutor` dispatch/busy-spin overhead), ROS spin loops run as
+  background `executor.spin()` calls with ordered timeout-bounded shutdown, and
+  the independent safety monitor discounts only its own detected scheduling-pause
+  interval from wall stream-age and sustained-fault timers. Configured safety
+  thresholds are unchanged; genuine stale streams after resume still fault, and
+  immediate joint-limit/velocity/contact faults are unaffected. On hosts with
+  at least four CPUs, simulator physics/state threads and the independent
+  monitor share a dedicated logical safety CPU while renderer/llvmpipe threads
+  use the remaining CPUs, so host scheduling pauses affect both together.
+  Simulator diagnostics also expose a monotonic explicit safety-reset counter
+  used to clear the monitor's own latch after an authoritative reset, including
+  reset/e-stop-request races; ordinary NOMINAL status never clears a latch.
+  Duplicate launch SIGINT delivery during cleanup is ignored safely, shutdown
+  paths are ordered and bounded, and per-CPU scheduling-pause diagnostics and
+  regression tests were added. Runtime qualification under sustained host
+  contention remains incomplete.
+- **Validation scope clarification:** the controlled physical fixture (76/80)
+  is disclosed non-autonomous evidence only, and the perception-driven live ROS
+  evidence is a five-case pilot (5/5 cases); full live-perception family
+  validation (>=30 container pick/place episodes covering cubes and cylinders,
+  >=10 relative placement, >=10 two-block stacks, >=10 three-block stacks,
+  >=10 marked-region pushes, and genuine physical slip detection) remains
+  outstanding and is not claimed as completed.
 - **`embodied_skills` manipulation-skill package:** ROS-independent deterministic
   grasp synthesis (top-down/square/axis/cylinder/sphere/elongated and side
   candidates with collision/IK filtering, scoring and deterministic validation),

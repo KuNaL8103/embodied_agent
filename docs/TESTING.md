@@ -209,15 +209,15 @@ current commit is verified on `main` before reporting completion.
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 220 files `ruff format --check` clean) |
+| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 222 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **323 passed** (57 deselected, 34.58 s; includes simulation, motion, perception, scene and skill unit/worker/config/metrics tests) |
-| `pytest -m architecture tests/architecture` | PASS | **34 passed** (8.71 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
-| `pytest -m "sim and not render" tests` | PASS | **16 passed** (64.77 s; includes skill physical fixture and cylinder hold stability regression) |
-| `pytest -m render tests` | PASS | **8 passed** clean in 27.36 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering) |
-| `pytest -m "integration and not render" tests` | PASS | **32 passed** together in 283.45 s (ROS/integration suite including scene and skill action tests) |
-| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 185.32 s (real pinned pipeline + real ROS action; test teardown grace aligned with slow CPU host) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 43.2 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
+| `pytest -m unit tests` | PASS | **330 passed** (57 deselected, 37.29 s; includes simulation, motion, perception, scene, skill and runtime-affinity/scheduling-pause tests) |
+| `pytest -m architecture tests/architecture` | PASS | **34 passed** (10.41 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **16 passed** (62.32 s; includes skill physical fixture and cylinder hold stability regression) |
+| `pytest -m render tests` | PASS | **8 passed** clean in 47.29 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering; a later batch rerun hit a host scheduling pause and preserved its failed stack log) |
+| `pytest -m "integration and not render and not models" tests` | PASS | **31 passed** together in 152.58 s (ROS/integration suite including scene, skill, monitor and motion action tests; later host-contention rerun preserved one timing-sensitive concurrent-goal failure in local evidence) |
+| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action; local pinned weights) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 46.0 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
 | `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
 | Scene/perception/skill-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill ROS mock integration) |
 | Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
@@ -589,6 +589,21 @@ development seeds only (held-out 9001–9100 untouched).
 Evidence: `artifacts/manipulation_skills/` (frozen manifests, controlled
 physical-fixture cases/attempts, live perception-driven pilot cases/attempts/
 logs, harness demo outputs). Held-out seeds 9001–9100 remain untouched.
+
+**Validation scope and current limitation:** the controlled physical fixture is
+a disclosed non-autonomous fixture and is not counted as live autonomous
+validation. The fresh perception-driven live ROS evidence is a five-case pilot
+only. The full live family counts (>=30 container pick/place episodes
+covering cubes and cylinders, >=10 relative placement, >=10 two-block stacks,
+>=10 three-block stacks, >=10 marked-region pushes, and genuine physical slip
+detection) have not yet been executed, and independent per-family physical
+evaluation of live episodes is pending. Runtime reliability qualification under
+CPU-only host scheduling contention is also incomplete; see the preserved
+per-CPU canary and stream-gap diagnostics under
+`artifacts/manipulation_skills/reliability_audit/`. The independent safety
+monitor now discounts only its own detected scheduling-pause intervals from
+stream-age timers while preserving configured thresholds and genuine stale
+fault detection.
 
 **Controlled physical-fixture validation (disclosed non-autonomous fixture;
 exact fixture geometry, in-process MuJoCo contact physics; frozen manifest

@@ -278,6 +278,10 @@ class RenderingWorker:
     def _run(self) -> None:
         renderer: CameraRenderer | None = None
         try:
+            from .runtime_affinity import configure_render_thread_affinity
+
+            configure_render_thread_affinity()
+
             renderer = CameraRenderer(
                 self.model,
                 self.camera_cfg,

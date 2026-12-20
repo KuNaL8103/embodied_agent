@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 import threading
 import time
@@ -82,6 +83,7 @@ class SafetyMonitorNode(Node):
         self._last_diag_publish_wall = 0.0
         self._last_status_state = "NOMINAL"
         self._last_estop_observed_wall: float | None = None
+        self._last_evaluation_wall: float | None = None
         qos_sensor = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=10,
@@ -171,7 +173,16 @@ class SafetyMonitorNode(Node):
     # ---------------------------------------------------------------- control
     def _evaluate_and_act(self) -> None:
         now = time.monotonic()
-        evaluation = self.core.evaluate(now)
+        last_evaluation = self._last_evaluation_wall
+        self._last_evaluation_wall = now
+        scheduling_gap_s = 0.0 if last_evaluation is None else max(0.0, now - last_evaluation)
+        evaluation = self.core.evaluate(now, scheduling_gap_s=scheduling_gap_s)
+        if evaluation.metrics.get("monitor_scheduling_pause_discounted_s"):
+            self.get_logger().warning(
+                "safety monitor scheduling pause detected: "
+                f"{evaluation.metrics['monitor_scheduling_pause_discounted_s']:.3f} s; "
+                "discounted from stream-age timers"
+            )
         self._last_status_state = evaluation.state
         if evaluation.estop_required:
             can_attempt = (
@@ -295,28 +306,90 @@ class SafetyMonitorNode(Node):
         self.get_logger().info("safety_monitor_node shut down")
 
 
+def _configure_safety_core_affinity() -> dict[str, Any]:
+    """Mirror sim_node's dedicated safety CPU placement without importing its runtime.
+
+    Both processes choose the lowest available logical CPU when at least four
+    CPUs are available, tying physics/state publishing and the independent
+    monitor to the same virtual CPU so host scheduling pauses affect both.
+    """
+    report: dict[str, Any] = {"enabled": False, "safety_cpu": None}
+    try:
+        cpus = sorted(int(value) for value in os.sched_getaffinity(0))
+    except Exception as exc:  # noqa: BLE001
+        report["reason"] = f"{type(exc).__name__}: {exc}"
+        return report
+    if len(cpus) < 4:
+        report["reason"] = "fewer than four logical CPUs available"
+        return report
+    try:
+        os.sched_setaffinity(0, {cpus[0]})
+    except Exception as exc:  # noqa: BLE001
+        report["reason"] = f"{type(exc).__name__}: {exc}"
+        return report
+    report.update({"enabled": True, "safety_cpu": cpus[0]})
+    return report
+
+
 def main(args: list[str] | None = None) -> None:
     stop_event = threading.Event()
 
     def _request_stop(_signum: int, _frame: Any) -> None:
         stop_event.set()
 
+    affinity_report = _configure_safety_core_affinity()
     rclpy.init(args=args)
     signal.signal(signal.SIGINT, _request_stop)
     signal.signal(signal.SIGTERM, _request_stop)
     node: SafetyMonitorNode | None = None
+    executor: Any = None
+    spin_thread: threading.Thread | None = None
     try:
         node = SafetyMonitorNode()
-        while rclpy.ok() and not stop_event.is_set():
-            rclpy.spin_once(node, timeout_sec=0.05)
+        if affinity_report.get("enabled"):
+            node.get_logger().info(
+                "safety-core placement: safety_monitor_node on CPU "
+                f"{affinity_report['safety_cpu']} (shared with sim_node physics/state)"
+            )
+        from rclpy.executors import SingleThreadedExecutor
+
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+
+        def _spin_executor() -> None:
+            try:
+                executor.spin()
+            except Exception:  # noqa: BLE001
+                pass
+
+        spin_thread = threading.Thread(
+            target=_spin_executor, name="safety_monitor_ros_spin", daemon=True
+        )
+        spin_thread.start()
+        while rclpy.ok() and not stop_event.wait(0.1):
+            pass
     except KeyboardInterrupt:
         pass
     finally:
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
+        if executor is not None:
+            try:
+                executor.shutdown(timeout_sec=1.0)
+            except Exception:  # noqa: BLE001
+                pass
+        if spin_thread is not None:
+            spin_thread.join(timeout=2.0)
         if node is not None:
             try:
                 node.shutdown()
             except Exception:  # noqa: BLE001
                 pass
+        if node is not None:
             try:
                 node.destroy_node()
             except Exception:  # noqa: BLE001

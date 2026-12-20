@@ -449,7 +449,6 @@ class SkillLiveClient:
     def _setup(self) -> None:
         from diagnostic_msgs.msg import DiagnosticArray
         from rclpy.action import ActionClient
-        from rclpy.executors import MultiThreadedExecutor
         from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
         from rosgraph_msgs.msg import Clock
         from sensor_msgs.msg import Image, JointState
@@ -506,7 +505,9 @@ class SkillLiveClient:
             SafetyStatus, "/safety/monitor_status", self._on_monitor_status, latched
         )
         self.node.create_subscription(Image, "/camera/color/image_raw", self._on_image, camera_qos)
-        self.executor = MultiThreadedExecutor(num_threads=4)
+        from rclpy.executors import SingleThreadedExecutor
+
+        self.executor = SingleThreadedExecutor()
         self.executor.add_node(self.node)
         self._spin_stop = __import__("threading").Event()
         self._spin_thread = __import__("threading").Thread(
@@ -515,15 +516,10 @@ class SkillLiveClient:
         self._spin_thread.start()
 
     def _spin_loop(self) -> None:
-        import rclpy
-
-        while not self._spin_stop.is_set() and rclpy.ok():
-            try:
-                self.executor.spin_once(timeout_sec=0.02)
-            except Exception:  # noqa: BLE001
-                if self._spin_stop.is_set() or not rclpy.ok():
-                    break
-                time.sleep(0.01)
+        try:
+            self.executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_joint_state(self, message: Any) -> None:
         names = {str(n): float(p) for n, p in zip(message.name, message.position, strict=False)}
@@ -932,12 +928,12 @@ class SkillLiveClient:
 
     def close(self) -> None:
         self._spin_stop.set()
-        if self._spin_thread is not None:
-            self._spin_thread.join(timeout=1.5)
         try:
-            self.executor.shutdown()
+            self.executor.shutdown(timeout_sec=1.0)
         except Exception:  # noqa: BLE001
             pass
+        if self._spin_thread is not None:
+            self._spin_thread.join(timeout=1.5)
         try:
             self.node.destroy_node()
         except Exception:  # noqa: BLE001

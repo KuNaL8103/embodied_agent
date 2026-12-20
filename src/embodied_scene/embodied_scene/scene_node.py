@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import signal
 import threading
 import time
@@ -100,6 +101,7 @@ class SceneNode:
         from diagnostic_msgs.msg import DiagnosticArray
         from rclpy.action import ActionClient, ActionServer
         from rclpy.callback_groups import ReentrantCallbackGroup
+        from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
         from rclpy.parameter import Parameter
         from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -117,6 +119,13 @@ class SceneNode:
             for name, value in sorted((parameter_overrides or {}).items())
         ]
         self.node = Node("scene_node", parameter_overrides=overrides)
+        # High-rate observation/state callbacks run on a dedicated lightweight
+        # single-threaded executor.  Keeping them off the action executor avoids
+        # Python MultiThreadedExecutor busy-spinning on ready subscriptions
+        # while the long scene-update callback is in flight.
+        self.io_node = Node(f"scene_node_io_{os.getpid()}_{id(self)}")
+        self._io_executor = SingleThreadedExecutor()
+        self._io_executor.add_node(self.io_node)
         for name, default in (
             ("config_dir", ""),
             ("scene_config", ""),
@@ -321,70 +330,66 @@ class SceneNode:
             durability=DurabilityPolicy.VOLATILE,
         )
         self._subscriptions = [
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 Image,
                 self.color_topic,
                 self._on_color_image,
                 camera_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 Image,
                 self.depth_topic,
                 self._on_depth_image,
                 camera_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 CameraInfo,
                 self.color_info_topic,
                 self._on_color_info,
                 info_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 CameraInfo,
                 self.depth_info_topic,
                 self._on_depth_info,
                 info_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 Clock,
                 self.clock_topic,
                 self._on_clock,
                 reliable_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 DiagnosticArray,
                 self.raw_diagnostics_topic,
                 self._on_diagnostics,
                 reliable_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 JointState,
                 self.joint_states_topic,
                 self._on_joint_state,
                 joint_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 TFMessage,
                 self.tf_topic,
                 self._on_tf,
                 tf_qos,
-                callback_group=self._callback_group,
             ),
-            self.node.create_subscription(
+            self.io_node.create_subscription(
                 TFMessage,
                 self.tf_static_topic,
                 self._on_tf_static,
                 tf_static_qos,
-                callback_group=self._callback_group,
             ),
         ]
+
+        self._io_thread = threading.Thread(
+            target=self._spin_io_executor, name="scene_node_io_spin", daemon=True
+        )
+        self._io_thread.start()
 
         graph_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -1610,6 +1615,12 @@ class SceneNode:
         return response
 
     # --------------------------------------------------------------- lifecycle
+    def _spin_io_executor(self) -> None:
+        try:
+            self._io_executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
+
     def shutdown(self) -> None:
         if self._shutdown_event.is_set():
             return
@@ -1624,6 +1635,24 @@ class SceneNode:
             pass
         try:
             self.node.destroy_service(self.get_graph_srv)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._io_executor.shutdown(timeout_sec=1.0)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self._io_thread.is_alive():
+                self._io_thread.join(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
+        for sub in self._subscriptions:
+            try:
+                self.io_node.destroy_subscription(sub)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.io_node.destroy_node()
         except Exception:  # noqa: BLE001
             pass
         self.log.info("scene_node shutting down")
@@ -1649,23 +1678,43 @@ def main(args: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _request_stop)
     node: SceneNode | None = None
     executor: MultiThreadedExecutor | None = None
+    spin_thread: threading.Thread | None = None
     try:
         node = SceneNode()
-        executor = MultiThreadedExecutor(num_threads=6)
+        executor = MultiThreadedExecutor(num_threads=4)
         executor.add_node(node.node)
-        while rclpy.ok() and not stop_event.is_set():
-            executor.spin_once(timeout_sec=0.1)
+
+        def _spin_executor() -> None:
+            try:
+                executor.spin()
+            except Exception:  # noqa: BLE001
+                pass
+
+        spin_thread = threading.Thread(
+            target=_spin_executor, name="scene_node_ros_spin", daemon=True
+        )
+        spin_thread.start()
+        while rclpy.ok() and not stop_event.wait(0.1):
+            pass
     except KeyboardInterrupt:
         pass
     finally:
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
+        if executor is not None:
+            try:
+                executor.shutdown(timeout_sec=2.0)
+            except Exception:  # noqa: BLE001
+                pass
+        if spin_thread is not None:
+            spin_thread.join(timeout=2.0)
         if node is not None:
             try:
                 node.shutdown()
-            except Exception:  # noqa: BLE001
-                pass
-        if executor is not None:
-            try:
-                executor.shutdown()
             except Exception:  # noqa: BLE001
                 pass
         if node is not None:

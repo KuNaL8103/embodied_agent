@@ -188,26 +188,23 @@ class TrajectoryExecutor:
             self._spin_thread.start()
 
     def _spin_loop(self) -> None:
-        while not self._spin_stop and rclpy.ok():
-            try:
-                self._executor.spin_once(timeout_sec=0.02)
-            except Exception:  # noqa: BLE001
-                if self._spin_stop or not rclpy.ok():
-                    break
-                time.sleep(0.01)
+        try:
+            self._executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
 
     def close(self) -> None:
         if not self._owns_node:
             return
         self._spin_stop = True
+        if self._executor is not None:
+            try:
+                self._executor.shutdown(timeout_sec=1.0)
+            except Exception:  # noqa: BLE001
+                pass
         thread = self._spin_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=1.5)
-        if self._executor is not None:
-            try:
-                self._executor.shutdown()
-            except Exception:  # noqa: BLE001
-                pass
         try:
             self._node.destroy_node()
         except Exception:  # noqa: BLE001

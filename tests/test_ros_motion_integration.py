@@ -576,14 +576,23 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
         # while motion is still active even on a busy host.
         from dataclasses import replace
 
+        speed_scale = 4.0
         timed = replace(
             timed,
-            times_s=timed.times_s * 2.0,
-            velocities=timed.velocities / 2.0,
-            accelerations=(timed.accelerations / 4.0 if timed.accelerations is not None else None),
-            duration_s=timed.duration_s * 2.0,
+            times_s=timed.times_s * speed_scale,
+            velocities=timed.velocities / speed_scale,
+            accelerations=(
+                timed.accelerations / (speed_scale**2) if timed.accelerations is not None else None
+            ),
+            duration_s=timed.duration_s * speed_scale,
         )
         harness.start()
+        # Start the synthetic monitor stream immediately so monitor startup is
+        # never mistaken for a stale/missing stream on a busy host.
+        publisher = SyntheticJointStatePublisher(
+            "/test_joint_states", clock_getter=lambda: harness.latest["clock_s"]
+        )
+        publisher.start()
         harness.wait_nominal_home()
         harness.wait_fresh_state(5.0)
         executor = TrajectoryExecutor(config_dir=ROOT / "config", node=harness.node)
@@ -596,12 +605,6 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
             5.0,
             "executor joint-state subscription",
         )
-        # Start the synthetic monitor stream only after one-time setup, then
-        # clear any startup grace latch so injection is observed from nominal.
-        publisher = SyntheticJointStatePublisher(
-            "/test_joint_states", clock_getter=lambda: harness.latest["clock_s"]
-        )
-        publisher.start()
         harness.spin_for(0.25)
         reset_safety = harness.reset_safety("test setup stabilization")
         assert reset_safety.success, reset_safety.message

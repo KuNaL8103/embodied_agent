@@ -436,19 +436,27 @@ deterministic synthetic tracking passed 10/10 scenarios.
   (`BUSY`) with cancellation, deadline, and e-stop handling.
 - **ROS/tooling:** `skill_server_node` uses shared lightweight state
   subscriptions to avoid executor contention during planning/execution;
-  `skills.launch.py` launches simulation, perception, scene, motion, safety,
-  and skills with `eval_mode=false`; `scripts/demo_skills.py` provides a
-  developer harness in controlled-fixture or full-ROS modes. Development-seed
-  validation uses a disclosed controlled physical fixture plus a fresh
-  perception-driven live pilot; these are component validations, not full-system
-  benchmarks. Controlled-fixture results (frozen manifest, 80 episodes):
-  **76/80 succeeded (95.0%)** with all family thresholds met — container
-  pick/place 29/30 (96.7%), relative placement 10/10 (100%), two-block stack
-  10/10 (100%), three-block stack 10/10 (100%), marked-region push 8/10 (80%),
-  low-effort slip stress 9/10 (90%) — and all 80 episodes ended `NOMINAL` with
-  zero safety faults; failed episodes retain typed outcomes and preserved
-  attempts. The fresh perception-driven live pilot details are recorded below
-  and in [docs/TESTING.md](docs/TESTING.md).
+  high-rate state subscriptions in scene, perception, and motion nodes run on
+  dedicated lightweight single-threaded I/O executors; `skills.launch.py`
+  launches simulation, perception, scene, motion, safety, and skills with
+  `eval_mode=false`; `scripts/demo_skills.py` provides a developer harness in
+  controlled-fixture or full-ROS modes. Development-seed validation currently
+  consists of a disclosed controlled physical fixture (non-autonomous) plus a
+  fresh five-case perception-driven live pilot. **Full
+  live-perception family validation has not yet been completed** (>=30
+  container pick/place episodes covering cubes and cylinders, >=10 relative
+  placement, >=10 two-block stacks, >=10 three-block stacks, >=10 marked-region
+  pushes, and genuine physical slip detection); the five-case pilot is
+  preliminary evidence and does not satisfy those family counts. Controlled
+  fixture results (frozen manifest, 80 episodes): **76/80 succeeded (95.0%)**
+  with all family thresholds met — container pick/place 29/30 (96.7%),
+  relative placement 10/10 (100%), two-block stack 10/10 (100%), three-block
+  stack 10/10 (100%), marked-region push 8/10 (80%), low-effort slip stress
+  9/10 (90%) — and all 80 episodes ended `NOMINAL` with zero safety faults;
+  failed episodes retain typed outcomes and preserved attempts. These are
+  component validations, not full-system benchmarks. Live pilot and runtime
+  reliability details are recorded below and in
+  [docs/TESTING.md](docs/TESTING.md).
 
 ### MuJoCo simulation and ROS 2 integration
 
@@ -574,7 +582,10 @@ full-system benchmark execution. Perception, scene understanding, motion
 planning, and geometric manipulation skills are implemented and validated as
 subsystems (including live perception → scene graph → collision payload →
 motion execution and fresh perception-driven skill execution through
-`/skills/execute`); however, the system cannot yet autonomously interpret a
+`/skills/execute`). Full live-perception manipulation validation across the
+required family counts, runtime qualification under sustained CPU-only host
+contention, and independent per-family physical evaluation of live episodes
+remain outstanding. The system cannot yet autonomously interpret a
 natural-language instruction, synthesize a symbolic plan, or choose/sequence
 skills end-to-end without an external client. Motion planning consumes explicit
 collision payloads from live scene updates or controlled fixtures.
@@ -999,16 +1010,16 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS (220 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **323 passed** (57 deselected, 34.58 s) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (8.71 s; including scene and manipulation-skill privileged/actuator isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (64.77 s) |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean (27.36 s) |
-| ROS integration tests (`pytest -m "integration and not render" tests`) | **32 passed** together (283.45 s; non-render ROS/integration suite including scene and skill action tests) |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean (185.32 s; real pipeline + real ROS action, local pinned weights) |
+| `ruff check .` / `ruff format --check .` | PASS (222 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **330 passed** (57 deselected, 37.29 s) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (10.41 s; including scene and manipulation-skill privileged/actuator isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (62.32 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean (47.29 s) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **31 passed** clean (152.58 s; non-render ROS/integration suite including scene, skill, monitor and motion action tests; a later rerun under a multi-second host scheduling pause had one timing-sensitive concurrent-goal failure preserved in local evidence) |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean (181.59 s; real pipeline + real ROS action, local pinned weights) |
 | Scene/perception-focused tests | Included in unit/architecture totals above (scene geometry/tracking/eligibility/collision plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation after the final test-hardening edits**; selected suites above were run individually and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages (43.2 s) |
+| `colcon build --symlink-install` | PASS — 10 packages (46.0 s) |
 | `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
@@ -1235,7 +1246,7 @@ on 20 development scenes.
 | Offline motion study (`artifacts/scene_understanding/motion_study/`) | Seed 1011 semantic/decomposed-container scene: direct `INVALID_PATH` (12.29 mm, `right_finger-scene_obj_0002`) vs RRT-Connect success (3 waypoints, 21.73 mm, 1.484 s); seed 1018 unknown-obstacle-only payload: direct `INVALID_PATH` (14.90 mm, `left_finger-scene_obj_0009`) vs RRT-Connect success (3 waypoints, 21.70 mm, 0.950 s); stale/replay/version checks rejected; offline replay rejected by motion service |
 | Scene pipeline performance (offline 40 scenes) | Downstream total mean 0.887 s (median 0.744, p95 1.553, max 4.872); table plane mean 0.118 s; instance extraction/geometry mean 0.371 s; obstacle discovery mean 0.095 s; relations mean 0.025 s; semantic consistency mean 0.041 s; tracking mean 0.0014 s; collision conversion mean 0.0007 s; process RSS mean 755 MiB (max 782 MiB); evaluation wall mean 13.84 s including provenance settling/rendering; CPU thermal telemetry unavailable |
 | Live resources/thermal & preserved attempts | Process-tree peak RSS **4103.95 MiB** (real perception worker/models + simulator + scene + monitor + motion); available memory minimum 4723.85 MiB; host 1-min load up to 14.60; GPU temp 54.0–65.5 °C while GPU memory used 0 MiB; 27 live attempt files (6 earlier failed attempts preserved); independent monitor wall-stale e-stops occurred in 9/20 cases (11 explicit reset recoveries across reset/pre-motion), every event recorded; all 20 final motion executions ran with `NOMINAL` safety and zero unintended contacts |
-| Scene tests/build | Scene/perception/eligibility/tracking/collision suites included in final totals; full suites: unit 323, architecture 34, sim non-render 16, integration non-render 32, render 8, models 2; Ruff clean; 10-package colcon build; colcon test 22 passed |
+| Scene tests/build | Scene/perception/eligibility/tracking/collision suites included in latest local totals; runtime reliability change-set suites: unit 330, architecture 34, sim non-render 16, integration non-render (non-model) 31 clean, render 8 clean, colcon test 22 passed; Ruff clean 222 files; 10-package colcon build |
 | Genuine scene media (`docs/media/`) | 5 PNG figures **63–315 KB** each (<2 MB), generated from genuine saved graphs/recorded observations/live case; evidence JSON under `artifacts/scene_understanding/demos/` |
 
 ### Manipulation-skill validation
@@ -1243,6 +1254,23 @@ on 20 development scenes.
 These are component validations on development seeds with frozen manifests
 (held-out seeds 9001–9100 untouched), not full-system benchmark results.
 Evidence: `artifacts/manipulation_skills/`.
+
+**Current validation scope:** the controlled physical fixture below is a
+disclosed non-autonomous fixture (exact fixture geometry, in-process MuJoCo) and
+is not live perception-driven validation. The live ROS evidence below is a
+five-case pilot only. Mandatory full-family live validation (>=30 container
+pick/place episodes covering cubes and cylinders, >=10 relative placement,
+>=10 two-block stacks, >=10 three-block stacks, >=10 marked-region pushes, and
+genuine physical slip detection) has not yet been completed; no live
+family-level success rates are claimed. Runtime qualification under CPU-only
+host scheduling contention is also incomplete; a monitor scheduling-pause guard
+discounts only the independent monitor's own detected descheduled intervals
+from stream-age timers without changing configured safety thresholds, and on
+hosts with >=4 logical CPUs simulator physics/state threads share one dedicated
+safety CPU with the independent monitor while rendering/llvmpipe threads use
+the remaining CPUs. High-rate state subscriptions run on dedicated lightweight
+single-threaded I/O executors; measured idle stack CPU dropped from ~430% to
+~175% of one CPU in local CPU-only runs.
 
 **Controlled physical fixture (disclosed non-autonomous fixture with exact
 fixture geometry and real MuJoCo contact physics; frozen manifest

@@ -618,6 +618,7 @@ class SimNode(Node):
             {
                 "safety_state": safety_state,
                 "estop_engaged": diag["safety"]["estop_engaged"],
+                "safety_reset_count": int(self.world.safety.reset_count),
                 "active_faults": ",".join(diag["safety"]["active_faults"]),
                 "estop_latency_s": diag["estop_latency_s"],
                 "max_estop_latency_s": diag["max_estop_latency_s"],
@@ -746,6 +747,7 @@ class SimNode(Node):
     def _handle_reset_safety(self, request: Any, response: Any) -> Any:
         ok, message = self.world.reset_safety(str(request.reason) or "unspecified")
         self._publish_safety(force=True)
+        self._publish_diagnostics(force=True)
         response.success = bool(ok)
         response.message = message
         return response
@@ -1130,11 +1132,14 @@ class SimNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
+    from .runtime_affinity import configure_safety_core_affinity
+
     stop_event = threading.Event()
 
     def _request_stop(_signum: int, _frame: Any) -> None:
         stop_event.set()
 
+    affinity_report = configure_safety_core_affinity()
     rclpy.init(args=args)
     # Install shutdown handlers after rclpy initialization so publications remain
     # valid while the physics and rendering threads stop cleanly.
@@ -1142,16 +1147,33 @@ def main(args: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _request_stop)
     node: SimNode | None = None
     executor: MultiThreadedExecutor | None = None
+    spin_thread: threading.Thread | None = None
     try:
         node = SimNode()
-        executor = MultiThreadedExecutor(num_threads=6)
+        if affinity_report.get("enabled"):
+            node.get_logger().info(
+                "safety-core placement: sim_node physics/state on CPU "
+                f"{affinity_report['safety_cpu']}, rendering on CPUs "
+                f"{affinity_report['render_cpus']}"
+            )
+        executor = MultiThreadedExecutor(num_threads=4)
         executor.add_node(node)
+
+        def _spin_executor() -> None:
+            try:
+                executor.spin()
+            except Exception:  # noqa: BLE001
+                pass
+
+        spin_thread = threading.Thread(target=_spin_executor, name="sim_node_ros_spin", daemon=True)
+        spin_thread.start()
         try:
-            while rclpy.ok() and not stop_event.is_set():
-                executor.spin_once(timeout_sec=0.1)
+            while rclpy.ok() and not stop_event.wait(0.1):
+                pass
         finally:
+            executor.shutdown(timeout_sec=2.0)
+            spin_thread.join(timeout=2.0)
             node.shutdown()
-            executor.shutdown()
     except KeyboardInterrupt:
         pass
     except Exception as exc:  # noqa: BLE001
@@ -1164,6 +1186,12 @@ def main(args: list[str] | None = None) -> None:
             print(f"sim_node failed to start: {type(exc).__name__}: {exc}")
         raise
     finally:
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
         if node is not None:
             try:
                 node.destroy_node()

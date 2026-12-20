@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import signal
 import threading
 import time
@@ -15,7 +16,7 @@ import rclpy
 from builtin_interfaces.msg import Duration
 from diagnostic_msgs.msg import DiagnosticArray
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
@@ -107,6 +108,12 @@ class MotionServiceNode(Node):
         )
         self._scene_lock = threading.RLock()
         self._callback_group = ReentrantCallbackGroup()
+        # High-rate state listeners run on a dedicated lightweight
+        # single-threaded executor so service callbacks remain concurrent
+        # without MultiThreadedExecutor dispatch overhead on every message.
+        self.io_node = Node(f"motion_service_io_{os.getpid()}_{id(self)}", context=self.context)
+        self._io_executor = SingleThreadedExecutor()
+        self._io_executor.add_node(self.io_node)
         self._last_joint_warning_wall = 0.0
         self._diagnostics_reset_generation: int | None = None
         qos_sensor = QoSProfile(
@@ -114,19 +121,17 @@ class MotionServiceNode(Node):
             depth=10,
             reliability=ReliabilityPolicy.BEST_EFFORT,
         )
-        self.create_subscription(
+        self.io_node.create_subscription(
             JointState,
             joint_states_topic,
             self._on_joint_state,
             qos_sensor,
-            callback_group=self._callback_group,
         )
-        self.create_subscription(
+        self.io_node.create_subscription(
             DiagnosticArray,
             diagnostics_topic,
             self._on_diagnostics,
             QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
-            callback_group=self._callback_group,
         )
         self.solve_ik_service = self.create_service(
             SolveIK,
@@ -146,6 +151,10 @@ class MotionServiceNode(Node):
             self._handle_update_planning_scene,
             callback_group=self._callback_group,
         )
+        self._io_thread = threading.Thread(
+            target=self._spin_io_executor, name="motion_service_io_spin", daemon=True
+        )
+        self._io_thread.start()
         self.get_logger().info(
             "motion_service_node ready: "
             f"ik={self.motion_cfg.services.solve_ik} "
@@ -468,7 +477,26 @@ class MotionServiceNode(Node):
             response.scene_version = self.scene.version
             return response
 
+    def _spin_io_executor(self) -> None:
+        try:
+            self._io_executor.spin()
+        except Exception:  # noqa: BLE001
+            pass
+
     def shutdown(self) -> None:
+        try:
+            self._io_executor.shutdown(timeout_sec=1.0)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self._io_thread.is_alive():
+                self._io_thread.join(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.io_node.destroy_node()
+        except Exception:  # noqa: BLE001
+            pass
         self.get_logger().info("motion_service_node shutting down")
 
 
@@ -483,23 +511,43 @@ def main(args: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _request_stop)
     node: MotionServiceNode | None = None
     executor: MultiThreadedExecutor | None = None
+    spin_thread: threading.Thread | None = None
     try:
         node = MotionServiceNode()
         executor = MultiThreadedExecutor(num_threads=4)
         executor.add_node(node)
-        while rclpy.ok() and not stop_event.is_set():
-            executor.spin_once(timeout_sec=0.1)
+
+        def _spin_executor() -> None:
+            try:
+                executor.spin()
+            except Exception:  # noqa: BLE001
+                pass
+
+        spin_thread = threading.Thread(
+            target=_spin_executor, name="motion_service_ros_spin", daemon=True
+        )
+        spin_thread.start()
+        while rclpy.ok() and not stop_event.wait(0.1):
+            pass
     except KeyboardInterrupt:
         pass
     finally:
+        # Launch may deliver SIGINT both to the process group and by
+        # forwarding from the parent; ignore duplicate SIGINT during cleanup.
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except Exception:  # noqa: BLE001
+            pass
+        if executor is not None:
+            try:
+                executor.shutdown(timeout_sec=2.0)
+            except Exception:  # noqa: BLE001
+                pass
+        if spin_thread is not None:
+            spin_thread.join(timeout=2.0)
         if node is not None:
             try:
                 node.shutdown()
-            except Exception:  # noqa: BLE001
-                pass
-        if executor is not None:
-            try:
-                executor.shutdown()
             except Exception:  # noqa: BLE001
                 pass
         if node is not None:

@@ -98,7 +98,11 @@ def test_eval_mode_is_fixed_at_startup_and_reset_scenario_enforces_match(eval_ha
             SafetyStatus, "/safety/status", messages["safety"].append, qos_latched
         ),
     ]
-    harness.spin_for(1.5)
+    harness.wait_until(
+        lambda: all(messages[key] for key in ("joint", "tf", "diag", "safety")),
+        8.0,
+        "ordinary telemetry topics after reset",
+    )
     for sub in subs:
         node.destroy_subscription(sub)
     for key in ("joint", "tf", "diag", "safety"):

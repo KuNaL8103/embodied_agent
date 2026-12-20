@@ -18,7 +18,7 @@ perception-to-motion flows; none are full-system benchmark results.
 | Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
 | Event-driven open-vocabulary perception | **Validated** |
 | RGB-D 3D scene understanding and spatial reasoning | **Validated** |
-| Reusable geometric manipulation skills | **Validated** |
+| Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot; full live family validation pending) |
 | Local LLM symbolic planning and deterministic validation | Planned |
 | Reactive behavior-tree executive and autonomous recovery | Planned |
 | Integrated evaluation and quantitative benchmarking | Planned |
@@ -249,9 +249,14 @@ and tests/build evidence were added; all full-system benchmark results remain
   (pick/place containers, relative placement, two/three-block stacks, marked-
   region pushes, deliberate low-effort slip stress) with a fresh
   perception-driven live ROS pilot using real pinned models, `eval_mode=false`,
-  runtime privileged-interface audits, and safety-recovery logging. These are
-  component validation results, not full-system benchmark results; all
-  full-system benchmarks remain **NOT RUN**.
+  runtime privileged-interface audits, and safety-recovery logging. The
+  controlled fixture is explicitly non-autonomous; the live pilot currently
+  covers only five cases. Mandatory full-family live validation (>=30 container
+  pick/place episodes covering cubes and cylinders, >=10 relative placement,
+  >=10 two-block stacks, >=10 three-block stacks, >=10 marked-region pushes,
+  and genuine physical slip detection) remains outstanding. These are component
+  validation results, not full-system benchmark results; all full-system
+  benchmarks remain **NOT RUN**.
 - Controlled physical-fixture validation (frozen development seeds, disclosed
   non-autonomous fixture; frozen manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`)
   passed every family threshold: 76/80 episodes succeeded (95.0%) with 80/80

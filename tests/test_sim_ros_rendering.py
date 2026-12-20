@@ -88,14 +88,28 @@ def test_rgbd_camera_info_alignment_tf_and_observation_age(render_harness):
             and diag
         ):
             break
-    for sub in subs:
-        node.destroy_subscription(sub)
     for key in ("color", "depth", "color_info", "depth_info", "joints"):
         assert frames[key], f"missing {key} messages"
-    color = frames["color"][-1]
-    depth = frames["depth"][-1]
-    color_info = frames["color_info"][-1]
-    depth_info = frames["depth_info"][-1]
+    # Topics are collected independently; select the newest complete RGB-D
+    # stamp set instead of assuming each subscription's latest message is from
+    # the same frame.
+    by_stamp: dict[str, dict[tuple[int, int], object]] = {
+        key: {} for key in ("color", "depth", "color_info", "depth_info")
+    }
+    for key in by_stamp:
+        for message in frames[key]:
+            stamp_key = (
+                int(message.header.stamp.sec),
+                int(message.header.stamp.nanosec),
+            )
+            by_stamp[key][stamp_key] = message
+    common_stamps = set.intersection(*(set(entries) for entries in by_stamp.values()))
+    assert common_stamps
+    selected_stamp = max(common_stamps)
+    color = by_stamp["color"][selected_stamp]
+    depth = by_stamp["depth"][selected_stamp]
+    color_info = by_stamp["color_info"][selected_stamp]
+    depth_info = by_stamp["depth_info"][selected_stamp]
     assert color.encoding == "rgb8"
     assert (color.width, color.height, color.step) == (320, 240, 320 * 3)
     assert len(color.data) == 320 * 240 * 3
@@ -152,12 +166,21 @@ def test_rgbd_camera_info_alignment_tf_and_observation_age(render_harness):
     assert abs(np.linalg.norm([q.x, q.y, q.z, q.w]) - 1.0) < 1e-6
     del listener
     # Rendering diagnostics report bounded queues and real published frames.
-    harness.spin_for(0.3)
-    assert diag
-    diag_by_name = {
-        status.name: {kv.key: kv.value for kv in status.values} for status in diag[-1].status
-    }
-    render_stats = diag_by_name["rendering"]
+    # Wait for a periodic diagnostic that was produced after the observed
+    # frames so the measured publish-rate window is populated deterministically.
+    deadline = time.monotonic() + 5.0
+    render_stats = {}
+    while time.monotonic() < deadline:
+        harness.spin_for(0.1)
+        if not diag:
+            continue
+        diag_by_name = {
+            status.name: {kv.key: kv.value for kv in status.values} for status in diag[-1].status
+        }
+        render_stats = diag_by_name.get("rendering", {})
+        if float(render_stats.get("camera_publish_rate_hz", 0.0)) > 0.5:
+            break
+    assert render_stats
     assert int(render_stats["camera_frames_published"]) >= 1
     assert render_stats["render_worker_alive"] == "True"
     assert int(render_stats["render_queue_depth"]) <= 1
@@ -166,6 +189,8 @@ def test_rgbd_camera_info_alignment_tf_and_observation_age(render_harness):
     assert float(render_stats["depth_latency_ms"]) > 0.0
     assert float(render_stats["observation_age_sim_s"]) < 3.0
     assert float(render_stats["camera_publish_rate_hz"]) > 0.5
+    for sub in subs:
+        node.destroy_subscription(sub)
 
 
 def test_slow_rendering_does_not_block_cancellation_estop_or_reset(render_harness):

@@ -383,6 +383,73 @@ deterministic synthetic tracking passed 10/10 scenarios.
   monitor failure injection, resource/lifecycle measurements, feature-based
   media, and public technical documentation.
 
+### Autonomous geometric manipulation skills
+
+- **Reusable skill catalog (`embodied_skills`):** deterministic ROS-independent
+  grasp synthesis and parameterized skills exposed through the thin
+  `/skills/execute` (`ExecuteSkill`) action: `reach`, `grasp`, `pick`, `place`,
+  `push`, `stack`, `release`, `retreat`, `move_to_perception_pose`, and
+  `move_home`. `scripts/export_skill_catalog.py` deterministically exports
+  `config/skill_catalog.yaml` from `config/skills.yaml` and the implemented
+  registry; `--check` verifies the checked-in catalog.
+- **Grasp and placement synthesis:** geometric candidates (top-down square,
+  axis-aligned box, cylinder/sphere/elongated, and tall-object side grasps) are
+  scored and filtered with deterministic IK, joint-limit, and isolated-scene
+  collision checks. Placement plans support observed hollow containers, marked
+  regions, support surfaces, two/three-block stacks, and relative relations
+  (`left_of`, `right_of`, `in_front_of`, `behind`, `near`) with symmetry-aware
+  yaw selection and bounded free-axis clearance offsets.
+- **Holding, contact, and verification:** a holding state machine
+  (`EMPTY`/`CANDIDATE`/`PROVISIONALLY_HELD`/`VERIFIED_HELD`/`UNCERTAIN`/
+  `RELEASED`/`LOST`) monitors measured gripper width, closure effort/stall,
+  lift height, and optional fresh targeted visual verification; deliberate
+  low-effort closure is detected physically as `GRASP_SLIP` rather than
+  reported as success. MuJoCo no-slip friction iterations keep otherwise
+  stable carried grasps physically held under gravity without artificial soft
+  contact creep; contact faults report the offending body pair and force.
+  Carried/placed objects attach only in the isolated planning model (never in
+  live MuJoCo physics), with narrow allowed-contact policies for intended
+  gripper/object/support contacts and safe post-release retreat (including
+  collision-checked support-adjacent retreat with only the narrow gripper links
+  allowed near the released object and supporting block). Push retreats 0.15 m
+  to clear conservative robot-exclusion volumes before fresh post-push
+  observation; planned contacts remain collision-checked. Stack verification
+  requires the relocated object to be freshly observed and, when the support
+  is occluded by the stacked object, explicitly reuses the prior
+  freshness-validated support geometry while asserting `on_top_of`/
+  `supported_by` from reconstructed support-plane elevation and midpoint-grid
+  footprint overlap (robust to sub-millimetre dimension estimation differences).
+- **Scene integration:** skills resolve persistent scene-graph identities from
+  `/scene/get_graph`, refresh through targeted `UpdateScene` requests with
+  validated queries and relocation hints, reject stale/reset/version-mismatched
+  or offline-replay graphs, and verify fresh post-placement/push observations.
+  Scene tracking preserves persistent IDs across manipulation hints and prevents
+  depth-only unknown-obstacle clusters from overwriting perceived semantic
+  objects or observed container interiors.
+- **Structured results and failure handling:** typed outcomes include `SUCCESS`,
+  `NO_GRASP_FEASIBLE`, `GRASP_NO_CONTACT`, `GRASP_SLIP`, `MOTION_PLAN_FAILED`,
+  `UNREACHABLE`, `COLLISION_EVENT`, `OBJECT_NOT_FOUND`, `OBJECT_MOVED`,
+  `STALE_SCENE`, `PLACE_UNSTABLE`, `TIMEOUT`, `CANCELLED`, `ESTOPPED`, and
+  structured parameter/verification codes. Results report holding state,
+  declared/verified effects, stage timings, scene version/reset generation,
+  optional JSONL traces, and details; one active skill is allowed at a time
+  (`BUSY`) with cancellation, deadline, and e-stop handling.
+- **ROS/tooling:** `skill_server_node` uses shared lightweight state
+  subscriptions to avoid executor contention during planning/execution;
+  `skills.launch.py` launches simulation, perception, scene, motion, safety,
+  and skills with `eval_mode=false`; `scripts/demo_skills.py` provides a
+  developer harness in controlled-fixture or full-ROS modes. Development-seed
+  validation uses a disclosed controlled physical fixture plus a fresh
+  perception-driven live pilot; these are component validations, not full-system
+  benchmarks. Controlled-fixture results (frozen manifest, 80 episodes):
+  **76/80 succeeded (95.0%)** with all family thresholds met — container
+  pick/place 29/30 (96.7%), relative placement 10/10 (100%), two-block stack
+  10/10 (100%), three-block stack 10/10 (100%), marked-region push 8/10 (80%),
+  low-effort slip stress 9/10 (90%) — and all 80 episodes ended `NOMINAL` with
+  zero safety faults; failed episodes retain typed outcomes and preserved
+  attempts. The fresh perception-driven live pilot details are recorded below
+  and in [docs/TESTING.md](docs/TESTING.md).
+
 ### MuJoCo simulation and ROS 2 integration
 
 - **`sim_node` single live actuator owner:** the pinned MuJoCo Menagerie Franka
@@ -501,15 +568,16 @@ deterministic synthetic tracking passed 10/10 scenarios.
   Open3D RGB-D reconstruction, local Ollama/Qwen3 structured output, py_trees
   behavior trees, and TOPPRA time parameterization.
 
-**Not yet implemented:** autonomous manipulation skills (`embodied_skills`),
-local LLM planner node (`embodied_task_planning`), behavior-tree executive
-(`embodied_executive`), full evaluation runner/node, and full-system benchmark
-execution. Perception and scene understanding are implemented and validated on
-frozen development scenes with evaluator ground truth, and live scene graphs
-convert to motion collision payloads; however, the system cannot yet
-autonomously interpret a natural-language instruction, synthesize/execute
-manipulation skills, or manipulate objects end-to-end. Motion planning consumes
-explicit collision payloads from live scene updates or controlled fixtures.
+**Not yet implemented:** local LLM planner node (`embodied_task_planning`),
+behavior-tree executive (`embodied_executive`), full evaluation runner/node, and
+full-system benchmark execution. Perception, scene understanding, motion
+planning, and geometric manipulation skills are implemented and validated as
+subsystems (including live perception → scene graph → collision payload →
+motion execution and fresh perception-driven skill execution through
+`/skills/execute`); however, the system cannot yet autonomously interpret a
+natural-language instruction, synthesize a symbolic plan, or choose/sequence
+skills end-to-end without an external client. Motion planning consumes explicit
+collision payloads from live scene updates or controlled fixtures.
 
 ## Technology stack
 
@@ -550,6 +618,8 @@ embodied_agent/
 │   ├── motion.yaml, safety.yaml    # motion-planning and independent safety configuration
 │   ├── perception.yaml             # perception thresholds, prompts, colors, regions, worker/observation config
 │   ├── scene.yaml                  # RGB-D geometry, freshness, unknown obstacles, tracking, spatial relations, collision config
+│   ├── skills.yaml                 # manipulation-skill frames, poses, grasp/place/push/holding/verification/trace config
+│   ├── skill_catalog.yaml          # deterministic catalog generated from implemented skills
 │   ├── profiles/{cpu_only,gpu_split,gpu_full}.yaml
 │   └── scenarios/                  # development, showcase, calibration, validation scenes
 ├── scripts/
@@ -560,7 +630,9 @@ embodied_agent/
 │   ├── generate_motion_demos.py    # motion-planning demonstrations and public media
 │   ├── generate_perception_demos.py # perception public media from genuine saved model outputs
 │   ├── generate_scene_demos.py     # scene-understanding public media from genuine saved evidence
-│   ├── validation/                 # perception/scene/motion validation runners, controlled fixtures
+│   ├── export_skill_catalog.py     # deterministic skill catalog exporter/check
+│   ├── demo_skills.py              # developer harness (controlled fixture or full ROS stack)
+│   ├── validation/                 # perception/scene/motion/skill validation runners, controlled fixtures
 │   ├── measure_sim_performance.py  # simulation/rendering/controller measurements
 │   ├── generate_simulation_demos.py
 │   └── smoke/                      # dependency validation scripts + scene fixture
@@ -570,10 +642,10 @@ embodied_agent/
 │   ├── embodied_motion/            # implemented kinematics, IK, planning, timing, safety, ROS nodes
 │   ├── embodied_perception/        # implemented perception pipeline, inference worker, ROS perception_node
 │   ├── embodied_scene/             # implemented RGB-D scene pipeline, tracking, spatial relations, scene_node
-│   ├── embodied_skills/            # scaffold: manipulation skills planned
+│   ├── embodied_skills/            # implemented grasp/placement synthesis, reusable skills, /skills/execute server
 │   ├── embodied_task_planning/     # scaffold: local LLM planning planned
 │   ├── embodied_executive/         # scaffold: behavior-tree executive planned
-│   ├── embodied_bringup/           # sim/motion/perception/scene launch files, RViz config, env_probe
+│   ├── embodied_bringup/           # sim/motion/perception/scene/skills launch files, RViz config, env_probe
 │   └── embodied_eval/              # hashing, trace recorder, evaluator client, perception/scene metrics
 ├── tests/                          # unit, architecture, integration, sim, render, models suites
 ├── benchmarks/                     # splits, profiles, instruction families (NOT RUN)
@@ -821,6 +893,54 @@ python3 scripts/validation/scene_live_validation.py --tracking-sequence
 python3 scripts/generate_scene_demos.py
 ```
 
+Launch the complete simulation, perception, scene, motion, safety, and
+manipulation-skill stack (`eval_mode` defaults to `false`):
+
+```bash
+source scripts/env.sh
+
+ros2 launch embodied_bringup skills.launch.py \
+    scenario:=basic_pick_place \
+    seed:=1011 \
+    headless:=true \
+    viewer:=false \
+    eval_mode:=false \
+    camera_rate:=1.0 \
+    resource_profile:=cpu_only \
+    perception_timeout:=360.0 \
+    scene_timeout:=360.0 \
+    observation_wait_timeout:=25.0 \
+    enable_trace:=true \
+    rviz:=false
+```
+
+The `/skills/execute` (`ExecuteSkill` action) accepts catalog-only skill names
+(`reach`, `grasp`, `pick`, `place`, `push`, `stack`, `release`, `retreat`,
+`move_to_perception_pose`, `move_home`), scene-graph object/reference IDs,
+optional placement relation/pose, and JSON parameters. Results include typed
+`outcome`, `holding_state_json`, `effects_json`, scene version/reset
+generation, `details_json`, `stage_timings_json`, and optional trace paths.
+Developer harness and validation tooling (evidence under gitignored
+`artifacts/manipulation_skills/`):
+
+```bash
+source scripts/env.sh
+python3 scripts/export_skill_catalog.py --check
+python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
+python3 scripts/validation/skills_validation.py write-manifest
+python3 scripts/validation/skills_validation.py run
+python3 scripts/validation/skills_live_validation.py write-manifest
+python3 scripts/validation/skills_live_validation.py run
+python3 scripts/demo_skills.py --mode ros --demo pick_place_container --seed 1011 --recover-safety
+```
+
+`--mode controlled` runs the disclosed controlled physical fixture (fast,
+non-autonomous test fixture with exact fixture geometry); `--mode ros` launches
+the full stack with real local models and executes one scripted episode through
+the public action. The validation runners preserve per-episode cases/attempts and
+frozen config/source hashes, use development seeds only, and never touch
+held-out seeds 9001–9100.
+
 ## Testing and validation
 
 ```bash
@@ -879,16 +999,16 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS |
-| Unit tests (`pytest -m unit tests`) | **299 passed** (50 deselected) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **28 passed** (23 prior + 5 scene boundary) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **12 passed** |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean (26.15 s) |
-| ROS integration tests (`pytest -m "integration and not render" tests`) | **29 passed** together (non-model ROS/integration suite including 7 scene ROS mock integration tests) |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean (real pipeline + real ROS action, local pinned weights) |
-| Scene-focused tests (new files) | **30 passed** (25 unit/evaluator + 5 architecture; included in totals above) |
+| `ruff check .` / `ruff format --check .` | PASS (220 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **323 passed** (57 deselected, 34.58 s) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (8.71 s; including scene and manipulation-skill privileged/actuator isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (64.77 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean (27.36 s) |
+| ROS integration tests (`pytest -m "integration and not render" tests`) | **32 passed** together (283.45 s; non-render ROS/integration suite including scene and skill action tests) |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean (185.32 s; real pipeline + real ROS action, local pinned weights) |
+| Scene/perception-focused tests | Included in unit/architecture totals above (scene geometry/tracking/eligibility/collision plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation after the final test-hardening edits**; selected suites above were run individually and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages |
+| `colcon build --symlink-install` | PASS — 10 packages (43.2 s) |
 | `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
@@ -1115,8 +1235,61 @@ on 20 development scenes.
 | Offline motion study (`artifacts/scene_understanding/motion_study/`) | Seed 1011 semantic/decomposed-container scene: direct `INVALID_PATH` (12.29 mm, `right_finger-scene_obj_0002`) vs RRT-Connect success (3 waypoints, 21.73 mm, 1.484 s); seed 1018 unknown-obstacle-only payload: direct `INVALID_PATH` (14.90 mm, `left_finger-scene_obj_0009`) vs RRT-Connect success (3 waypoints, 21.70 mm, 0.950 s); stale/replay/version checks rejected; offline replay rejected by motion service |
 | Scene pipeline performance (offline 40 scenes) | Downstream total mean 0.887 s (median 0.744, p95 1.553, max 4.872); table plane mean 0.118 s; instance extraction/geometry mean 0.371 s; obstacle discovery mean 0.095 s; relations mean 0.025 s; semantic consistency mean 0.041 s; tracking mean 0.0014 s; collision conversion mean 0.0007 s; process RSS mean 755 MiB (max 782 MiB); evaluation wall mean 13.84 s including provenance settling/rendering; CPU thermal telemetry unavailable |
 | Live resources/thermal & preserved attempts | Process-tree peak RSS **4103.95 MiB** (real perception worker/models + simulator + scene + monitor + motion); available memory minimum 4723.85 MiB; host 1-min load up to 14.60; GPU temp 54.0–65.5 °C while GPU memory used 0 MiB; 27 live attempt files (6 earlier failed attempts preserved); independent monitor wall-stale e-stops occurred in 9/20 cases (11 explicit reset recoveries across reset/pre-motion), every event recorded; all 20 final motion executions ran with `NOMINAL` safety and zero unintended contacts |
-| Scene tests/build | 30 scene-focused tests passed (25 new unit/evaluator + 5 scene architecture); full suites: unit 299, architecture 28, sim non-render 12, integration non-render 29, render 8, models 2; Ruff clean; 10-package colcon build; colcon test 22 passed |
+| Scene tests/build | Scene/perception/eligibility/tracking/collision suites included in final totals; full suites: unit 323, architecture 34, sim non-render 16, integration non-render 32, render 8, models 2; Ruff clean; 10-package colcon build; colcon test 22 passed |
 | Genuine scene media (`docs/media/`) | 5 PNG figures **63–315 KB** each (<2 MB), generated from genuine saved graphs/recorded observations/live case; evidence JSON under `artifacts/scene_understanding/demos/` |
+
+### Manipulation-skill validation
+
+These are component validations on development seeds with frozen manifests
+(held-out seeds 9001–9100 untouched), not full-system benchmark results.
+Evidence: `artifacts/manipulation_skills/`.
+
+**Controlled physical fixture (disclosed non-autonomous fixture with exact
+fixture geometry and real MuJoCo contact physics; frozen manifest
+`dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`):**
+80/80 episodes completed, **76/80 success (95.0%)**, all thresholds met.
+Per-family: container pick/place 29/30 (96.7%), relative placement 10/10
+(100%), two-block stack 10/10 (100%), three-block stack 10/10 (100%),
+marked-region push 8/10 (80%), low-effort slip stress 9/10 (90%). Every episode
+ended `NOMINAL` with zero safety faults; the 59 placement successes ended
+`RELEASED`. Failed episodes are preserved with typed outcomes: blocked
+short-cube `NO_GRASP_FEASIBLE` (pick/place and slip seed 1003),
+`PUSH_UNSATISFIED` displacement/lateral tolerance (1043; physical region
+containment still held), and push `MOTION_PLAN_FAILED` joint discontinuity
+(1050). Evidence preserves 80 final attempt files plus earlier probe/pre-fix
+runs (`controlled_pre_fix`, `controlled_run2_before_push_fix`,
+`controlled_probe_pre_final`, `controlled_pre_relation_fix`,
+`controlled_relation_fix_intermediate`); no safety
+thresholds were relaxed. Harness demos for `pick_place_container` and
+`motion_skills` passed under `artifacts/manipulation_skills/demos/`.
+
+**Fresh perception-driven live ROS pilot (real pinned local models,
+`eval_mode=false`, runtime privileged-interface audit; frozen manifest
+`06fbeeca9bd77af8f9280641e45e106b6f8ce2ba4092ed2f6169b013cfc26358`, 11 config
+hashes, 92 runtime/interface/launch source hashes, development seeds
+1011/1033/1049/1050/1052):** **5/5 cases succeeded** under one frozen
+manifest — red cube pick/place into blue container (seed 1011), blue cylinder
+pick/place into marked region (seed 1033), red cube relative `left_of` green
+cylinder (seed 1049), yellow cube two-block stack on red cube (seed 1050), and
+yellow cube marked-region push (seed 1052). **9/9 executed skills returned
+`SUCCESS`** (`pick`/`place`, `stack`, `push`), final safety states were
+`NOMINAL`, zero contact faults were recorded, and the runtime ROS graph had no
+`/sim_eval` service or topic before or after every case. Case wall durations
+were 243.39–363.88 s (mean 285.44 s, median 276.85 s); process-tree peak RSS was
+4592.69 MiB including both local models, simulator, scene, motion, safety,
+skill server, and driver. Four explicit safety-reset recoveries occurred in
+the successful cases (`joint_state_stale`/`clock_stall` or a latch across
+scenario reset under CPU-only host scheduling; all resets succeeded in
+0.41–0.45 s) and every recovery is logged. All attempts are preserved: 80
+attempt JSON files total, including 12 under the final manifest (5 successes
+plus 7 `ESTOPPED` failures under host contention preserved and retried with
+fresh stacks), and 17 superseded case/manifest snapshot directories. Stack
+verification used a freshly observed target plus explicitly carried-over
+support geometry when the stacked cube occluded its supporter
+(`support_fresh=false`, basis `carried_over_prior_observation`), asserting
+`on_top_of`/`supported_by` from reconstructed support-plane elevation and
+midpoint-sampled footprint overlap (vertical gap 5.31 mm, footprint overlap
+1.0, center offset 1.67 mm). Safety thresholds were not altered or bypassed.
 
 ## Demonstrations
 
@@ -1241,14 +1414,15 @@ models are preserved under `docs/media/` and documented in
 
 ## Current limitations
 
-- **Autonomous pipeline not implemented:** autonomous grasp synthesis,
-  local LLM planning, behavior-tree execution, and full evaluation/benchmark
-  runner nodes are planned, not implemented. Perception, RGB-D scene
-  understanding, and motion planning are implemented and validated as
-  subsystems (including live perception → scene graph → collision-payload →
-  motion execution), but the repository cannot yet autonomously interpret a
-  natural-language instruction, synthesize/execute manipulation skills, or
-  manipulate objects end-to-end.
+- **Autonomous pipeline not implemented:** local LLM planning, behavior-tree
+  execution/recovery, and full evaluation/benchmark runner nodes are planned,
+  not implemented. Perception, RGB-D scene understanding, motion planning, and
+  geometric manipulation skills are implemented and validated as subsystems
+  (including live perception → scene graph → collision-payload → motion
+  execution and fresh perception-driven skill execution), but the repository
+  cannot yet autonomously interpret a natural-language instruction, synthesize
+  a symbolic plan, or choose/sequence skills end-to-end without an external
+  client.
 - **Perception accuracy and scope:** final 40-scene ROS validation achieved
   strong core-category recall (block family 98.6%, cube 100%, rectangular block
   94.4%, cylinder 88.6%, container 97.5%) and high matched-mask IoU (mean 0.970),
@@ -1293,6 +1467,29 @@ models are preserved under `docs/media/` and documented in
   ROS test messages, and simulation safety is not hardware safety certification.
   CPU thermal telemetry is unavailable on the WSL2 host; bounded batches and
   process cooldowns were used.
+- **Manipulation-skill scope:** grasp/placement geometry is estimated from the
+  single-view scene graph and is intentionally conservative; cluttered or
+  short objects with blocked top-down approaches can return
+  `NO_GRASP_FEASIBLE`, and pushing relies on simulated friction/contact physics
+  (lateral drift and typed failures are reported honestly rather than relaxed
+  away). CPU-only targeted verification during a held grasp takes tens of
+  seconds; the live perception-driven pilot uses proprioceptive grasp
+  verification plus fresh post-placement/push targeted perception, while the
+  controlled fixture exercises visual pick verification and deliberate
+  low-effort slip stress without inference latency. Conservative robot-exclusion
+  volumes can hide objects near the arm during fresh observation, so push
+  retreat clears the tool by 0.15 m before verification. When a stacked object
+  occludes its supporter in the fresh targeted view, verification requires the
+  stacked target itself to be freshly observed and explicitly reuses the prior
+  freshness-validated support geometry (marked carried-over) to assert
+  `on_top_of`/`supported_by` from support-plane elevation and sampled footprint
+  overlap. CPU-only software rendering and host contention can transiently
+  delay fresh camera frames or cause the independent safety monitor to latch a
+  wall-stale joint-state/clock e-stop; the validation harness records every
+  attempt/recovery and retries cases externally without weakening safety
+  thresholds (the final frozen live pilot passed 5/5 after preserving 7
+  host-contention `ESTOPPED` attempts under that manifest). Thresholds and
+  observations remain simulation-specific and are not hardware validation.
 - **Privileged-fixture physics validation:** grasp validation uses
   privileged object poses and test-only IK for a controlled cube/cylinder
   fixture; it is not autonomous perception-guided manipulation. Only a single
@@ -1340,8 +1537,6 @@ models are preserved under `docs/media/` and documented in
 The feature-based technical roadmap is maintained in
 [docs/ROADMAP.md](docs/ROADMAP.md). Planned capabilities, none yet implemented:
 
-- **Reusable manipulation skills:** geometric grasp synthesis and parameterized
-  reach, grasp, pick, place, push, stack, release, and retreat skills.
 - **Local LLM symbolic planning and validation:** structured planning, query
   extraction, deterministic schema/semantic validation, ambiguity handling,
   plan repair, and model selection tuning.

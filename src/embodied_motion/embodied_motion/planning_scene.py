@@ -207,6 +207,15 @@ class PlanningScene:
                     f"duplicate allowed-contact context_id {policy.context_id!r}",
                     FailureReason.INVALID_INPUT,
                 )
+            if (
+                not policy.robot_links
+                and not policy.carried_contact_object_ids
+                and not (policy.allow_carried_table_contact)
+            ):
+                raise PlanningSceneError(
+                    "allowed-contact policy has no robot or carried contact scope",
+                    FailureReason.INVALID_INPUT,
+                )
             seen_contexts.add(policy.context_id)
             result.append(policy)
         return tuple(result)

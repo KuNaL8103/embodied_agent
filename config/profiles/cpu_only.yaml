@@ -15,10 +15,12 @@ resource_safety:
   gpu_temperature_limit_c: null
   abort_on_thermal_limit: true
   explicit_command_timeouts: true
+# 640x480 verified; config/perception.yaml worker.cpu_threads and
+# config/profiles/cpu_only.yaml perception.cpu_threads bound inference threads.
 perception:
   device: cpu
   precision: float32
-  cpu_threads: 4
+  cpu_threads: 2
   keep_models_resident_between_requests: true
   sequential_model_residency: false
   release_models_on_worker_shutdown: true

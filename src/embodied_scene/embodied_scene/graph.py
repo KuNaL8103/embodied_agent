@@ -127,6 +127,8 @@ class ObjectNodeModel(_Model):
     interior: InteriorGeometryModel | None = None
     measured_quantities: dict[str, Any] = Field(default_factory=dict)
     inferred_quantities: dict[str, Any] = Field(default_factory=dict)
+    point_cloud_sample_m: list[list[float]] = Field(default_factory=list)
+    manipulation_ineligibility_reasons: list[str] = Field(default_factory=list)
     point_count: int = 0
     point_cloud_summary: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -158,6 +160,13 @@ class ObjectNodeModel(_Model):
             v < 0.0 for v in self.dimension_uncertainty_m
         ):
             raise ValueError("uncertainty values must be non-negative")
+        if len(self.point_cloud_sample_m) > 512:
+            raise ValueError("point_cloud_sample_m exceeds bounded sample size")
+        for point in self.point_cloud_sample_m:
+            if len(point) != 3:
+                raise ValueError("point_cloud_sample_m entries must be [x, y, z]")
+            for value in point:
+                _finite(value, "point_cloud_sample_m")
         norm = math.sqrt(sum(float(v) * float(v) for v in self.orientation_xyzw))
         if norm <= 1e-12:
             raise ValueError("orientation_xyzw must be non-zero")

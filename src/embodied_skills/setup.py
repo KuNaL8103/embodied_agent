@@ -14,10 +14,16 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Geometric grasp synthesis and reusable manipulation skills (scaffold; functionality planned).",
+    description=(
+        "Perception-driven geometric grasp synthesis and reusable autonomous manipulation "
+        "skills (reach, grasp, pick, place, release, retreat, push, stack, perception pose, home) "
+        "with ROS 2 ExecuteSkill action integration."
+    ),
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={
-        "console_scripts": [],
+        "console_scripts": [
+            "skill_server_node = embodied_skills.skill_node:main",
+        ],
     },
 )

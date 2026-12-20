@@ -43,7 +43,9 @@ def harness():
     assert "process has died" not in log
 
 
-def _collect_latest(harness: SimNodeHarness, seconds: float = 2.0):
+def _collect_latest(
+    harness: SimNodeHarness, seconds: float = 2.0, *, required: tuple[str, ...] = ()
+):
     messages = {
         "clock": [],
         "joint": [],
@@ -72,7 +74,11 @@ def _collect_latest(harness: SimNodeHarness, seconds: float = 2.0):
         ),
         node.create_subscription(DiagnosticArray, "/diagnostics", messages["diag"].append, 10),
     ]
-    harness.spin_for(seconds)
+    deadline = time.monotonic() + float(seconds)
+    while time.monotonic() < deadline:
+        harness.spin_for(min(0.05, max(0.001, deadline - time.monotonic())))
+        if required and all(messages[key] for key in required):
+            break
     for sub in subs:
         node.destroy_subscription(sub)
     return messages
@@ -82,7 +88,12 @@ def test_simulation_topics_tf_clock_and_diagnostics(harness):
     harness.recover_nominal()
     buffer = Buffer(cache_time=RclpyDuration(seconds=30.0))
     listener = TransformListener(buffer, harness.node)
-    messages = _collect_latest(harness, 1.5)
+    # Diagnostics publish at 1 Hz; wait for all streams with a bounded timeout.
+    messages = _collect_latest(
+        harness,
+        5.0,
+        required=("clock", "joint", "tf", "static", "safety", "diag"),
+    )
     for key in ("clock", "joint", "tf", "static", "safety", "diag"):
         assert messages[key], f"missing {key} messages"
     clock_times = [m.clock.sec + m.clock.nanosec * 1e-9 for m in messages["clock"]]

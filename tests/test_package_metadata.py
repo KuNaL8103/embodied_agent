@@ -77,12 +77,15 @@ def test_expected_console_entry_points_are_defined():
     assert "perception_node = embodied_perception.perception_node:main" in perception_setup
     scene_setup = (SRC / "embodied_scene" / "setup.py").read_text(encoding="utf-8")
     assert "scene_node = embodied_scene.scene_node:main" in scene_setup
+    skills_setup = (SRC / "embodied_skills" / "setup.py").read_text(encoding="utf-8")
+    assert "skill_server_node = embodied_skills.skill_node:main" in skills_setup
     implemented = (
         "embodied_bringup",
         "embodied_sim",
         "embodied_motion",
         "embodied_perception",
         "embodied_scene",
+        "embodied_skills",
     )
     for package in PYTHON_PACKAGES:
         if package in implemented:
@@ -136,6 +139,57 @@ def test_interfaces_package_contains_expected_v0_definitions():
     get_ground_truth = (interfaces / "srv" / "GetGroundTruth.srv").read_text(encoding="utf-8")
     assert "evaluation only" in get_ground_truth.lower()
     assert "eval_mode" in get_ground_truth.lower()
+
+    action = (interfaces / "action/ExecuteSkill.action").read_text(encoding="utf-8")
+    for field in (
+        "string skill_name",
+        "string target_object_id",
+        "string reference_object_id",
+        "string placement_relation",
+        "geometry_msgs/Pose target_pose",
+        "bool use_target_pose",
+        "string parameters_json",
+        "uint64 expected_scene_version",
+        "bool allow_scene_refresh",
+        "string outcome",
+        "string holding_state_json",
+        "string effects_json",
+        "string stage_timings_json",
+    ):
+        assert field in action, field
+    update = (interfaces / "action/UpdateScene.action").read_text(encoding="utf-8")
+    for field in ("string mode", "string[] queries", "string manipulation_hint_json"):
+        assert field in update, field
+    node_message = (interfaces / "msg/ObjectNode.msg").read_text(encoding="utf-8")
+    for field in (
+        "string interior_json",
+        "string measured_quantities_json",
+        "string point_cloud_sample_json",
+        "string[] manipulation_ineligibility_reasons",
+    ):
+        assert field in node_message, field
+    bringup = SRC / "embodied_bringup"
+    launch = bringup / "launch/skills.launch.py"
+    assert launch.is_file()
+    assert "skills.launch.py" in (bringup / "setup.py").read_text(encoding="utf-8")
+    skills = SRC / "embodied_skills" / "embodied_skills"
+    for module in (
+        "grasp.py",
+        "placement.py",
+        "holding.py",
+        "motion_backend.py",
+        "scene_state.py",
+        "skills_grasp.py",
+        "skills_motion.py",
+        "skills_place.py",
+        "registry.py",
+        "skill_node.py",
+    ):
+        assert (skills / module).is_file(), module
+    assert (ROOT / "config/skills.yaml").is_file()
+    assert (ROOT / "config/skill_catalog.yaml").is_file()
+    assert (ROOT / "scripts/export_skill_catalog.py").is_file()
+    assert (ROOT / "scripts/demo_skills.py").is_file()
 
 
 def test_interface_files_declare_frames_units_and_eval_documentation():

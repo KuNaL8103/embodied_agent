@@ -1,14 +1,36 @@
-# Catalog-only symbolic skill request (D5). The LLM never supplies raw commands.
-string skill_name        # Catalog skill identifier, e.g. reach, grasp, pick, place, push, stack, release, retreat
+# Interface messages for the autonomous geometric manipulation skills.
+# Full object selection must resolve persistent scene identities; simulator
+# object names are never accepted as selectors.
+string skill_name        # Catalog skill identifier: reach, grasp, pick, place, push, stack, release, retreat, move_to_perception_pose, move_home
 string target_object_id
 string reference_object_id
 string placement_relation
 geometry_msgs/Pose target_pose
 bool use_target_pose
+string parameters_json    # Structured Pydantic-validated skill parameters JSON
+uint64 expected_scene_version  # 0 = no explicit minimum; otherwise reject older scenes
+uint64 expected_reset_generation  # 0 = no explicit requirement; otherwise require exact generation
+bool require_reset_generation
+float64 timeout_s         # 0 uses configured skill default
+int32 grasp_candidate_index  # -1 auto/best; >=0 select ranked candidate
+bool allow_scene_refresh
 ---
 bool success
 string skill_name
 string message
+string outcome          # Typed OutcomeCode
+string details_json     # Structured result details (candidate, timings, evidence)
+string holding_state_json
+uint64 scene_version
+uint64 reset_generation
+string effects_json     # Declared/observed symbolic effects and verification
+string trace_id
+string trace_path
+string stage_timings_json
+string final_observation_id
 ---
 string phase
 float32 progress
+string target_object_id
+string status
+string failure_information

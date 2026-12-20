@@ -38,8 +38,13 @@ _SYNONYM_GROUPS = (
 def labels_compatible(first: str, second: str) -> bool:
     a = str(first).strip().lower()
     b = str(second).strip().lower()
-    if not a or not b or a == b or "unknown" in (a, b):
+    if not a or not b or a == b:
         return True
+    # ``unknown_obstacle`` is a distinct depth-only role, not a wildcard label:
+    # matching it to a semantic label would silently replace perceived object
+    # semantics and stored interior geometry with an unidentified blob.
+    if "unknown_obstacle" in (a, b) or "unknown" in (a, b):
+        return False
     return any(a in group and b in group for group in _SYNONYM_GROUPS)
 
 
@@ -49,6 +54,80 @@ def colors_compatible(first: str, second: str) -> bool:
     if not a or not b or a in ("unknown", "") or b in ("unknown", ""):
         return True
     return a == b
+
+
+@dataclass(frozen=True)
+class TrackingRelocationHint:
+    """Known manipulation relocation hint for persistent identity association."""
+
+    persistent_id: str
+    expected_center_xyz: tuple[float, float, float]
+    radius_m: float = 0.16
+    expected_label: str = ""
+    expected_color: str = ""
+    min_geometry_quality: float = 0.25
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "persistent_id": self.persistent_id,
+            "expected_center_xyz": [float(v) for v in self.expected_center_xyz],
+            "radius_m": float(self.radius_m),
+            "expected_label": self.expected_label,
+            "expected_color": self.expected_color,
+            "min_geometry_quality": float(self.min_geometry_quality),
+        }
+
+
+def parse_relocation_hints(payload: Any) -> list[TrackingRelocationHint]:
+    """Validate JSON-compatible manipulation relocation hints."""
+
+    if payload is None or payload == "":
+        return []
+    if isinstance(payload, str):
+        import json
+
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid manipulation hint JSON: {exc}") from exc
+    if isinstance(payload, dict):
+        items = payload.get("relocation_hints", [payload] if "persistent_id" in payload else [])
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        raise ValueError("manipulation hints must be a list or object")
+    if not isinstance(items, list):
+        raise ValueError("relocation_hints must be a list")
+    hints: list[TrackingRelocationHint] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"relocation hint {index} must be an object")
+        persistent_id = str(item.get("persistent_id", "") or "").strip()
+        if not persistent_id:
+            raise ValueError(f"relocation hint {index} requires persistent_id")
+        raw_center = item.get("expected_center_xyz")
+        if not isinstance(raw_center, (list, tuple)) or len(raw_center) != 3:
+            raise ValueError(f"relocation hint {index} requires expected_center_xyz[3]")
+        center = tuple(float(v) for v in raw_center)
+        if not all(math.isfinite(v) for v in center):
+            raise ValueError(f"relocation hint {index} expected_center_xyz must be finite")
+        radius = float(item.get("radius_m", 0.16))
+        if not math.isfinite(radius) or radius <= 0.0 or radius > 1.0:
+            raise ValueError(f"relocation hint {index} radius_m must be in (0, 1]")
+        quality = float(item.get("min_geometry_quality", 0.25))
+        if not math.isfinite(quality) or not 0.0 <= quality <= 1.0:
+            raise ValueError(f"relocation hint {index} min_geometry_quality must be in [0, 1]")
+        hints.append(
+            TrackingRelocationHint(
+                persistent_id=persistent_id,
+                expected_center_xyz=center,  # type: ignore[arg-type]
+                radius_m=radius,
+                expected_label=str(item.get("expected_label", "") or ""),
+                expected_color=str(item.get("expected_color", "") or ""),
+                min_geometry_quality=quality,
+            )
+        )
+    return hints
 
 
 @dataclass
@@ -337,11 +416,21 @@ class SceneTracker:
         observation: TrackObservation,
         dt_s: float,
     ) -> tuple[float | None, float]:
-        if track.observation.is_unknown_obstacle != observation.is_unknown_obstacle:
-            # Semantic/unknown transitions are allowed only with a sizeable penalty.
-            class_penalty = 0.35
-        else:
-            class_penalty = 0.0
+        if (
+            track.observation.is_unknown_obstacle != observation.is_unknown_obstacle
+            or track.observation.is_visual_region != observation.is_visual_region
+        ):
+            # Semantic, visual-region and depth-only unknown tracks are distinct
+            # roles: never overwrite a perceived semantic object (and its stored
+            # interior/point geometry) with an unidentified depth cluster or a
+            # marked visual region.
+            return None, float(
+                np.linalg.norm(
+                    np.asarray(track.observation.center_xyz, dtype=float)
+                    - np.asarray(observation.center_xyz, dtype=float)
+                )
+            )
+        class_penalty = 0.0
         last = np.asarray(track.observation.center_xyz, dtype=float)
         velocity = np.asarray(track.velocity_m_s, dtype=float)
         predicted = last + velocity * min(max(dt_s, 0.0), 1.0)
@@ -377,6 +466,7 @@ class SceneTracker:
         *,
         timestamp_s: float,
         reset_generation: int,
+        relocation_hints: list[TrackingRelocationHint] | tuple[TrackingRelocationHint, ...] = (),
     ) -> TrackingUpdateResult:
         started = time.perf_counter()
         timestamp = float(timestamp_s)
@@ -404,41 +494,148 @@ class SceneTracker:
         dt = 0.0 if self._last_timestamp_s is None else max(0.0, timestamp - self._last_timestamp_s)
         track_ids = sorted(self._tracks)
         obs_count = len(observations)
-        track_count = len(track_ids)
         matched_track_to_obs: dict[str, int] = {}
         matched_obs_to_track: dict[int, str] = {}
-        if track_count and obs_count:
+        forced_relocations: set[str] = set()
+        used_tracks: set[str] = set()
+        used_observations: set[int] = set()
+        # Apply manipulation-informed relocation hints first. They preserve
+        # persistent identity only when a single unambiguous compatible
+        # observation exists inside the expected relocation neighborhood.
+        hint_list = list(relocation_hints or ())
+        for hint in hint_list:
+            hint_id = str(getattr(hint, "persistent_id", "") or "")
+            if not hint_id or hint_id not in self._tracks or hint_id in used_tracks:
+                if hint_id:
+                    flags.append("relocation_hint_track_missing")
+                continue
+            try:
+                expected = np.asarray(hint.expected_center_xyz, dtype=float)
+                radius = float(hint.radius_m)
+            except (TypeError, ValueError):
+                flags.append("relocation_hint_invalid")
+                continue
+            if expected.shape != (3,) or not np.isfinite(expected).all() or radius <= 0.0:
+                flags.append("relocation_hint_invalid")
+                continue
+            expected_label = str(hint.expected_label or "").strip().lower()
+            expected_color = str(hint.expected_color or "").strip().lower()
+            candidates: list[tuple[float, int, float]] = []
+            for col, observation in enumerate(observations):
+                if col in used_observations:
+                    continue
+                distance = float(
+                    np.linalg.norm(np.asarray(observation.center_xyz, dtype=float) - expected)
+                )
+                if distance > radius:
+                    continue
+                if float(observation.geometry_quality) < float(
+                    getattr(hint, "min_geometry_quality", 0.25)
+                ):
+                    continue
+                if (
+                    observation.is_unknown_obstacle
+                    != self._tracks[hint_id].observation.is_unknown_obstacle
+                    or observation.is_visual_region
+                    != self._tracks[hint_id].observation.is_visual_region
+                ):
+                    continue
+                if expected_label and not labels_compatible(expected_label, observation.label):
+                    continue
+                if (
+                    expected_color
+                    and expected_color not in ("unknown", "")
+                    and not observation.color_unknown
+                    and not colors_compatible(expected_color, observation.color)
+                ):
+                    continue
+                cost, _ = self._association_cost(self._tracks[hint_id], observation, max(dt, 0.0))
+                # Relocation bypasses displacement gating; cost only breaks ties.
+                candidates.append((distance, col, float(cost) if cost is not None else 0.0))
+            if not candidates:
+                flags.append("relocation_hint_unmatched")
+                continue
+            candidates.sort(key=lambda item: (item[0], item[1]))
+            ambiguous = (
+                len(candidates) > 1
+                and abs(candidates[1][0] - candidates[0][0])
+                <= max(0.015, 0.25 * max(candidates[0][0], 1e-9))
+                and labels_compatible(
+                    observations[candidates[0][1]].label,
+                    observations[candidates[1][1]].label,
+                )
+                and colors_compatible(
+                    observations[candidates[0][1]].color,
+                    observations[candidates[1][1]].color,
+                )
+            )
+            if ambiguous:
+                flags.append("relocation_hint_ambiguous")
+                continue
+            col = int(candidates[0][1])
+            matched_track_to_obs[hint_id] = col
+            matched_obs_to_track[col] = hint_id
+            forced_relocations.add(hint_id)
+            used_tracks.add(hint_id)
+            used_observations.add(col)
+            flags.append("track_relocated_by_manipulation_hint")
+        remaining_tracks = [tid for tid in track_ids if tid not in used_tracks]
+        remaining_obs = [idx for idx in range(obs_count) if idx not in used_observations]
+        if remaining_tracks and remaining_obs:
             infinity = 1e6
-            cost_matrix = np.full((track_count, obs_count), infinity, dtype=float)
-            for row, track_id in enumerate(track_ids):
+            cost_matrix = np.full(
+                (len(remaining_tracks), len(remaining_obs)), infinity, dtype=float
+            )
+            for row, track_id in enumerate(remaining_tracks):
                 track = self._tracks[track_id]
-                for col, observation in enumerate(observations):
+                for col_index, obs_index in enumerate(remaining_obs):
+                    observation = observations[obs_index]
                     cost, _distance = self._association_cost(track, observation, dt)
                     if cost is not None and math.isfinite(cost):
-                        cost_matrix[row, col] = cost
+                        cost_matrix[row, col_index] = cost
             try:
                 from scipy.optimize import linear_sum_assignment
 
                 row_ind, col_ind = linear_sum_assignment(cost_matrix)
             except Exception:  # noqa: BLE001
-                row_ind = np.arange(track_count)
-                col_ind = np.arange(min(track_count, obs_count))
-            for row, col in zip(row_ind.tolist(), col_ind.tolist(), strict=False):
-                if row >= track_count or col >= obs_count:
+                row_ind = np.arange(len(remaining_tracks))
+                col_ind = np.arange(min(len(remaining_tracks), len(remaining_obs)))
+            for row, col_index in zip(row_ind.tolist(), col_ind.tolist(), strict=False):
+                if row >= len(remaining_tracks) or col_index >= len(remaining_obs):
                     continue
-                if cost_matrix[row, col] <= float(self.config.base_cost_gate):
-                    track_id = track_ids[row]
-                    matched_track_to_obs[track_id] = col
-                    matched_obs_to_track[col] = track_id
+                if cost_matrix[row, col_index] <= float(self.config.base_cost_gate):
+                    track_id = remaining_tracks[row]
+                    obs_index = remaining_obs[col_index]
+                    matched_track_to_obs[track_id] = obs_index
+                    matched_obs_to_track[obs_index] = track_id
         created_ids: list[str] = []
         updated_ids: list[str] = []
         unmatched_track_ids: list[str] = []
         # Update unmatched tracks first (missing observations).
+        hinted_ids = {
+            str(getattr(hint, "persistent_id", "") or "")
+            for hint in (relocation_hints or ())
+            if str(getattr(hint, "persistent_id", "") or "") in self._tracks
+        }
         for track_id in track_ids:
             if track_id in matched_track_to_obs:
                 continue
             track = self._tracks[track_id]
             unmatched_track_ids.append(track_id)
+            if track_id in hinted_ids and track_id not in forced_relocations:
+                # A manipulation hint explicitly reserves this identity across
+                # a temporary occlusion. Do not publish stale geometry and do
+                # not expire the reserved track before the next observation.
+                track.consecutive_misses += 1
+                track.last_update_timestamp_s = timestamp
+                track.visibility_state = OCCLUDED
+                track.published = False
+                track.velocity_m_s = (0.0, 0.0, 0.0)
+                track.tracking_state = (
+                    CONFIRMED if track.hits >= int(self.config.confirm_hits) else TENTATIVE
+                )
+                flags.append("track_reserved_by_manipulation_hint")
+                continue
             track.consecutive_misses += 1
             track.last_update_timestamp_s = timestamp
             age = max(0.0, timestamp - track.last_seen_timestamp_s)
@@ -500,7 +697,12 @@ class SceneTracker:
                     and track.observation.geometry_quality >= 0.35
                     and not observation.partial_observation
                 )
-                if motion_confirmed and dt > 1e-4:
+                forced_relocation = track_id in forced_relocations
+                if forced_relocation:
+                    updated_center = new_center
+                    track.velocity_m_s = (0.0, 0.0, 0.0)
+                    track.motion_surface_shift_flag = False
+                elif motion_confirmed and dt > 1e-4:
                     raw_velocity = (new_center - previous_center) / dt
                     speed = float(np.linalg.norm(raw_velocity))
                     if speed > float(self.config.max_speed_m_s):
@@ -544,6 +746,9 @@ class SceneTracker:
                 )
                 track.visibility_state = VISIBLE
                 track.published = True
+                if forced_relocation:
+                    track.motion_surface_shift_flag = False
+                    flags.append("track_relocated_by_manipulation_hint")
                 track.last_seen_timestamp_s = timestamp
                 track.last_update_timestamp_s = timestamp
                 track.position_uncertainty_m = tuple(

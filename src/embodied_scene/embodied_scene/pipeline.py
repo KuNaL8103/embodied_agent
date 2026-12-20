@@ -21,6 +21,7 @@ from .collision import (
     scene_graph_collision_payload,
 )
 from .configuration import SceneConfig
+from .eligibility import assess_manipulation_eligibility
 from .geometry import (
     REASON_FLAT_GEOMETRY,
     CameraModel,
@@ -28,6 +29,7 @@ from .geometry import (
     InstancePointCloud,
     RigidTransform,
     extract_instance_point_cloud,
+    sample_point_cloud_deterministic,
 )
 from .graph import (
     FRESHNESS_CURRENT,
@@ -62,7 +64,6 @@ from .obstacles import (
 from .relations import SpatialObject, compute_spatial_relations
 from .support import PlaneEstimate, estimate_table_plane
 from .tracking import (
-    CONFIRMED,
     LOST,
     OCCLUDED,
     TENTATIVE,
@@ -978,6 +979,7 @@ class SceneUnderstandingPipeline:
         *,
         collect_point_clouds: bool = False,
         scene_id_override: str | None = None,
+        relocation_hints: list[Any] | tuple[Any, ...] = (),
     ) -> SceneUpdateOutcome:
         timings: dict[str, float] = {}
         total_started = time.perf_counter()
@@ -1485,6 +1487,9 @@ class SceneUnderstandingPipeline:
                 "support_reference_temp": candidate.support_reference_temp,
                 "semantic_ambiguous": bool(candidate.semantic_ambiguous),
                 "boundary_fraction": float(candidate.boundary_fraction),
+                "point_cloud_sample_m": sample_point_cloud_deterministic(
+                    candidate.points_world, 96
+                ),
             }
             track_observations.append(
                 TrackObservation(
@@ -1576,6 +1581,7 @@ class SceneUnderstandingPipeline:
             track_observations,
             timestamp_s=float(observation.stamp_sim_s),
             reset_generation=int(observation.reset_generation),
+            relocation_hints=relocation_hints,
         )
         add_timing("tracking_s", t_tracking)
         if not tracking_update.accepted:
@@ -1981,16 +1987,72 @@ class SceneUnderstandingPipeline:
             support_surface = "unknown"
         tracking_state = track.tracking_state
         visibility_state = track.visibility_state
+        parity_node = ObjectNodeModel(
+            object_id=track.persistent_id,
+            label=track.observation.label,
+            aliases=sorted(set(track.aliases) | set(payload.get("aliases", []))),
+            node_kind=node_kind,
+            is_unknown_obstacle=is_unknown,
+            position_m=[float(v) for v in track.observation.center_xyz],
+            size_m=[float(v) for v in track.observation.size_xyz],
+            frame_id=observation.scene_frame,
+            shape=geometry.shape,
+            footprint_center_xy=[float(footprint_center[0]), float(footprint_center[1])],
+            footprint_yaw_rad=float(footprint_yaw),
+            footprint_length_m=float(footprint_length),
+            footprint_width_m=float(footprint_width),
+            geometry_valid=True,
+            geometry_quality=geometry_quality,
+            position_uncertainty_m=pos_unc,
+            dimension_uncertainty_m=dim_unc,
+            partial_observation=partial,
+            occlusion_boundary_fraction=float(geometry.occlusion_boundary_fraction),
+            visibility_state=visibility_state,
+            tracking_state=tracking_state,
+            support_surface=support_surface,
+            point_count=int(geometry.point_count),
+            point_cloud_summary=dict(geometry.point_cloud_summary),
+        )
+        manipulation_ok, eligibility_reasons = assess_manipulation_eligibility(
+            parity_node,
+            geometry,
+            cfg,
+            point_count=int(geometry.point_count),
+            point_cloud_summary=dict(geometry.point_cloud_summary),
+        )
         manipulation_eligible = bool(
-            geometry.valid
+            manipulation_ok
             and node_kind == NODE_KIND_SEMANTIC
             and not partial
-            and visibility_state == VISIBLE
-            and tracking_state in (TENTATIVE, CONFIRMED)
+            and visibility_state == "VISIBLE"
+            and tracking_state in ("TENTATIVE", "CONFIRMED")
             and support_surface != "unknown"
             and geometry_quality >= float(cfg.geometry.manipulation_quality_min)
             and max(dim_unc) <= float(cfg.geometry.manipulation_uncertainty_max_m)
         )
+        if (
+            node_kind == NODE_KIND_SEMANTIC
+            and geometry_quality >= float(cfg.geometry.manipulation_quality_min)
+            and max(dim_unc) <= float(cfg.geometry.manipulation_uncertainty_max_m)
+            and not partial
+            and support_surface != "unknown"
+            and not manipulation_eligible
+            and not eligibility_reasons
+        ):
+            eligibility_reasons = sorted(
+                set(eligibility_reasons)
+                | {
+                    reason
+                    for reason, active in (
+                        ("NOT_VISIBLE", visibility_state != "VISIBLE"),
+                        (
+                            "TRACKING_UNSTABLE",
+                            tracking_state not in ("TENTATIVE", "CONFIRMED"),
+                        ),
+                    )
+                    if active
+                }
+            )
         collision_relevant = bool(geometry.valid and node_kind != NODE_KIND_VISUAL_REGION)
         measured = dict(geometry.measured_quantities)
         measured.update(
@@ -2060,10 +2122,14 @@ class SceneUnderstandingPipeline:
             support_height_m=float(geometry.height_m),
             candidate_graspable_width_m=float(geometry.candidate_graspable_width_m),
             manipulation_eligible=manipulation_eligible,
+            manipulation_ineligibility_reasons=(
+                [] if manipulation_eligible else sorted(set(eligibility_reasons))
+            ),
             collision_relevant=collision_relevant,
             interior=_interior_model(geometry.interior),
             measured_quantities=measured,
             inferred_quantities=inferred,
+            point_cloud_sample_m=list(payload.get("point_cloud_sample_m", []) or []),
             point_count=int(geometry.point_count),
             point_cloud_summary=dict(geometry.point_cloud_summary),
             metadata={

@@ -268,7 +268,7 @@ perception:
     optical_frame: camera_color_optical_frame
     invalid_depth_handling: filter_nonfinite_and_nonpositive
     optional_noise_model: supported_in_simulation_camera
-    buffer_size: 8
+    buffer_size: 30
     max_observation_age_sim_s: 5.0
     max_observation_age_wall_s: 5.0
     fresh_for_manipulation_max_age_sim_s: 2.0
@@ -296,7 +296,7 @@ perception:
     max_timeout_s: 600.0
     cancel_terminate_grace_s: 1.0
     shutdown_timeout_s: 5.0
-    cpu_threads: 4
+    cpu_threads: 2
     reject_when_busy: true
     max_pending_requests: 0
     max_restarts_per_request: 0

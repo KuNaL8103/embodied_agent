@@ -3,7 +3,7 @@
 <package format="3">
   <name>embodied_bringup</name>
   <version>0.1.0</version>
-  <description>Launch files, RViz configuration, system configuration, and environment diagnostic probe node for the embodied_agent simulation and robotics stack.</description>
+  <description>Launch files, RViz configuration, system configuration, and environment diagnostic probe node for the embodied_agent simulation, perception, scene, motion and manipulation skill stack.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
@@ -16,6 +16,7 @@
   <exec_depend>embodied_motion</exec_depend>
   <exec_depend>embodied_perception</exec_depend>
   <exec_depend>embodied_scene</exec_depend>
+  <exec_depend>embodied_skills</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
   <test_depend>python3-pytest</test_depend>
 

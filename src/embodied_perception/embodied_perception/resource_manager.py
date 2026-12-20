@@ -25,6 +25,7 @@ class DeviceInfo:
     cuda_available: bool
     cpu_threads: int
     torch_num_threads: int
+    cpu_affinity: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -37,6 +38,7 @@ class DeviceInfo:
             "cuda_available": bool(self.cuda_available),
             "cpu_threads": int(self.cpu_threads),
             "torch_num_threads": int(self.torch_num_threads),
+            "cpu_affinity": [int(v) for v in self.cpu_affinity],
         }
 
 
@@ -98,12 +100,25 @@ class ResourceManager:
             available = os.cpu_count() or 1
             threads = max(1, min(cpu_threads, available))
             torch.set_num_threads(threads)
+            if not self._started:
+                # Keep inter-op parallelism at one worker thread so inference
+                # cannot oversubscribe the simulation/control/safety cores.
+                try:
+                    import torch as _torch
+
+                    _torch.set_num_interop_threads(1)
+                except Exception:  # noqa: BLE001
+                    pass
             torch.set_grad_enabled(False)
             if not self._started:
                 self._started = True
             cuda_available = bool(torch.cuda.is_available())
             device = str(self.profile.perception.get("device", self.profile.torch_device))
             precision = str(self.profile.perception.get("precision", "float32"))
+            try:
+                affinity = tuple(sorted(int(v) for v in os.sched_getaffinity(0)))
+            except Exception:  # noqa: BLE001
+                affinity = ()
             return DeviceInfo(
                 profile=self.profile.profile,
                 device=device,
@@ -114,6 +129,7 @@ class ResourceManager:
                 cuda_available=cuda_available,
                 cpu_threads=threads,
                 torch_num_threads=int(torch.get_num_threads()),
+                cpu_affinity=affinity,
             )
 
     def device_info(self) -> DeviceInfo:

@@ -16,6 +16,7 @@ setup(
                 "launch/motion.launch.py",
                 "launch/perception.launch.py",
                 "launch/scene.launch.py",
+                "launch/skills.launch.py",
             ],
         ),
         ("share/embodied_bringup/rviz", ["rviz/sim.rviz"]),

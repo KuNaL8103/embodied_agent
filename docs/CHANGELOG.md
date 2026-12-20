@@ -2,6 +2,96 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Autonomous geometric manipulation skills
+
+### Added
+
+- **`embodied_skills` manipulation-skill package:** ROS-independent deterministic
+  grasp synthesis (top-down/square/axis/cylinder/sphere/elongated and side
+  candidates with collision/IK filtering, scoring and deterministic validation),
+  geometric placement planning (containers, marked regions, support surfaces,
+  two/three-block stacks, relative-object relations with bounded free-axis
+  offsets and symmetry-aware orientation selection), holding-state tracking
+  (`EMPTY`/`CANDIDATE`/`PROVISIONALLY_HELD`/`VERIFIED_HELD`/`UNCERTAIN`/
+  `RELEASED`/`LOST`) with measured-width/slip monitoring, isolated carried-object
+  attachment, stale/reset/scene-version rejection, targeted refresh with
+  relocation hints, safe post-release retreat, wrist-free push planning, and
+  motion/gripper verification. Catalog: `reach`, `grasp`, `pick`, `place`,
+  `push`, `stack`, `release`, `retreat`, `move_to_perception_pose`, `move_home`.
+- **Thin ROS 2 skill server and configuration:** `/skills/execute`
+  (`ExecuteSkill` action) with catalog-only requests, schema/parameter
+  validation, one active skill at a time (`BUSY`), cancellation, timeouts,
+  e-stop handling, typed outcomes (including `SUCCESS`, `NO_GRASP_FEASIBLE`,
+  `GRASP_NO_CONTACT`, `GRASP_SLIP`, `MOTION_PLAN_FAILED`, `UNREACHABLE`,
+  `COLLISION_EVENT`, `OBJECT_NOT_FOUND`, `OBJECT_MOVED`, `STALE_SCENE`,
+  `PLACE_UNSTABLE`, `TIMEOUT`, `CANCELLED`, `ESTOPPED`), holding/effects JSON,
+  stage timings, optional JSONL traces, and shared lightweight state
+  subscriptions. Deterministic `scripts/export_skill_catalog.py` exports
+  `config/skill_catalog.yaml` from `config/skills.yaml`; `scripts/demo_skills.py`
+  provides controlled and full-ROS developer harnesses; `skills.launch.py`
+  starts the complete stack with `eval_mode=false`.
+- **Scene support for skills:** validated targeted `UpdateScene` mode/queries,
+  manipulation relocation hints with identity-preserving tracker reservation,
+  deterministic manipulation-eligibility assessment and point-cloud samples on
+  scene nodes, object point-cloud export, and strict semantic/unknown-depth role
+  separation so depth-only unknown clusters never overwrite perceived semantic
+  geometry or stored container interiors.
+- **Motion/safety extensions:** narrow allowed-contact policies for intended
+  carried-object support/table contact and gripper links (including post-release
+  support-adjacent retreat scoped to narrow gripper links), support-plane-aware
+  elevated scene geometry, midpoint-sampled footprint overlap, and geometric
+  on-top support relations for explicitly carried-over support verification,
+  planning-scene/checker
+  support for carried-contact metadata, MuJoCo `noslip_iterations="2"` to remove
+  artificial soft-contact slip creep for stable grasps, contact-fault body-pair
+  and normal-force diagnostics, push tool retreat clearance for fresh
+  observation, thread-safe bounded TF history with fresh-observation capture
+  checks and retries to avoid stale buffered observations after long CPU-only
+  inference, bounded CPU/worker thread use, dedicated queued dynamic-TF
+  publication off the physics thread, buffered reliable QoS histories for
+  clock/safety/diagnostics/TF so transiently busy subscribers cannot
+  backpressure the physics loop, conservative 25% command timing dilation in
+  the ROS trajectory executor (geometric path and tracking limits unchanged),
+  and role-safe scene tracking preservation.
+- **Validation tooling and tests:** disclosed controlled physical fixture
+  (`scripts/validation/skills_physics_fixture.py`), frozen controlled-family
+  runner (`scripts/validation/skills_validation.py`), fresh live
+  perception-driven ROS pilot (`scripts/validation/skills_live_validation.py`)
+  with runtime privileged-interface audits and operator safety-recovery logs,
+  deterministic skill core unit tests, simulated contact-physics tests, ROS
+  integration tests, and static/runtime privileged-boundary checks.
+
+### Validated (controlled physical fixture, disclosed non-autonomous)
+
+- Frozen controlled validation manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`:
+  **76/80 succeeded (95.0%)**, all family thresholds met — pick/place container
+  29/30 (96.7% ≥80%), relative placement 10/10 (100% ≥80%), two-block stack
+  10/10 (100% ≥80%), three-block stack 10/10 (100% ≥80%), marked-region push
+  8/10 (80% ≥80%), low-effort slip stress 9/10 (90% ≥90%). All 80 episodes
+  ended `NOMINAL` with zero safety faults; failed episodes preserved with typed
+  outcomes (`NO_GRASP_FEASIBLE` for blocked short cube seed 1003 in pick/place
+  and slip stress, one `PUSH_UNSATISFIED`, one push `MOTION_PLAN_FAILED`).
+  Earlier probe/pre-fix runs and attempts are preserved; no safety thresholds
+  were relaxed.
+- Fresh perception-driven live ROS pilot (real pinned local Grounding DINO
+  Tiny + SAM 2.1 Hiera Tiny models, `eval_mode=false`, runtime
+  privileged-interface audit; frozen manifest
+  `06fbeeca9bd77af8f9280641e45e106b6f8ce2ba4092ed2f6169b013cfc26358`):
+  **5/5 cases succeeded** and **9/9 executed skills returned `SUCCESS`** —
+  cube pick/place into container, cylinder pick/place into marked region,
+  relative `left_of` placement, two-block stack, and marked-region push — with
+  final safety `NOMINAL`, zero contact faults, no `/sim_eval` service/topic
+  before or after, mean case wall 285.44 s, and peak process-tree RSS
+  4592.69 MiB. Four host-contention safety-reset recoveries (0.41–0.45 s) and
+  all preserved attempts are recorded: 80 attempt JSON files total (12 under
+  the final manifest including 7 `ESTOPPED` failures retried with fresh
+  stacks) plus 17 superseded case/manifest snapshots; no safety thresholds
+  were relaxed.
+- Controlled harness demos for `pick_place_container` and `motion_skills`
+  passed; catalog export/check and unit/architecture/physics/ROS integration
+  tests cover grasp/placement/holding/scene-session logic, physical contact,
+  skill-server behavior, and privileged-boundary separation.
+
 ## [Unreleased] — RGB-D 3D scene understanding and spatial reasoning
 
 ### Added

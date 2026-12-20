@@ -209,23 +209,32 @@ class AllowedContactPolicy:
     robot_links: tuple[str, ...]
     object_ids: tuple[str, ...]
     reason: str = ""
+    # Optional narrow carried-object support contact exemptions. These only
+    # skip the carried-object pair against the explicitly listed support
+    # collision object IDs (or the static table when flagged); every other
+    # carried/environment and robot/environment pair remains checked.
+    carried_contact_object_ids: tuple[str, ...] = ()
+    allow_carried_table_contact: bool = False
 
     def __post_init__(self) -> None:
         if not self.context_id or not isinstance(self.context_id, str):
             raise CollisionObjectError("allowed contact policy requires a context_id")
         links = tuple(str(v) for v in self.robot_links)
-        if not links:
+        object_ids = tuple(str(v) for v in self.object_ids)
+        carried_ids = tuple(str(v) for v in self.carried_contact_object_ids)
+        carried_ids = tuple(v for v in carried_ids if v)
+        if not links and not carried_ids and not bool(self.allow_carried_table_contact):
             raise CollisionObjectError("allowed contact policy requires robot_links")
         for link in links:
             if link not in _KNOWN_ROBOT_LINKS and link not in _GROUP_ALIASES:
                 raise CollisionObjectError(
                     f"unknown robot link group/name in allowed contact: {link}"
                 )
-        object_ids = tuple(str(v) for v in self.object_ids)
-        if not object_ids:
+        if not object_ids and not carried_ids and not bool(self.allow_carried_table_contact):
             raise CollisionObjectError("allowed contact policy requires object_ids")
         object.__setattr__(self, "robot_links", links)
         object.__setattr__(self, "object_ids", object_ids)
+        object.__setattr__(self, "carried_contact_object_ids", carried_ids)
 
     def expanded_robot_links(self) -> frozenset[str]:
         links: set[str] = set()
@@ -242,6 +251,8 @@ class AllowedContactPolicy:
             "robot_links": list(self.robot_links),
             "object_ids": list(self.object_ids),
             "reason": self.reason,
+            "carried_contact_object_ids": list(self.carried_contact_object_ids),
+            "allow_carried_table_contact": bool(self.allow_carried_table_contact),
         }
 
     @classmethod
@@ -252,11 +263,16 @@ class AllowedContactPolicy:
         object_ids = payload.get("object_ids")
         if not isinstance(links, list) or not isinstance(object_ids, list):
             raise CollisionObjectError("allowed contact policy requires robot_links and object_ids")
+        carried_ids = payload.get("carried_contact_object_ids", [])
+        if not isinstance(carried_ids, list):
+            raise CollisionObjectError("carried_contact_object_ids must be a list")
         return cls(
             context_id=str(payload.get("context_id", "")),
             robot_links=tuple(str(v) for v in links),
             object_ids=tuple(str(v) for v in object_ids),
             reason=str(payload.get("reason", "")),
+            carried_contact_object_ids=tuple(str(v) for v in carried_ids),
+            allow_carried_table_contact=bool(payload.get("allow_carried_table_contact", False)),
         )
 
 

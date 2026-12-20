@@ -53,3 +53,5 @@ bool collision_relevant
 string interior_json                # Observed/inferred container interior geometry JSON (empty if none)
 string measured_quantities_json     # Measured geometric quantities JSON
 string inferred_quantities_json     # Explicitly inferred quantities JSON
+string point_cloud_sample_json      # Bounded deterministic instance point-cloud sample (world meters)
+string[] manipulation_ineligibility_reasons  # Structured eligibility rejection reasons

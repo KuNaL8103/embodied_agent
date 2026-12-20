@@ -10,7 +10,9 @@ motion-planning component measurements/validations are reported separately in
 results. Motion-planning validations use controlled explicit obstacle/carry
 fixtures and frozen development seeds, not perception-driven tasks. Perception
 component validation uses frozen development scenes and independent evaluator
-masks; it is not a full-system benchmark or held-out evaluation.
+masks; manipulation-skill validation uses a disclosed controlled physical
+fixture plus a fresh perception-driven live ROS pilot on development seeds;
+none are full-system benchmark or held-out evaluations.
 
 Configuration files:
 
@@ -213,5 +215,48 @@ benchmark results):
 Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles and
 ablations remain **NOT RUN**.
 
-Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles and
+## 10. Manipulation-skill component validation (not benchmark results)
+
+`embodied_skills` was validated on frozen development seeds with a disclosed
+controlled physical fixture (exact fixture geometry, in-process MuJoCo contact
+physics; explicitly not autonomous perception) and a fresh perception-driven
+live ROS pilot using real pinned models, `eval_mode=false`, runtime
+privileged-interface audits, and explicit operator safety-recovery logging.
+Held-out seeds 9001–9100 remain untouched; all benchmark profiles and
 ablations remain **NOT RUN**.
+
+Controlled fixture results (manifest hash
+`dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`, 80
+episodes, frozen thresholds, preserved attempts/probe/pre-fix runs, final rerun
+after scene-relation hardening): **76/80
+success (95.0%)**, all family thresholds met — pick/place container 29/30
+(96.7% ≥80%), relative placement 10/10 (100% ≥80%), two-block stack 10/10
+(100% ≥80%), three-block stack 10/10 (100% ≥80%), marked-region push 8/10
+(80% ≥80%), low-effort slip stress 9/10 (90% ≥90%); all 80 episodes ended
+`NOMINAL` with zero safety faults. The four failed episodes are reported with
+typed outcomes: blocked short-cube `NO_GRASP_FEASIBLE` (pick/place and slip
+seed 1003), a `PUSH_UNSATISFIED` displacement/lateral-tolerance miss (seed
+1043, physical cube still contained in region footprint), and a push motion
+`MOTION_PLAN_FAILED` joint-discontinuity rejection (seed 1050). Detailed
+tables and fixed-issue provenance are in [TESTING.md](TESTING.md) Section 5
+and the README.
+
+Fresh perception-driven live ROS pilot (real pinned local models,
+`eval_mode=false`, runtime privileged-interface audit; frozen manifest
+`06fbeeca9bd77af8f9280641e45e106b6f8ce2ba4092ed2f6169b013cfc26358`): **5/5 cases
+succeeded** — pick/place red cube into container (seed 1011, 363.88 s, 1 reset
+recovery), pick/place blue cylinder into marked region (seed 1033, 293.37 s,
+2 reset recoveries), relative `left_of` placement (seed 1049, 276.85 s, 0
+recoveries), two-block stack (seed 1050, 249.74 s, 1 reset recovery; fresh
+target plus explicitly carried-over support geometry asserted `on_top_of` and
+`supported_by`) and marked-region push (seed 1052, 243.39 s, 0 recoveries).
+All 9 executed skills returned `SUCCESS`; final safety was `NOMINAL` with zero
+contact faults; before/after runtime ROS graphs contained no `/sim_eval` or
+`/eval/` interfaces. Case wall mean 285.44 s (median 276.85, range
+243.39–363.88); process-tree peak RSS 4592.69 MiB. Four reset recoveries
+(0.41–0.45 s each) were logged for host-contention monitor stalls; preserved
+evidence includes 80 attempt JSON files total (12 under the final manifest,
+including 7 `ESTOPPED` failures retried with fresh stacks) and 17 superseded
+case/manifest snapshots. Safety thresholds were not bypassed. Detailed tables
+are in [TESTING.md](TESTING.md) Section 5 and the README. All full-system
+benchmark profiles and ablations remain **NOT RUN**.

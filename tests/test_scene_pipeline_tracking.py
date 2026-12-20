@@ -533,6 +533,49 @@ def test_relations_inside_above_rim_on_top_supported_by_and_obstructing():
     )
     assert edges[("upper", "on_top_of", "lower")].status == "ASSERTED"
     assert edges[("upper", "supported_by", "lower")].status == "ASSERTED"
+    geometrically_supported = _spatial_object(
+        "geometrically_supported",
+        (0.35, -0.1, TABLE_TOP_Z + 0.05 + 0.025),
+        (0.045, 0.045, 0.05),
+        bottom_m=0.05,
+        top_m=0.10,
+        support="unknown",
+    )
+    geometry_result = compute_spatial_relations(
+        [lower, geometrically_supported],
+        transform_base_from_world=transform,
+        config=config.spatial,
+    )
+    geometry_edges = {
+        (e.subject_id, e.predicate, e.object_id): e for e in geometry_result.relations
+    }
+    assert geometry_edges[("geometrically_supported", "on_top_of", "lower")].status == "ASSERTED"
+    assert geometry_edges[("geometrically_supported", "supported_by", "lower")].status == "ASSERTED"
+    # A marginally larger top footprint over a slightly smaller support still
+    # overlaps physically even when boundary-only containment is low.
+    slightly_larger = _spatial_object(
+        "slightly_larger",
+        (0.65, 0.25, TABLE_TOP_Z + 0.05 + 0.025),
+        (0.0502, 0.0495, 0.05),
+        bottom_m=0.05,
+        top_m=0.10,
+        support="unknown",
+    )
+    slightly_smaller = _spatial_object(
+        "slightly_smaller",
+        (0.65, 0.25, TABLE_TOP_Z + 0.025),
+        (0.0499, 0.0492, 0.05),
+    )
+    overlap_result = compute_spatial_relations(
+        [slightly_larger, slightly_smaller],
+        transform_base_from_world=transform,
+        config=config.spatial,
+    )
+    overlap_edges = {(e.subject_id, e.predicate, e.object_id): e for e in overlap_result.relations}
+    assert overlap_edges[("slightly_larger", "on_top_of", "slightly_smaller")].status == "ASSERTED"
+    assert (
+        overlap_edges[("slightly_larger", "supported_by", "slightly_smaller")].status == "ASSERTED"
+    )
     # Obstruction corridor from robot base to a target crossed by an object.
     blocker = _spatial_object("blocker", (0.30, 0.0, TABLE_TOP_Z + 0.05), (0.06, 0.08, 0.10))
     target = _spatial_object("target", (0.55, 0.0, TABLE_TOP_Z + 0.05), (0.06, 0.06, 0.10))
@@ -596,3 +639,85 @@ def test_cylinder_geometry_does_not_report_yaw_or_false_dimensions():
     assert node.yaw_period_rad == 0.0
     assert node.yaw_rad == 0.0
     assert math.hypot(node.position_m[0] - 0.5, node.position_m[1] - 0.05) < 0.01
+
+
+def test_targeted_relocation_hint_reserves_semantic_track_and_unknown_depth_never_replaces_it():
+    config = scene_config()
+    from embodied_scene.tracking import labels_compatible, parse_relocation_hints
+
+    assert labels_compatible("container", "unknown_obstacle") is False
+    assert labels_compatible("unknown_obstacle", "unknown_obstacle") is True
+    tracker = SceneTracker(config.tracking)
+    container = make_track_observation(
+        "container", (0.50, 0.0, TABLE_TOP_Z + 0.04), (0.16, 0.16, 0.08), color="blue"
+    )
+    cube = make_track_observation(
+        "cube", (0.38, 0.10, TABLE_TOP_Z + 0.025), (0.04, 0.04, 0.05), color="red"
+    )
+    first = tracker.update([container, cube], timestamp_s=1.0, reset_generation=0)
+    container_id = next(
+        track.persistent_id for track in first.tracks if track.observation.label == "container"
+    )
+    hints = parse_relocation_hints(
+        {
+            "relocation_hints": [
+                {
+                    "persistent_id": container_id,
+                    "expected_center_xyz": [0.50, 0.0, TABLE_TOP_Z + 0.04],
+                    "radius_m": 0.05,
+                    "expected_label": "container",
+                    "expected_color": "blue",
+                    "min_geometry_quality": 0.15,
+                }
+            ]
+        }
+    )
+    # In targeted mode, unqueried semantic objects also appear as depth-only
+    # unknown clusters at the same location; they must not steal the semantic
+    # identity or replace its geometry/payload.
+    unknown_at_container = make_track_observation(
+        "unknown_obstacle",
+        (0.50, 0.0, TABLE_TOP_Z + 0.04),
+        (0.15, 0.15, 0.075),
+        color="unknown",
+        color_unknown=True,
+        partial=True,
+        unknown=True,
+    )
+    second = tracker.update(
+        [unknown_at_container, copy.deepcopy(cube)],
+        timestamp_s=2.0,
+        reset_generation=0,
+        relocation_hints=hints,
+    )
+    preserved = next(track for track in second.tracks if track.persistent_id == container_id)
+    assert preserved.observation.label == "container"
+    assert preserved.observation.is_unknown_obstacle is False
+    assert preserved.published is False
+    assert preserved.visibility_state == OCCLUDED
+    assert "track_reserved_by_manipulation_hint" in second.flags
+    assert any(
+        track.observation.is_unknown_obstacle and track.published
+        for track in second.tracks
+        if track.persistent_id != container_id
+    )
+    # Even without a hint, a semantic track is never converted in-place into an
+    # unknown obstacle by positional association.
+    third = tracker.update(
+        [
+            make_track_observation(
+                "unknown_obstacle",
+                (0.38, 0.10, TABLE_TOP_Z + 0.025),
+                (0.04, 0.04, 0.045),
+                color="unknown",
+                color_unknown=True,
+                partial=True,
+                unknown=True,
+            )
+        ],
+        timestamp_s=3.0,
+        reset_generation=0,
+    )
+    cube_track = next(track for track in third.tracks if track.observation.label == "cube")
+    assert cube_track.observation.is_unknown_obstacle is False
+    assert cube_track.observation.label == "cube"

@@ -3,9 +3,10 @@
 This roadmap describes the project's validated capabilities and planned
 technical features. Planned capabilities are not yet implemented; validated
 motion-planning studies use controlled explicit fixtures or explicitly labeled
-recorded-observation scene graphs, and live scene validation exercises
-development-seed perception-to-motion flows; none are full-system benchmark
-results.
+recorded-observation scene graphs, manipulation-skill validation uses a
+disclosed controlled physical fixture plus a fresh live perception-driven ROS
+pilot, and live scene validation exercises development-seed
+perception-to-motion flows; none are full-system benchmark results.
 
 ## Status overview
 
@@ -17,7 +18,7 @@ results.
 | Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
 | Event-driven open-vocabulary perception | **Validated** |
 | RGB-D 3D scene understanding and spatial reasoning | **Validated** |
-| Reusable geometric manipulation skills | Planned |
+| Reusable geometric manipulation skills | **Validated** |
 | Local LLM symbolic planning and deterministic validation | Planned |
 | Reactive behavior-tree executive and autonomous recovery | Planned |
 | Integrated evaluation and quantitative benchmarking | Planned |
@@ -218,13 +219,59 @@ unknown-obstacle collision effects. Five genuine public figures (63–315 KB)
 and tests/build evidence were added; all full-system benchmark results remain
 **NOT RUN**.
 
+### Autonomous geometric manipulation skills
+
+- `embodied_skills` implements deterministic geometric grasp synthesis and a
+  parameterized ROS-independent skill catalog behind `/skills/execute`:
+  `reach`, `grasp`, `pick`, `place`, `push`, `stack`, `release`, `retreat`,
+  `move_to_perception_pose`, and `move_home`. The catalog is exported
+  deterministically to `config/skill_catalog.yaml` from `config/skills.yaml`.
+- Skills select only scene-graph object IDs, validate fresh planning-usable
+  scenes, synchronize an isolated motion-planning scene, and execute collision-
+  aware trajectories and gripper commands through public ROS interfaces. No
+  live-scene weld, artificial attachment, teleportation, or privileged-state
+  access is used; carried-object attachment exists only in the isolated
+  planning model and holding-state bookkeeping.
+- Typed outcomes cover `SUCCESS`, `NO_GRASP_FEASIBLE`, `GRASP_NO_CONTACT`,
+  `GRASP_SLIP`, `MOTION_PLAN_FAILED`, `UNREACHABLE`, `COLLISION_EVENT`,
+  `OBJECT_NOT_FOUND`, `OBJECT_MOVED`, `STALE_SCENE`, `PLACE_UNSTABLE`,
+  `TIMEOUT`, `CANCELLED`, `ESTOPPED`, plus structured validation/verification
+  codes. Holding states (`EMPTY`, `CANDIDATE`, `PROVISIONALLY_HELD`,
+  `VERIFIED_HELD`, `UNCERTAIN`, `RELEASED`, `LOST`), declared/verified effects,
+  stage timings, JSONL traces, and single-active-skill busy/cancel/timeout
+  handling are exposed through the action result/feedback.
+- Scene understanding supports targeted updates with validated queries and
+  manipulation relocation hints, freshness/version/reset checks, and
+  role-safe tracking so depth-only unknown clusters cannot overwrite perceived
+  semantic geometry. `skills.launch.py` launches the complete simulation,
+  perception, scene, motion, safety, and skill stack with `eval_mode=false`.
+- Validation combines disclosed controlled physical-fixture families
+  (pick/place containers, relative placement, two/three-block stacks, marked-
+  region pushes, deliberate low-effort slip stress) with a fresh
+  perception-driven live ROS pilot using real pinned models, `eval_mode=false`,
+  runtime privileged-interface audits, and safety-recovery logging. These are
+  component validation results, not full-system benchmark results; all
+  full-system benchmarks remain **NOT RUN**.
+- Controlled physical-fixture validation (frozen development seeds, disclosed
+  non-autonomous fixture; frozen manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`)
+  passed every family threshold: 76/80 episodes succeeded (95.0%) with 80/80
+  `NOMINAL` safety and zero safety faults — container pick/place 29/30
+  (96.7%), relative placement 10/10 (100%), two-block stack 10/10 (100%),
+  three-block stack 10/10 (100%), marked-region push 8/10 (80%), low-effort
+  slip stress 9/10 (90%); typed failures remain preserved and reported.
+- Fresh perception-driven live ROS pilot (real pinned local models,
+  `eval_mode=false`, runtime privileged-interface audit; frozen manifest
+  `06fbeeca9bd77af8f9280641e45e106b6f8ce2ba4092ed2f6169b013cfc26358`)
+  succeeded in **5/5 cases** (cube container pick/place, cylinder marked-region
+  pick/place, relative `left_of`, two-block stack, marked-region push) with
+  **9/9 executed skills `SUCCESS`**, `NOMINAL` final safety, zero contact
+  faults, and clean runtime privileged boundaries; case wall mean 285.44 s,
+  peak process-tree RSS 4592.69 MiB. Four reset recoveries from host-contention
+  monitor stalls and all attempts are preserved (80 attempt JSON files total;
+  12 under the final manifest including 7 `ESTOPPED` failures retried with
+  fresh stacks); no safety thresholds were relaxed.
+
 ## Planned capabilities
-
-### Reusable geometric manipulation skills
-
-- Geometric grasp synthesis and parameterized reach, grasp, pick, place, push,
-  stack, release, and retreat skills operating through validated robot and
-  sensor interfaces without live-scene attachments or teleportation.
 
 ### Local LLM symbolic planning and deterministic validation
 

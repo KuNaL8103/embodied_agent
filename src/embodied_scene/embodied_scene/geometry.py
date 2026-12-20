@@ -25,6 +25,32 @@ import numpy as np
 from .configuration import PointCloudConfig
 
 
+def sample_point_cloud_deterministic(points: np.ndarray, max_points: int = 96) -> list[list[float]]:
+    """Bounded deterministic farthest-point sample for downstream grasp geometry."""
+
+    cloud = np.asarray(points, dtype=float)
+    limit = max(1, int(max_points))
+    if cloud.ndim != 2 or cloud.shape[1] != 3 or len(cloud) == 0:
+        return []
+    finite = cloud[np.isfinite(cloud).all(axis=1)]
+    if len(finite) == 0:
+        return []
+    # Deterministic ordering before sampling.
+    order = np.lexsort((finite[:, 2], finite[:, 1], finite[:, 0]))
+    ordered = finite[order]
+    if len(ordered) <= limit:
+        selected = ordered
+    else:
+        selected_indices = [0]
+        distances = np.sum((ordered - ordered[0]) ** 2, axis=1)
+        for _ in range(1, limit):
+            index = int(np.argmax(distances))
+            selected_indices.append(index)
+            distances = np.minimum(distances, np.sum((ordered - ordered[index]) ** 2, axis=1))
+        selected = ordered[np.asarray(sorted(selected_indices), dtype=int)]
+    return [[round(float(v), 5) for v in row] for row in selected]
+
+
 class GeometryError(ValueError):
     """Structured geometry error with a machine-readable code."""
 

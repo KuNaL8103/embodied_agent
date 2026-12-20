@@ -288,6 +288,14 @@ class CollisionChecker:
                 return True
         return False
 
+    def _allowed_carried(self, object_id: str | None, label: str) -> bool:
+        for policy in self.allowed_contacts:
+            if object_id is not None and object_id in policy.carried_contact_object_ids:
+                return True
+            if object_id is None and label == "table" and policy.allow_carried_table_contact:
+                return True
+        return False
+
     def _build_pairs(self) -> None:
         collision_cfg: CollisionConfig = self.motion_cfg.collision
         pairs: list[_Pair] = []
@@ -340,6 +348,8 @@ class CollisionChecker:
         # because a grasped object is intentionally close to the hand/palm.
         if self._carried_geom_id is not None:
             for geom2, _object_id, label in env_pairs:
+                if self._allowed_carried(_object_id, label):
+                    continue
                 pairs.append(
                     _Pair(
                         self._carried_geom_id,
@@ -351,8 +361,11 @@ class CollisionChecker:
                 )
             for geom2 in self._robot_geoms:
                 body_name = self._geom_body_name[geom2]
-                if body_name in ("left_finger", "right_finger"):
-                    # The grasped object is intentionally in contact with the fingers.
+                if body_name in ("left_finger", "right_finger", "hand"):
+                    # The grasped object is intentionally inside the gripper
+                    # hand/finger envelope; the conservative hand collision mesh
+                    # approximates the fingers and must not reject the carried
+                    # object clearance check.
                     continue
                 pairs.append(
                     _Pair(

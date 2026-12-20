@@ -241,6 +241,73 @@ def test_repeated_same_generation_diagnostics_preserves_joint_history(harness_fa
     assert harness.scene._nearest_joint_sample(2.0) is None
 
 
+def test_scene_targeted_queries_hints_and_invalid_action_fields(harness_factory):
+    from scene_ros_test_utils import default_detection_specs
+
+    mask = default_detection_specs()[0]["mask"]
+
+    def provider(goal):
+        query = list(goal.queries)[0] if goal.queries else "cube"
+        return [
+            {
+                "label": "cube",
+                "matched_query": query,
+                "mask": mask,
+                "confidence": 0.85,
+                "color": "red",
+            }
+        ]
+
+    harness = harness_factory(detection_provider=provider)
+    harness.publish_observation(2.0)
+    goal = harness.make_update_goal(reason="targeted_request")
+    goal.mode = "TARGETED"
+    goal.queries = ["red cube"]
+    goal.manipulation_hint_json = json.dumps(
+        {
+            "relocation_hints": [
+                {
+                    "persistent_id": "hint_cube_1",
+                    "expected_center_xyz": [0.5, 0.0, 0.285],
+                    "radius_m": 0.15,
+                    "expected_label": "cube",
+                    "expected_color": "red",
+                    "min_geometry_quality": 0.2,
+                }
+            ]
+        }
+    )
+    result, _feedback = harness.send_update(goal)
+    assert result is not None
+    message = result.result
+    assert message.success is True, (message.failure_code, message.error_message)
+    assert message.completion_status == "SUCCESS"
+    assert list(harness.fake.goals[-1].queries) == ["red cube"]
+    request_metadata = json.loads(message.metadata_json)
+    assert request_metadata.get("request_mode") == "TARGETED"
+    assert request_metadata.get("request_queries") == ["red cube"]
+    graph = json.loads(message.graph_json)
+    assert any(item.get("node_kind") == "semantic_object" for item in graph.get("objects", []))
+
+    harness2 = harness_factory()
+    harness2.publish_observation(3.0)
+    bad_mode = harness2.make_update_goal(reason="bad_mode")
+    bad_mode.mode = "SOMETHING_ELSE"
+    result, _ = harness2.send_update(bad_mode)
+    assert result.result.success is False
+    assert result.result.failure_code == "INVALID_MODE"
+    empty_targeted = harness2.make_update_goal(reason="empty_targeted")
+    empty_targeted.mode = "TARGETED"
+    result, _ = harness2.send_update(empty_targeted)
+    assert result.result.success is False
+    assert result.result.failure_code == "INVALID_QUERY"
+    bad_hint = harness2.make_update_goal(reason="bad_hint")
+    bad_hint.manipulation_hint_json = "{not-json"
+    result, _ = harness2.send_update(bad_hint)
+    assert result.result.success is False
+    assert result.result.failure_code == "INVALID_MANIPULATION_HINT"
+
+
 def test_scene_cancellation_timeout_busy_and_callback_responsiveness(harness_factory):
     # Cancellation during inference returns CANCELLED promptly.
     harness = harness_factory(delay_s=5.0)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import queue
 import signal
 import threading
 import time
@@ -117,6 +118,9 @@ class SimNode(Node):
         self._reset_mutex = threading.Lock()
         self._stop_event = threading.Event()
         self._physics_thread: threading.Thread | None = None
+        self._tf_publish_queue: queue.Queue[Any] = queue.Queue()
+        self._tf_publish_stop = threading.Event()
+        self._tf_publish_thread: threading.Thread | None = None
         self._next_camera_time_sim: float | None = None
         self._last_safety_publish_sim = -1e9
         self._last_diag_publish_wall = 0.0
@@ -150,7 +154,10 @@ class SimNode(Node):
         # QoS profiles.
         self._clock_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
-            depth=10,
+            # Buffer up to 10 s of clock samples so a transiently busy
+            # subscriber cannot backpressure synchronous DDS publish and stall
+            # the physics/safety loop.
+            depth=1000,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.VOLATILE,
         )
@@ -168,13 +175,13 @@ class SimNode(Node):
         )
         self._diagnostic_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
-            depth=10,
+            depth=60,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.VOLATILE,
         )
         self._safety_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
-            depth=1,
+            depth=100,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
@@ -185,7 +192,15 @@ class SimNode(Node):
         self.joint_pub = self.create_publisher(
             JointState, self.world.sim_cfg.joint_states_topic, self._joint_qos
         )
-        self.tf_broadcaster = TransformBroadcaster(self)
+        self.tf_broadcaster = TransformBroadcaster(
+            self,
+            qos=QoSProfile(
+                history=HistoryPolicy.KEEP_LAST,
+                depth=1000,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.VOLATILE,
+            ),
+        )
         self.static_tf_broadcaster = StaticTransformBroadcaster(self)
         self.color_pub = self.create_publisher(
             Image, self.world.sim_cfg.color_topic, self._camera_qos
@@ -282,6 +297,11 @@ class SimNode(Node):
         self._publish_safety(force=True)
         self._publish_diagnostics(force=True)
 
+        self._tf_publish_stop.clear()
+        self._tf_publish_thread = threading.Thread(
+            target=self._tf_publish_loop, name="embodied_sim_tf_publisher", daemon=True
+        )
+        self._tf_publish_thread.start()
         self._physics_thread = threading.Thread(
             target=self._physics_loop, name="embodied_sim_physics", daemon=True
         )
@@ -323,6 +343,7 @@ class SimNode(Node):
             self._next_camera_time_sim = self.world.sim_time_s
 
     def _on_frame(self, frame: FrameBundle) -> None:
+        frame_started = time.perf_counter()
         if frame.generation != self.world.reset_generation:
             with self._stats_lock:
                 self._camera_frames_dropped_generation += 1
@@ -364,6 +385,7 @@ class SimNode(Node):
             self._camera_last_obs_age_sim = max(0.0, sim_now - frame.stamp_sim_s)
             self._camera_last_obs_age_wall = max(0.0, now_wall - frame.submitted_monotonic_s)
             self._camera_last_publish_wall = now_wall
+        self._warn_slow("camera_frame_publish", frame_started)
 
     def _cancel_callback(self, _goal_handle: Any) -> CancelResponse:
         return CancelResponse.ACCEPT
@@ -386,18 +408,47 @@ class SimNode(Node):
         return None
 
     # ------------------------------------------------------------- publishing
+    def _tf_publish_loop(self) -> None:
+        """Publish dynamic TF off the physics thread so DDS backpressure cannot
+        delay clock/joint-state safety publications and physics stepping."""
+        while not self._tf_publish_stop.is_set():
+            try:
+                snapshot = self._tf_publish_queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if snapshot is None:
+                continue
+            try:
+                dynamic_msgs = [
+                    transform_record_to_msg(record, snapshot["stamp_sim_s"])
+                    for record in snapshot["dynamic"]
+                ]
+                if dynamic_msgs:
+                    tf_started = time.perf_counter()
+                    self.tf_broadcaster.sendTransform(dynamic_msgs)
+                    self._warn_slow("tf_publish", tf_started)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    self.get_logger().warning(
+                        f"dynamic TF publish failed: {type(exc).__name__}: {exc}"
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _publish_state(self, sim_time_s: float) -> None:
+        phase_started = time.perf_counter()
         stamp = make_stamp(sim_time_s)
         self.clock_pub.publish(Clock(clock=stamp))
+        self._warn_slow("clock_publish", phase_started)
+        phase_started = time.perf_counter()
         robot_state = self.world.robot_state_snapshot()
         self.joint_pub.publish(make_joint_state_msg(robot_state, stamp_sim_s=sim_time_s))
+        self._warn_slow("joint_state_publish", phase_started)
+        phase_started = time.perf_counter()
         tf_snapshot = self.world.tf_snapshot()
-        dynamic_msgs = [
-            transform_record_to_msg(record, tf_snapshot["stamp_sim_s"])
-            for record in tf_snapshot["dynamic"]
-        ]
-        if dynamic_msgs:
-            self.tf_broadcaster.sendTransform(dynamic_msgs)
+        if tf_snapshot["dynamic"]:
+            self._tf_publish_queue.put(tf_snapshot)
+        self._warn_slow("tf_queue", phase_started)
         now_wall = time.monotonic()
         with self._stats_lock:
             if self._last_pub_wall is not None:
@@ -428,6 +479,14 @@ class SimNode(Node):
         if worker is None:
             return None
         return worker.stats()
+
+    def _warn_slow(self, label: str, started_monotonic: float) -> None:
+        elapsed = time.perf_counter() - float(started_monotonic)
+        if elapsed >= 0.50:
+            try:
+                self.get_logger().warning(f"slow ROS/sim phase {label}: {elapsed:.3f} s")
+            except Exception:  # noqa: BLE001
+                pass
 
     def _timing_values(self) -> dict[str, Any]:
         now_wall = time.monotonic()
@@ -622,12 +681,22 @@ class SimNode(Node):
         while not self._stop_event.is_set():
             try:
                 iter_wall = time.monotonic()
+                phase_started = time.perf_counter()
                 self.world.control_step()
+                self._warn_slow("physics_control_step", phase_started)
                 sim_time = self.world.sim_time_s
+                phase_started = time.perf_counter()
                 self._publish_state(sim_time)
+                self._warn_slow("publish_state_total", phase_started)
+                phase_started = time.perf_counter()
                 self._publish_safety()
+                self._warn_slow("publish_safety_total", phase_started)
+                phase_started = time.perf_counter()
                 self._maybe_schedule_camera(sim_time)
+                self._warn_slow("schedule_camera_total", phase_started)
+                phase_started = time.perf_counter()
                 self._publish_diagnostics()
+                self._warn_slow("publish_diagnostics_total", phase_started)
                 if self._last_tick_wall is not None:
                     interval = iter_wall - self._last_tick_wall
                     with self._stats_lock:
@@ -1040,6 +1109,10 @@ class SimNode(Node):
         thread = self._physics_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=3.0)
+        self._tf_publish_stop.set()
+        tf_thread = self._tf_publish_thread
+        if tf_thread is not None and tf_thread.is_alive():
+            tf_thread.join(timeout=1.5)
         with self._render_lock:
             worker = self._renderer
             self._renderer = None

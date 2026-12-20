@@ -178,6 +178,10 @@ def node_to_ros_message(node: ObjectNodeModel) -> Any:
     message.inferred_quantities_json = json.dumps(
         node.inferred_quantities, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
+    message.point_cloud_sample_json = json.dumps(
+        node.point_cloud_sample_m, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    message.manipulation_ineligibility_reasons = list(node.manipulation_ineligibility_reasons)
     return message
 
 

@@ -253,6 +253,9 @@ class SceneNode:
         self.tf_store = TransformStore(
             root_frame=self.config.coordinates.scene_frame,
             max_time_offset_s=float(self.config.freshness.tf_max_time_offset_s),
+            # 100 Hz state publication x 20 s covers long CPU-only perception
+            # and observation-buffer stalls without losing capture-time TF.
+            dynamic_history_per_frame=2000,
         )
         self.pipeline = SceneUnderstandingPipeline(self.config)
         self._callback_group = ReentrantCallbackGroup()
@@ -886,7 +889,13 @@ class SceneNode:
             },
         )
 
-    def _wait_observation(self, goal_handle: Any, deadline: float) -> Any:
+    def _wait_observation(
+        self,
+        goal_handle: Any,
+        deadline: float,
+        *,
+        minimum_stamp_sim_s: float | None = None,
+    ) -> Any:
         while time.monotonic() < deadline:
             if goal_handle.is_cancel_requested:
                 raise _UpdateError(
@@ -903,10 +912,18 @@ class SceneNode:
                     bundle = None
                 elif not bundle.info.observation_id:
                     bundle = None
+            if bundle is not None and minimum_stamp_sim_s is not None:
+                # An observation captured before this request began may reflect
+                # robot motion that ended just before the request (for example
+                # a post-retreat verification refresh). Wait for a bundle whose
+                # capture stamp is at or after the request acceptance time so
+                # the arm is stationary for the full inference window.
+                if float(bundle.info.stamp_sim_s) < float(minimum_stamp_sim_s) - 1e-3:
+                    bundle = None
             if bundle is not None:
                 # Give the perception node a brief moment to commit the same
                 # observation bundle before requesting it by exact identity.
-                time.sleep(0.01)
+                time.sleep(0.05)
                 return bundle
             time.sleep(0.01)
         raise _UpdateError(
@@ -940,6 +957,9 @@ class SceneNode:
         context: _ObservationContext,
         goal_handle: Any,
         deadline: float,
+        *,
+        mode: str | None = None,
+        queries: list[str] | None = None,
     ) -> tuple[Any, dict[str, Any]]:
         from embodied_interfaces.action import DetectObjects
 
@@ -951,8 +971,8 @@ class SceneNode:
                 f"perception action {self.detect_action!r} is not available",
             )
         goal = DetectObjects.Goal()
-        goal.mode = str(self.config.perception_interface.mode)
-        goal.queries = []
+        goal.mode = str(mode or self.config.perception_interface.mode)
+        goal.queries = [str(q) for q in (queries or [])]
         goal.instruction = ""
         goal.return_debug_image = False
         goal.observation_id = context.observation_id
@@ -1142,6 +1162,41 @@ class SceneNode:
                 ),
                 request_id,
             )
+        try:
+            from embodied_scene.tracking import parse_relocation_hints
+
+            relocation_hints = parse_relocation_hints(request.manipulation_hint_json)
+        except Exception as exc:  # noqa: BLE001
+            self._update_lock.release()
+            return self._fail_goal(
+                goal_handle,
+                _UpdateError("INVALID_MANIPULATION_HINT", f"invalid manipulation hints: {exc}"),
+                request_id,
+            )
+        mode_override = str(request.mode or "").strip().upper()
+        query_override = [str(q) for q in request.queries]
+        if mode_override:
+            if mode_override not in ("INVENTORY", "TARGETED"):
+                self._update_lock.release()
+                return self._fail_goal(
+                    goal_handle,
+                    _UpdateError(
+                        "INVALID_MODE",
+                        f"mode must be INVENTORY or TARGETED, got {request.mode!r}",
+                    ),
+                    request_id,
+                )
+            if mode_override == "TARGETED" and not query_override:
+                self._update_lock.release()
+                return self._fail_goal(
+                    goal_handle,
+                    _UpdateError(
+                        "INVALID_QUERY", "TARGETED mode requires at least one query phrase"
+                    ),
+                    request_id,
+                )
+        if mode_override == "INVENTORY":
+            query_override = []
         self._active_update_id = request_id
         try:
             force_refresh = bool(request.force_refresh)
@@ -1152,9 +1207,14 @@ class SceneNode:
                 return reuse_result
             observation_deadline = accepted_wall + max(0.1, float(self.observation_wait_timeout_s))
             last_error: _UpdateError | None = None
-            for attempt in range(2):
+            for attempt in range(4):
                 self._publish_feedback(goal_handle, "CAPTURING_OBSERVATION")
-                bundle = self._wait_observation(goal_handle, observation_deadline)
+                capture_floor_sim_s = self.buffer.sim_time_s
+                bundle = self._wait_observation(
+                    goal_handle,
+                    observation_deadline,
+                    minimum_stamp_sim_s=capture_floor_sim_s,
+                )
                 context = self._capture_observation_context(bundle)
                 self._publish_feedback(goal_handle, "REQUESTING_PERCEPTION")
                 perception_deadline = (
@@ -1164,10 +1224,14 @@ class SceneNode:
                 )
                 try:
                     perception_input, perception_metadata = self._request_perception(
-                        context, goal_handle, perception_deadline
+                        context,
+                        goal_handle,
+                        perception_deadline,
+                        mode=mode_override or None,
+                        queries=query_override,
                     )
                 except _UpdateError as exc:
-                    if exc.code == "MISSING_OBSERVATION" and attempt == 0 and reason != "no_retry":
+                    if exc.code == "MISSING_OBSERVATION" and attempt < 3 and reason != "no_retry":
                         last_error = exc
                         # Wait for a newer observation and retry once.
                         next_deadline = time.monotonic() + max(
@@ -1195,7 +1259,7 @@ class SceneNode:
                     if code in ("TIMEOUT", "INFERENCE_TIMEOUT") or completion == "TIMEOUT":
                         code = "PERCEPTION_TIMEOUT"
                         completion = "TIMEOUT"
-                    if code in ("MISSING_OBSERVATION", "STALE_OBSERVATION") and attempt == 0:
+                    if code in ("MISSING_OBSERVATION", "STALE_OBSERVATION") and attempt < 3:
                         # Try a newer observation once before failing.
                         last_error = _UpdateError(
                             code,
@@ -1291,6 +1355,7 @@ class SceneNode:
                     observation,
                     perception_input,
                     collect_point_clouds=self.collect_point_clouds,
+                    relocation_hints=relocation_hints,
                 )
                 if goal_handle.is_cancel_requested:
                     raise _UpdateError(
@@ -1307,6 +1372,8 @@ class SceneNode:
                     freshness_state=freshness_state,
                     freshness_metrics=freshness_metrics,
                     context=context,
+                    request_mode=mode_override or str(self.config.perception_interface.mode),
+                    request_queries=query_override,
                 )
             if last_error is not None:
                 raise last_error
@@ -1374,6 +1441,8 @@ class SceneNode:
         freshness_state: str,
         freshness_metrics: dict[str, Any],
         context: _ObservationContext,
+        request_mode: str = "INVENTORY",
+        request_queries: list[str] | None = None,
     ) -> Any:
         from embodied_interfaces.action import UpdateScene
 
@@ -1424,6 +1493,8 @@ class SceneNode:
             {
                 "request_id": request_id,
                 "reason": reason,
+                "request_mode": request_mode,
+                "request_queries": list(request_queries or []),
                 "observation_id": context.observation_id,
                 "reset_generation": context.reset_generation,
                 "observation_timestamp_s": context.stamp_sim_s,

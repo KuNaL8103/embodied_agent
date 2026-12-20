@@ -1,0 +1,203 @@
+# Autonomous geometric manipulation skills configuration.
+# Values are engineering parameters (SI units) for perception-driven grasp
+# synthesis, physical manipulation, placement feasibility, verification and
+# scene freshness. They are bounds/weights, never object-specific trajectories.
+manipulation_skills:
+  schema_version: 1
+
+  frames:
+    world_frame: world
+    robot_base_frame: panda_link0
+    tcp_frame: panda_hand_tcp
+
+  poses:
+    # Configured home and perception-support poses (arm joint positions in rad).
+    home_arm_rad: [0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853]
+    perception_arm_rad: [0.12, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853]
+
+  timeouts:
+    default_skill_timeout_s: 240.0
+    max_skill_timeout_s: 1200.0
+    scene_refresh_timeout_s: 360.0
+    planning_timeout_s: 8.0
+    ik_timeout_s: 2.0
+    execution_wall_margin_s: 20.0
+    settle_time_s: 0.6
+    gripper_timeout_s: 8.0
+
+  gripper:
+    # Verified Panda parallel-jaw description (config/robot.yaml): public width
+    # is total finger displacement [0, 0.08] m; physical inner pad gap =
+    # width + 0.003 m. Closed pad geometry was verified against the pinned MJCF.
+    max_width_m: 0.08
+    closed_pad_gap_m: 0.003
+    open_width_m: 0.08
+    open_tolerance_m: 0.004
+    min_approach_side_clearance_m: 0.004
+    approach_side_clearance_m: 0.007
+    max_graspable_width_m: 0.075
+    close_position_m: 0.0
+    close_max_effort_n: 0.0
+    contact_effort_min_n: 0.05
+    width_consistent_tolerance_m: 0.012
+    release_min_width_m: 0.055
+    min_grasp_width_m: 0.012
+    finger_pad_vertical_half_extent_m: 0.009
+    finger_pad_half_width_m: 0.0085
+    finger_tool_envelope_half_extent_m: 0.010
+    # Verified pinned MJCF finger collision mesh outer extent beyond joint origin.
+    finger_outer_extent_m: 0.0263
+
+  grasp:
+    # Grasp near the observed top so the hand collision mesh retains the 15 mm
+    # planning clearance above tall objects while pads still overlap >=13 mm.
+    top_down_depth_below_top_m: 0.025
+    max_depth_fraction_of_height: 0.30
+    # Planning collision margins require >=15 mm gripper-table clearance;
+    # keep the fingertip pad bottom above the support surface with margin.
+    min_pad_support_clearance_m: 0.022
+    pre_grasp_standoff_m: 0.10
+    approach_translation_step_m: 0.012
+    approach_orientation_step_rad: 0.08
+    approach_max_joint_step_rad: 0.22
+    max_candidates: 16
+    min_score: 0.28
+    top_down_preference: 1.0
+    side_preference: 0.55
+    neighbor_clearance_target_m: 0.030
+    min_clearance_margin_m: 0.001
+    min_lift_clearance_m: 0.030
+    max_position_uncertainty_m: 0.025
+    max_dimension_uncertainty_m: 0.030
+    normal_alignment_threshold: 0.65
+    scoring_weights:
+      width_fit: 0.12
+      opening_margin: 0.08
+      centrality: 0.08
+      surface_alignment: 0.12
+      approach: 0.06
+      geometry_confidence: 0.16
+      pose_uncertainty: 0.08
+      neighbor_clearance: 0.07
+      support_clearance: 0.06
+      ik_reachability: 0.10
+      collision_feasibility: 0.07
+    top_down_yaw_offsets_rad: [0.0, 1.5707963267948966, 3.141592653589793, -1.5707963267948966]
+    symmetric_yaw_offsets_rad: [0.0, 0.7853981633974483, 1.5707963267948966, 2.356194490192345]
+    side_grasp_enabled: true
+    side_height_fraction: 0.5
+    side_pre_standoff_m: 0.08
+
+  pick:
+    lift_height_m: 0.12
+    breakaway_height_m: 0.030
+    min_verified_lift_m: 0.04
+    slip_width_delta_m: 0.008
+    verification_radius_m: 0.10
+    visual_height_tolerance_m: 0.055
+    visual_xy_tolerance_m: 0.05
+
+  place:
+    pre_place_standoff_m: 0.10
+    post_release_retreat_m: 0.10
+    # Small physical drop with narrow carried-object support-contact policy.
+    table_release_gap_m: 0.006
+    # Opening above the container rim must clear the wider Panda hand collision
+    # geometry (including the conservative hand collision mesh and small arm
+    # hold sag during release); the object drops physically to the observed
+    # interior floor.
+    container_release_gap_m: 0.052
+    support_release_gap_m: 0.006
+    position_tolerance_m: 0.035
+    height_tolerance_m: 0.025
+    container_fit_margin_m: 0.010
+    container_wall_clearance_m: 0.008
+    support_min_overlap_fraction: 0.70
+    stack_min_overlap_fraction: 0.65
+    stack_com_margin_m: 0.004
+    stack_max_center_offset_m: 0.015
+    table_edge_margin_m: 0.020
+    relative_gap_m: 0.030
+    relative_relation_tolerance_m: 0.025
+    verification_radius_m: 0.12
+    container_containment_min_fraction: 0.55
+    support_height_tolerance_m: 0.020
+    stack_verification_height_tolerance_m: 0.018
+    release_width_increment_m: 0.014
+    release_min_width_increment_m: 0.002
+    release_min_measured_increment_m: 0.001
+
+  push:
+    approach_gap_m: 0.050
+    # Narrow fixed finger spacing used as the pushing tool; must exceed the
+    # planning self-clearance between the two finger collision meshes.
+    gripper_width_m: 0.012
+    contact_gap_m: 0.001
+    tool_half_extent_x_m: 0.0085
+    tool_half_extent_y_m: 0.0095
+    tool_contact_gap_m: 0.001
+    contact_height_above_support_m: 0.034
+    min_contact_height_above_support_m: 0.030
+    max_displacement_m: 0.45
+    min_displacement_m: 0.02
+    corridor_margin_m: 0.012
+    speed_scale: 1.6
+    position_tolerance_m: 0.030
+    lateral_tolerance_m: 0.030
+    # Back the pushing tool far enough away after contact that the pushed
+    # object clears the conservative robot-exclusion volumes used by fresh
+    # scene perception (hand/finger spheres 0.12-0.14 m), allowing genuine
+    # post-push visual verification from the external camera.
+    retreat_distance_m: 0.15
+    pre_contact_planning_timeout_s: 8.0
+    push_planning_timeout_s: 8.0
+    max_adjacent_object_motion_m: 0.025
+
+  reach:
+    position_tolerance_m: 0.020
+    orientation_tolerance_rad: 0.080
+
+  retreat:
+    default_distance_m: 0.080
+    translation_step_m: 0.015
+    max_joint_step_rad: 0.20
+
+  scene:
+    allowed_freshness: [CURRENT, STABLE_AGED]
+    reject_reset_generation_change: true
+    reject_unexpected_object_motion: true
+    unexpected_motion_threshold_m: 0.040
+    relocation_match_radius_m: 0.070
+    relocation_id_radius_m: 0.025
+    composite_carried_over_padding_m: 0.004
+    carried_extra_padding_m: 0.003
+    carried_uncertainty_scale: 1.0
+    composite_max_carried_over_objects: 64
+    query_max_objects: 8
+    max_observation_age_sim_s: 900.0
+    max_observation_age_wall_s: 1800.0
+    default_refresh_mode: TARGETED
+    inventory_fallback_queries: []
+
+  holding:
+    require_attachment_for_motion: true
+    detach_on_reset: true
+    preserve_uncertain_attachment_on_estop: true
+
+  motion:
+    use_direct_when_valid: true
+    rrt_seed: 0
+    rrt_simplify: true
+    trajectory_execution_margin_s: 20.0
+    arm_allowed_contact_links: [left_finger, right_finger, hand]
+
+  trace:
+    enabled: true
+    root_dir: artifacts/manipulation_skills/traces
+    include_candidate_details: true
+
+  interface:
+    action_name: /skills/execute
+    catalog_path: config/skill_catalog.yaml
+    max_active_skills: 1
+    default_timeout_s: 240.0

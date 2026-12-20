@@ -193,7 +193,14 @@ class ContactMonitor:
                 summary.fault_forces[category] = max(
                     summary.fault_forces.get(category, 0.0), normal_force
                 )
+                name1 = (
+                    mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body1) or f"body{body1}"
+                )
+                name2 = (
+                    mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body2) or f"body{body2}"
+                )
                 summary.faults[category] = (
-                    f"contact category {category} with normal force {normal_force:.3f} N"
+                    f"contact category {category} ({name1}<->{name2}) "
+                    f"with normal force {normal_force:.3f} N"
                 )
         return summary

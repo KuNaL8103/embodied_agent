@@ -1,6 +1,9 @@
 # Event-driven scene understanding update request.
 string reason
 bool force_refresh
+string mode              # Optional INVENTORY | TARGETED; empty uses configured default
+string[] queries         # Targeted query phrases (required for TARGETED mode)
+string manipulation_hint_json  # Optional validated relocation/holding hints JSON
 ---
 bool success
 SceneGraph graph

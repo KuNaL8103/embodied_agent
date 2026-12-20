@@ -3,12 +3,24 @@
 <package format="3">
   <name>embodied_skills</name>
   <version>0.1.0</version>
-  <description>Geometric grasp synthesis and reusable manipulation skills (scaffold; functionality planned).</description>
+  <description>Perception-driven geometric grasp synthesis and reusable autonomous manipulation skills with ROS 2 ExecuteSkill action integration.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
+  <exec_depend>embodied_sim</exec_depend>
+  <exec_depend>embodied_motion</exec_depend>
+  <exec_depend>embodied_scene</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

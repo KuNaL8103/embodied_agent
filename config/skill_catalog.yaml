@@ -1,0 +1,944 @@
+catalog_kind: embodied_skill_catalog
+content_hash: fec4feea38e95299c6bbd24b5f88b77ed9f589a911f82a505d942f6139d844f7
+schema_version: 1
+skills:
+- description: Synthesize and rank perception-derived parallel-jaw grasp candidates, plan a collision-aware
+    pre-grasp and Cartesian approach, close the gripper physically and establish a provisional grasp only
+    from contact evidence.
+  effects:
+  - provisional_contact_grasp(target_object_id) on verified physical contact evidence
+  limitations:
+  - Grasp score is an explainable heuristic, not a certified force-closure proof.
+  - Does not clear emergency-stop latches or retry automatically.
+  name: grasp
+  outcomes:
+  - SUCCESS
+  - NO_GRASP_FEASIBLE
+  - GRASP_NO_CONTACT
+  - GRASP_UNCERTAIN
+  - INSUFFICIENT_GEOMETRY
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - OBJECT_NOT_FOUND
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - GRIPPER_FAULT
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  parameters_model: GraspParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      candidate_index:
+        default: -1
+        minimum: -1
+        title: Candidate Index
+        type: integer
+      close_max_effort_n:
+        anyOf:
+        - maximum: 100.0
+          minimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Close Max Effort N
+      max_candidates:
+        anyOf:
+        - maximum: 64
+          minimum: 1
+          type: integer
+        - type: 'null'
+        default: null
+        title: Max Candidates
+      open_width_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.08
+          type: number
+        - type: 'null'
+        default: null
+        title: Open Width M
+      target_object_id:
+        minLength: 1
+        title: Target Object Id
+        type: string
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    required:
+    - target_object_id
+    title: GraspParams
+    type: object
+  preconditions:
+  - target persistent object ID exists in a fresh planning-usable scene
+  - target geometry is manipulation-eligible and fits the verified gripper opening
+  - gripper is empty and holding state is consistent
+  - safety state is NOMINAL and no emergency stop is latched
+  - at least one grasp candidate passes IK, collision, approach and retreat filters
+  required_observations:
+  - fresh scene graph containing the target persistent object ID
+  - instance point-cloud sample and estimated oriented geometry
+  - fresh robot joint/gripper feedback
+  - safety status
+- description: Move the robot to the configured home joint configuration through collision-checked planning,
+    timing and trajectory execution.
+  effects:
+  - robot_at_home
+  limitations:
+  - Home motion is fully collision-checked; nominal naming is not used as a bypass.
+  name: move_home
+  outcomes:
+  - SUCCESS
+  - COLLISION_EVENT
+  - UNREACHABLE
+  - MOTION_PLAN_FAILED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - VERIFICATION_INCONCLUSIVE
+  - INVALID_STATE
+  parameters_model: MoveHomeParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      position_tolerance_rad:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.5
+          type: number
+        - type: 'null'
+        default: null
+        title: Position Tolerance Rad
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    title: MoveHomeParams
+    type: object
+  preconditions:
+  - scene graph is planning usable
+  - safety state is NOMINAL
+  - fresh valid robot joint state
+  - home configuration is collision-free in the current planning scene
+  required_observations:
+  - current scene graph
+  - fresh joint state
+  - safety status
+- description: Move the robot to the configured perception-support pose through collision-aware planning
+    while accounting for carried geometry and observed obstacles.
+  effects:
+  - robot_at_perception_pose
+  limitations:
+  - Positioning the arm does not itself trigger foundation-model inference; callers request observations.
+  name: move_to_perception_pose
+  outcomes:
+  - SUCCESS
+  - COLLISION_EVENT
+  - UNREACHABLE
+  - MOTION_PLAN_FAILED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - VERIFICATION_INCONCLUSIVE
+  - INVALID_STATE
+  parameters_model: MoveToPerceptionPoseParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      position_tolerance_rad:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.5
+          type: number
+        - type: 'null'
+        default: null
+        title: Position Tolerance Rad
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    title: MoveToPerceptionPoseParams
+    type: object
+  preconditions:
+  - scene graph is planning usable
+  - safety state is NOMINAL
+  - fresh valid robot joint state
+  - perception pose is collision-free with current carried-object geometry
+  required_observations:
+  - current scene graph
+  - fresh joint state
+  - safety status
+- description: Compose physical grasp acquisition, collision-aware lifting with carried-object representation,
+    gripper-width stability monitoring and targeted visual/proprioceptive verification before reporting
+    a verified held object.
+  effects:
+  - holding(target_object_id)
+  - target_lifted_and_not_confirmed_at_former_support(target_object_id)
+  limitations:
+  - Held-object visual confirmation may be occluded by the gripper; proprioceptive evidence is labeled
+    explicitly.
+  - No autonomous retry or alternative-grasp loop (reserved for the future executive).
+  name: pick
+  outcomes:
+  - SUCCESS
+  - NO_GRASP_FEASIBLE
+  - GRASP_NO_CONTACT
+  - GRASP_UNCERTAIN
+  - INSUFFICIENT_GEOMETRY
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - OBJECT_NOT_FOUND
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - GRIPPER_FAULT
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  - GRASP_SLIP
+  - GRASP_UNCERTAIN
+  - LIFT_INSUFFICIENT
+  - VERIFICATION_INCONCLUSIVE
+  - IDENTITY_UNCERTAIN
+  - SCENE_CHANGED
+  - RESET_INVALIDATED
+  parameters_model: PickParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      candidate_index:
+        default: -1
+        minimum: -1
+        title: Candidate Index
+        type: integer
+      close_max_effort_n:
+        anyOf:
+        - maximum: 100.0
+          minimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Close Max Effort N
+      lift_height_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.4
+          type: number
+        - type: 'null'
+        default: null
+        title: Lift Height M
+      max_candidates:
+        anyOf:
+        - maximum: 64
+          minimum: 1
+          type: integer
+        - type: 'null'
+        default: null
+        title: Max Candidates
+      open_width_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.08
+          type: number
+        - type: 'null'
+        default: null
+        title: Open Width M
+      target_object_id:
+        minLength: 1
+        title: Target Object Id
+        type: string
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+      verification_extra_object_ids:
+        items:
+          type: string
+        title: Verification Extra Object Ids
+        type: array
+      visual_verification:
+        default: true
+        title: Visual Verification
+        type: boolean
+    required:
+    - target_object_id
+    title: PickParams
+    type: object
+  preconditions:
+  - target object exists in fresh perception-derived geometry and is manipulation-eligible
+  - gripper is empty and safety is NOMINAL
+  - feasible grasp candidate passes IK, collision and approach/retreat filters
+  - lift pose is feasible with conservative attached-object collision geometry
+  required_observations:
+  - fresh scene graph containing the target persistent object ID
+  - instance point-cloud sample and estimated oriented geometry
+  - fresh robot joint/gripper feedback
+  - safety status
+  - post-lift targeted observation of target when visible
+  - measured gripper width and effort after lift
+- description: Transport a verified or provisionally held object with conservative attached geometry,
+    validate a typed placement destination, descend, release physically, retreat safely and verify placement
+    from fresh targeted observation.
+  effects:
+  - gripper_empty
+  - placed(object_id, destination)
+  - applicable inside/on_top_of/supported_by/relative relation verified
+  limitations:
+  - Release gap accounts for conservative carried-object clearance and falls physically.
+  - Placement verification uses perception estimates and explicit relations, not privileged state.
+  name: place
+  outcomes:
+  - SUCCESS
+  - OBJECT_MOVED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - SCENE_CHANGED
+  - RESET_INVALIDATED
+  - PLACE_UNSTABLE
+  - GRASP_SLIP
+  - NO_PLACEMENT_FEASIBLE
+  - INCOMPATIBLE_CONTAINER
+  - INSUFFICIENT_SUPPORT
+  - DESTINATION_UNREACHABLE
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - RETREAT_UNSAFE
+  - GRIPPER_FAULT
+  - VERIFICATION_INCONCLUSIVE
+  - IDENTITY_UNCERTAIN
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  parameters_model: PlaceParams
+  parameters_schema:
+    $defs:
+      ContainerDestination:
+        additionalProperties: false
+        properties:
+          container_object_id:
+            minLength: 1
+            title: Container Object Id
+            type: string
+          kind:
+            const: container
+            default: container
+            title: Kind
+            type: string
+        required:
+        - container_object_id
+        title: ContainerDestination
+        type: object
+      PoseSpec:
+        additionalProperties: false
+        properties:
+          frame_id:
+            default: world
+            title: Frame Id
+            type: string
+          orientation_xyzw:
+            items:
+              type: number
+            maxItems: 4
+            minItems: 4
+            title: Orientation Xyzw
+            type: array
+          position_m:
+            items:
+              type: number
+            maxItems: 3
+            minItems: 3
+            title: Position M
+            type: array
+        required:
+        - position_m
+        title: PoseSpec
+        type: object
+      RegionDestination:
+        additionalProperties: false
+        properties:
+          kind:
+            const: marked_region
+            default: marked_region
+            title: Kind
+            type: string
+          region_object_id:
+            minLength: 1
+            title: Region Object Id
+            type: string
+        required:
+        - region_object_id
+        title: RegionDestination
+        type: object
+      RelativeDestination:
+        additionalProperties: false
+        properties:
+          gap_m:
+            anyOf:
+            - maximum: 0.5
+              minimum: 0.0
+              type: number
+            - type: 'null'
+            default: null
+            title: Gap M
+          kind:
+            const: relative_object
+            default: relative_object
+            title: Kind
+            type: string
+          reference_object_id:
+            minLength: 1
+            title: Reference Object Id
+            type: string
+          relation:
+            enum:
+            - left_of
+            - right_of
+            - in_front_of
+            - behind
+            - near
+            title: Relation
+            type: string
+        required:
+        - reference_object_id
+        - relation
+        title: RelativeDestination
+        type: object
+      SupportDestination:
+        additionalProperties: false
+        properties:
+          align_yaw:
+            default: true
+            title: Align Yaw
+            type: boolean
+          kind:
+            const: support_object
+            default: support_object
+            title: Kind
+            type: string
+          support_object_id:
+            minLength: 1
+            title: Support Object Id
+            type: string
+        required:
+        - support_object_id
+        title: SupportDestination
+        type: object
+      TableDestination:
+        additionalProperties: false
+        properties:
+          kind:
+            const: table_pose
+            default: table_pose
+            title: Kind
+            type: string
+          pose:
+            $ref: '#/$defs/PoseSpec'
+        required:
+        - pose
+        title: TableDestination
+        type: object
+    additionalProperties: false
+    properties:
+      destination:
+        discriminator:
+          mapping:
+            container: '#/$defs/ContainerDestination'
+            marked_region: '#/$defs/RegionDestination'
+            relative_object: '#/$defs/RelativeDestination'
+            support_object: '#/$defs/SupportDestination'
+            table_pose: '#/$defs/TableDestination'
+          propertyName: kind
+        oneOf:
+        - $ref: '#/$defs/TableDestination'
+        - $ref: '#/$defs/RegionDestination'
+        - $ref: '#/$defs/ContainerDestination'
+        - $ref: '#/$defs/SupportDestination'
+        - $ref: '#/$defs/RelativeDestination'
+        title: Destination
+      held_object_id:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        title: Held Object Id
+      retreat_distance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.3
+          type: number
+        - type: 'null'
+        default: null
+        title: Retreat Distance M
+      settle_time_s:
+        anyOf:
+        - maximum: 5.0
+          minimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Settle Time S
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+      verification_extra_object_ids:
+        items:
+          type: string
+        title: Verification Extra Object Ids
+        type: array
+    required:
+    - destination
+    title: PlaceParams
+    type: object
+  preconditions:
+  - robot is holding a named object with consistent attachment state
+  - destination typed geometry is freshly observed and sufficiently bounded
+  - conservative fit/stability/clearance checks pass
+  - collision-aware transport, descent and retreat plans exist
+  - safety state is NOMINAL
+  required_observations:
+  - held-object state and rigid attachment transform
+  - fresh destination geometry or configured table/region
+  - fresh robot/joint/gripper state
+  - post-release fresh observation of placed object and destination
+- description: Push an observed object along a validated support-surface corridor using a closed gripper
+    configuration, monitor safety/tracking and verify resulting displacement from fresh targeted observation.
+  effects:
+  - pushed(target_object_id, displacement_m)
+  - in_region(target_object_id, region_id) when destination region verified
+  limitations:
+  - Pushing relies on friction/contact physics; displacement tolerance is not a certified contact model.
+  - Gripper stays closed during pushing; object pose/rotation may change.
+  name: push
+  outcomes:
+  - SUCCESS
+  - PUSH_UNSAFE
+  - PUSH_UNSATISFIED
+  - INSUFFICIENT_GEOMETRY
+  - OBJECT_NOT_FOUND
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - SCENE_CHANGED
+  - RESET_INVALIDATED
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - RETREAT_UNSAFE
+  - GRIPPER_FAULT
+  - VERIFICATION_INCONCLUSIVE
+  - IDENTITY_UNCERTAIN
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  parameters_model: PushParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      destination_object_id:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        title: Destination Object Id
+      destination_xy:
+        anyOf:
+        - items:
+            type: number
+          maxItems: 2
+          minItems: 2
+          type: array
+        - type: 'null'
+        default: null
+        title: Destination Xy
+      direction_xy:
+        anyOf:
+        - items:
+            type: number
+          maxItems: 2
+          minItems: 2
+          type: array
+        - type: 'null'
+        default: null
+        title: Direction Xy
+      displacement_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.5
+          type: number
+        - type: 'null'
+        default: null
+        title: Displacement M
+      lateral_tolerance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.2
+          type: number
+        - type: 'null'
+        default: null
+        title: Lateral Tolerance M
+      position_tolerance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.2
+          type: number
+        - type: 'null'
+        default: null
+        title: Position Tolerance M
+      speed_scale:
+        anyOf:
+        - maximum: 8.0
+          minimum: 1.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Speed Scale
+      target_object_id:
+        minLength: 1
+        title: Target Object Id
+        type: string
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    required:
+    - target_object_id
+    title: PushParams
+    type: object
+  preconditions:
+  - target object exists in fresh perception-derived geometry
+  - push direction/destination and corridor lie on the observed support surface and avoid other objects
+  - closed-gripper pushing configuration reaches the contact face without unintended collision
+  - safety state is NOMINAL and gripper is empty
+  required_observations:
+  - fresh target geometry and support plane
+  - fresh corridor/neighbor geometry
+  - fresh robot/gripper and safety state
+  - post-push fresh targeted observation
+- description: Move the Panda TCP to a validated target pose using IK, collision-aware motion planning,
+    TOPPRA timing and existing trajectory execution.
+  effects:
+  - robot_tcp_at_target_pose(target_pose)
+  limitations:
+  - Uses the observed scene approximation for collision checking; not hardware-certified.
+  - Execution success requires final measured FK pose within tolerance, not just trajectory sent.
+  name: reach
+  outcomes:
+  - SUCCESS
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - VERIFICATION_INCONCLUSIVE
+  - INVALID_PARAMETERS
+  - INVALID_STATE
+  parameters_model: ReachParams
+  parameters_schema:
+    $defs:
+      PoseSpec:
+        additionalProperties: false
+        properties:
+          frame_id:
+            default: world
+            title: Frame Id
+            type: string
+          orientation_xyzw:
+            items:
+              type: number
+            maxItems: 4
+            minItems: 4
+            title: Orientation Xyzw
+            type: array
+          position_m:
+            items:
+              type: number
+            maxItems: 3
+            minItems: 3
+            title: Position M
+            type: array
+        required:
+        - position_m
+        title: PoseSpec
+        type: object
+    additionalProperties: false
+    properties:
+      orientation_tolerance_rad:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Orientation Tolerance Rad
+      position_tolerance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Position Tolerance M
+      target_pose:
+        $ref: '#/$defs/PoseSpec'
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    required:
+    - target_pose
+    title: ReachParams
+    type: object
+  preconditions:
+  - target pose is finite and expressed in a supported frame
+  - scene graph is present and planning usable with allowed freshness
+  - safety state is NOMINAL and no emergency stop is latched
+  - robot joint state is fresh and valid
+  - no uncertain holding state blocks motion
+  required_observations:
+  - current scene graph version
+  - fresh joint state
+  - safety status
+- description: Open the gripper physically, update holding state only from measured execution evidence
+    and invalidate affected geometry without claiming final object placement.
+  effects:
+  - released(object_id)
+  - gripper_empty
+  - final_position_not_confirmed
+  limitations:
+  - Does not confirm final object position; callers must request fresh observation.
+  name: release
+  outcomes:
+  - SUCCESS
+  - GRIPPER_FAULT
+  - GRASP_SLIP
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - SAFETY_NOT_NOMINAL
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  parameters_model: ReleaseParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      held_object_id:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        title: Held Object Id
+      open_width_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.08
+          type: number
+        - type: 'null'
+        default: null
+        title: Open Width M
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    title: ReleaseParams
+    type: object
+  preconditions:
+  - robot is holding or provisionally holding an attached object
+  - safety state is NOMINAL and no emergency stop is latched
+  - gripper command can be issued through the controller
+  required_observations:
+  - holding state and attachment
+  - fresh gripper/robot state
+  - safety
+- description: Safely retreat from a contact or manipulation configuration using validated straight-line
+    motion where possible and collision-aware planning where necessary.
+  effects:
+  - robot_tcp_retreated(distance_m)
+  limitations:
+  - Retreat is not executed automatically after emergency stop.
+  - Released-object geometry is represented from the last known holding transform until re-observation.
+  name: retreat
+  outcomes:
+  - SUCCESS
+  - ESTOPPED
+  - CANCELLED
+  - TIMEOUT
+  - RETREAT_UNSAFE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - INVALID_STATE
+  - SAFETY_NOT_NOMINAL
+  - VERIFICATION_INCONCLUSIVE
+  parameters_model: RetreatParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      direction:
+        default: up
+        enum:
+        - up
+        - back
+        - along_tool_z
+        title: Direction
+        type: string
+      distance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.4
+          type: number
+        - type: 'null'
+        default: null
+        title: Distance M
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+    title: RetreatParams
+    type: object
+  preconditions:
+  - safety state is NOMINAL and no emergency stop is latched
+  - scene graph is planning usable
+  - holding state is consistent (uncertain holding state blocks motion)
+  - current carried or released object geometry is represented conservatively
+  required_observations:
+  - current scene graph
+  - fresh joint state
+  - safety status
+- description: Place a held object on top of an observed support object after conservative support height/overlap/center-of-mass
+    feasibility checks and verify on_top_of and supported_by relations after physical settling.
+  effects:
+  - on_top_of(object_id, support_object_id)
+  - supported_by(object_id, support_object_id)
+  - gripper_empty
+  limitations:
+  - Stack stability is a conservative geometric proxy verified after settling; not a certified structural
+    analysis.
+  name: stack
+  outcomes:
+  - SUCCESS
+  - OBJECT_MOVED
+  - STALE_SCENE
+  - SCENE_NOT_USABLE
+  - SCENE_CHANGED
+  - RESET_INVALIDATED
+  - PLACE_UNSTABLE
+  - GRASP_SLIP
+  - NO_PLACEMENT_FEASIBLE
+  - INCOMPATIBLE_CONTAINER
+  - INSUFFICIENT_SUPPORT
+  - DESTINATION_UNREACHABLE
+  - UNREACHABLE
+  - COLLISION_EVENT
+  - MOTION_PLAN_FAILED
+  - RETREAT_UNSAFE
+  - GRIPPER_FAULT
+  - VERIFICATION_INCONCLUSIVE
+  - IDENTITY_UNCERTAIN
+  - CANCELLED
+  - TIMEOUT
+  - ESTOPPED
+  - INVALID_STATE
+  - INVALID_PARAMETERS
+  parameters_model: StackParams
+  parameters_schema:
+    additionalProperties: false
+    properties:
+      align_yaw:
+        default: true
+        title: Align Yaw
+        type: boolean
+      held_object_id:
+        anyOf:
+        - type: string
+        - type: 'null'
+        default: null
+        title: Held Object Id
+      retreat_distance_m:
+        anyOf:
+        - exclusiveMinimum: 0.0
+          maximum: 0.3
+          type: number
+        - type: 'null'
+        default: null
+        title: Retreat Distance M
+      settle_time_s:
+        anyOf:
+        - maximum: 5.0
+          minimum: 0.0
+          type: number
+        - type: 'null'
+        default: null
+        title: Settle Time S
+      support_object_id:
+        minLength: 1
+        title: Support Object Id
+        type: string
+      timeout_s:
+        anyOf:
+        - type: number
+        - type: 'null'
+        default: null
+        title: Timeout S
+      verification_extra_object_ids:
+        items:
+          type: string
+        title: Verification Extra Object Ids
+        type: array
+    required:
+    - support_object_id
+    title: StackParams
+    type: object
+  preconditions:
+  - robot is holding a named object with consistent attachment
+  - support object is freshly observed, visible, valid and sufficiently supported
+  - conservative footprint overlap and center-of-mass projection stability checks pass
+  - collision-aware transport, descent and retreat plans exist
+  - safety state is NOMINAL
+  required_observations:
+  - held-object state and rigid attachment transform
+  - fresh destination geometry or configured table/region
+  - fresh robot/joint/gripper state
+  - post-release fresh observation of placed object and destination
+skills_config_hash: aae1699ce59abbffb37b100e5623e17de39cc472ccb9e9aad951be840ff42026

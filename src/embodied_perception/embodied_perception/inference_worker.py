@@ -131,6 +131,44 @@ def _failure_payload(
     }
 
 
+def _configure_worker_process_resources(config: Any) -> dict[str, Any]:
+    """Bound worker threads/affinity before PyTorch/OpenMP is imported."""
+    import os
+
+    # Keep BLAS/OpenMP libraries single-threaded; PyTorch uses its bounded
+    # intra-op thread count configured by ResourceManager.
+    for name in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    ):
+        os.environ.setdefault(name, "1")
+    requested = max(1, int(getattr(config.worker, "cpu_threads", 1)))
+    info: dict[str, Any] = {"requested_threads": requested}
+    try:
+        cpus = sorted(int(v) for v in os.sched_getaffinity(0))
+    except Exception:  # noqa: BLE001
+        cpus = []
+    if cpus:
+        # Reserve the majority of cores for simulation, control, safety
+        # monitoring and scene processing when enough CPUs are available.
+        worker_cpus = cpus[-requested:] if len(cpus) >= max(4, requested + 2) else cpus
+        try:
+            os.sched_setaffinity(0, set(worker_cpus))
+            info["cpu_affinity"] = worker_cpus
+        except Exception:  # noqa: BLE001
+            info["cpu_affinity"] = cpus
+    elif hasattr(os, "cpu_count") and os.cpu_count():
+        info["cpu_affinity"] = []
+    try:
+        os.nice(5)
+    except Exception:  # noqa: BLE001
+        pass
+    return info
+
+
 def _worker_main(
     connection: Any,
     config_dir: str | None,
@@ -153,6 +191,7 @@ def _worker_main(
     resource_manager = None
     try:
         config = load_perception_config(config_dir)
+        _configure_worker_process_resources(config)
     except Exception as exc:  # noqa: BLE001
         try:
             connection.send(

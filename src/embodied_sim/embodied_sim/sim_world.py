@@ -600,7 +600,8 @@ class SimWorld:
             self.safety.update_faults(contact_summary.faults, float(self.data.time))
             if new_fault_keys and self.arm_controller.active_goal_id is not None:
                 self.arm_controller.request_safety_stop(
-                    "contact fault: " + ", ".join(sorted(new_fault_keys))
+                    "contact fault: "
+                    + "; ".join(str(contact_summary.faults[key]) for key in sorted(new_fault_keys))
                 )
             self._last_contact_summary = contact_summary
             self._last_arm_output = arm_out

@@ -52,6 +52,35 @@ def _stamp_seconds(stamp: Any) -> float:
     return float(stamp.sec) + float(stamp.nanosec) * 1e-9
 
 
+# Conservatively dilate command timing on ROS execution without changing the
+# geometric path or validation limits. The discrete feedback controller has
+# finite tracking bandwidth; a 25% timing margin keeps reference-tracking
+# error comfortably inside the unchanged configured limit across CPU-only hosts.
+_EXECUTION_TIMING_MARGIN = 1.25
+
+
+def _time_dilate_trajectory(trajectory: TimedTrajectory, factor: float) -> TimedTrajectory:
+    scale = float(factor)
+    if not np.isfinite(scale) or scale <= 1.0:
+        return trajectory
+    return TimedTrajectory(
+        joint_names=trajectory.joint_names,
+        times_s=np.asarray(trajectory.times_s, dtype=float) * scale,
+        positions=np.asarray(trajectory.positions, dtype=float).copy(),
+        velocities=np.asarray(trajectory.velocities, dtype=float) / scale,
+        accelerations=(
+            np.asarray(trajectory.accelerations, dtype=float) / (scale * scale)
+            if trajectory.accelerations is not None
+            else None
+        ),
+        duration_s=float(trajectory.duration_s) * scale,
+        metadata={
+            **dict(trajectory.metadata),
+            "execution_timing_margin": scale,
+        },
+    )
+
+
 class TrajectoryExecutor:
     """Reusable asynchronous ROS action client for planned joint trajectories."""
 
@@ -68,6 +97,7 @@ class TrajectoryExecutor:
         safety_topic: str = "/safety/status",
         diagnostics_topic: str = "/diagnostics",
         node: Any = None,
+        subscribe: bool = True,
     ) -> None:
         self.robot_cfg = robot_cfg or load_robot_config(config_dir)
         self.motion_cfg = motion_cfg or load_motion_config(config_dir)
@@ -121,30 +151,31 @@ class TrajectoryExecutor:
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        self._node.create_subscription(
-            Clock, clock_topic, self._on_clock, qos_sensor, callback_group=self._callback_group
-        )
-        self._node.create_subscription(
-            JointState,
-            joint_states_topic,
-            self._on_joint_state,
-            qos_sensor,
-            callback_group=self._callback_group,
-        )
-        self._node.create_subscription(
-            SafetyStatus,
-            safety_topic,
-            self._on_safety,
-            qos_latched,
-            callback_group=self._callback_group,
-        )
-        self._node.create_subscription(
-            DiagnosticArray,
-            diagnostics_topic,
-            self._on_diagnostics,
-            QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
-            callback_group=self._callback_group,
-        )
+        if subscribe:
+            self._node.create_subscription(
+                Clock, clock_topic, self._on_clock, qos_sensor, callback_group=self._callback_group
+            )
+            self._node.create_subscription(
+                JointState,
+                joint_states_topic,
+                self._on_joint_state,
+                qos_sensor,
+                callback_group=self._callback_group,
+            )
+            self._node.create_subscription(
+                SafetyStatus,
+                safety_topic,
+                self._on_safety,
+                qos_latched,
+                callback_group=self._callback_group,
+            )
+            self._node.create_subscription(
+                DiagnosticArray,
+                diagnostics_topic,
+                self._on_diagnostics,
+                QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+                callback_group=self._callback_group,
+            )
         self._executor: Any = None
         self._spin_stop = False
         self._spin_thread: threading.Thread | None = None
@@ -191,6 +222,20 @@ class TrajectoryExecutor:
         self.close()
 
     # --------------------------------------------------------------- callbacks
+    # Public ingestion hooks allow one shared set of ROS subscriptions when an
+    # owning node (for example the skill server) supplies the monitored topics.
+    def ingest_clock(self, msg: Clock) -> None:
+        self._on_clock(msg)
+
+    def ingest_joint_state(self, msg: JointState) -> None:
+        self._on_joint_state(msg)
+
+    def ingest_safety(self, msg: SafetyStatus) -> None:
+        self._on_safety(msg)
+
+    def ingest_diagnostics(self, msg: DiagnosticArray) -> None:
+        self._on_diagnostics(msg)
+
     def _on_clock(self, msg: Clock) -> None:
         with self._lock:
             self._clock_sim_s = _stamp_seconds(msg.clock)
@@ -383,6 +428,7 @@ class TrajectoryExecutor:
         gripper_width_m: float = 0.08,
     ) -> ExecutionResult:
         started_wall = time.monotonic()
+        trajectory = _time_dilate_trajectory(trajectory, _EXECUTION_TIMING_MARGIN)
         self._active_cancel_event = cancel_event or threading.Event()
         self._active_goal_handle = None
         with self._feedback_lock:

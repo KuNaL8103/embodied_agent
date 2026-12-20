@@ -237,7 +237,7 @@ def build_scene_xml(
     return f"""<mujoco model="embodied_agent_simulation">
   <include file="{model_path}"/>
   <compiler angle="radian" meshdir="{mesh_dir}" autolimits="true"/>
-  <option timestep="0.002" integrator="implicitfast"/>
+  <option timestep="0.002" integrator="implicitfast" noslip_iterations="2"/>
   <visual>
     <headlight diffuse="{_fmt(headlight)} {_fmt(headlight)} {_fmt(headlight)}" ambient="{_fmt(ambient)} {_fmt(ambient)} {_fmt(ambient)}" specular="0.1 0.1 0.1"/>
     <map znear="{_fmt(camera_cfg.near_m)}" zfar="{_fmt(camera_cfg.far_m)}"/>

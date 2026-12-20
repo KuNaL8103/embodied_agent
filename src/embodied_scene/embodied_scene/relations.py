@@ -182,6 +182,37 @@ def _footprint_containment_fraction(subject: SpatialObject, container: SpatialOb
     return float(inside.mean())
 
 
+def _footprint_sampled_overlap_fraction(
+    subject: SpatialObject, container: SpatialObject, *, grid: int = 9
+) -> float:
+    """Midpoint area-grid fraction of a subject footprint inside a container.
+
+    Boundary-only containment is brittle for nearly equal object footprints:
+    sub-millimetre dimension estimation differences can drop the boundary
+    fraction far below the physical overlap. Midpoint sampling mirrors the
+    placement geometry check and remains sensitive to genuine misalignment.
+    """
+    n = max(3, int(grid))
+    xs = (np.arange(n, dtype=float) + 0.5) / float(n) - 0.5
+    local = np.array(
+        [
+            [x * float(subject.footprint_length_m), y * float(subject.footprint_width_m)]
+            for x in xs
+            for y in xs
+        ]
+    )
+    c = math.cos(float(subject.footprint_yaw_rad))
+    s = math.sin(float(subject.footprint_yaw_rad))
+    world = np.column_stack(
+        [
+            c * local[:, 0] - s * local[:, 1] + float(subject.footprint_center_xy[0]),
+            s * local[:, 0] + c * local[:, 1] + float(subject.footprint_center_xy[1]),
+        ]
+    )
+    inside = _points_inside_footprint(container, world)
+    return float(inside.mean())
+
+
 def _containment_confidence(obj: SpatialObject, base: float) -> float:
     confidence = base * max(0.0, min(1.0, obj.geometry_quality))
     if obj.partial_observation:
@@ -674,7 +705,7 @@ def compute_spatial_relations(
                         evidence,
                     )
             # On-top / supported-by object support relations.
-            footprint_overlap = _footprint_containment_fraction(subject, obj)
+            footprint_overlap = _footprint_sampled_overlap_fraction(subject, obj)
             vertical_gap_to_top = abs(subject.bottom_z_world - obj.top_z_world)
             support_tol = float(config.support_contact_tolerance_m)
             on_top_candidate = bool(
@@ -730,7 +761,10 @@ def compute_spatial_relations(
                     confidence=confidence,
                     evidence=evidence,
                 )
-            if subject.support_surface == obj.object_id:
+            # Direct top contact is itself geometric support evidence. This
+            # covers carried-over supports whose persistent identity was not
+            # available to the fresh observation's support attribution.
+            if subject.support_surface == obj.object_id or on_top_candidate:
                 inside_edge_exists = any(
                     edge.subject_id == subject.object_id
                     and edge.predicate == "inside"

@@ -154,7 +154,8 @@ def test_real_models_through_ros_action_eval_mode_false():
         "source scripts/env.sh && exec ros2 launch embodied_bringup perception.launch.py "
         "scenario:=basic_pick_place seed:=1001 headless:=true viewer:=false eval_mode:=false "
         "rtf:=1.0 camera_rate:=1.0 camera_width:=640 camera_height:=480 "
-        "resource_profile:=cpu_only debug_image:=false perception_timeout:=240.0"
+        "resource_profile:=cpu_only debug_image:=false perception_timeout:=240.0 "
+        "sigterm_timeout:=15"
     )
     process = subprocess.Popen(
         ["bash", "-lc", command],

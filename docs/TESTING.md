@@ -2,13 +2,15 @@
 
 The repository has verified simulation/ROS 2 integration, event-driven
 open-vocabulary visual perception, calibrated RGB-D 3D scene understanding and
-spatial reasoning, and the kinematics/collision-aware motion-planning and
-safety-supervision subsystem locally and in CPU-only CI. Manipulation skills,
-LLM planner, behavior-tree executive, and benchmark execution remain **not yet
-implemented**; all full-system benchmark results remain **NOT RUN**. Perception,
-scene-understanding, and motion-planning studies below are component validation
-on frozen development scenes/recorded or live observations/controlled explicit
-fixtures, not autonomous or benchmark results.
+spatial reasoning, kinematics/collision-aware motion-planning and
+safety-supervision, and perception-driven geometric manipulation skills
+(controlled physical fixture plus live `/skills/execute` pilot) locally and in
+CPU-only CI. The local LLM planner, behavior-tree executive, and full benchmark
+execution remain **not yet implemented**; all full-system benchmark results
+remain **NOT RUN**. Perception, scene-understanding, motion-planning, and
+manipulation-skill studies below are component validation on frozen development
+scenes/recorded or live observations/controlled explicit fixtures, not
+autonomous or benchmark results.
 
 ## 1. Test categories and pytest markers
 
@@ -106,12 +108,33 @@ python3 scripts/validation/scene_motion_study.py
 python3 scripts/validation/scene_live_validation.py --max-cases 4
 python3 scripts/validation/scene_live_validation.py --tracking-sequence
 python3 scripts/generate_scene_demos.py
+
+# Manipulation-skill validation and demonstrations (artifacts/manipulation_skills/)
+pytest -m unit tests/test_skills_core.py tests/test_scene_pipeline_tracking.py tests/test_scene_eligibility.py
+pytest -m "sim and not render" tests/test_skills_physics.py
+pytest -m "integration and not render" tests/test_ros_skills_integration.py tests/test_ros_scene_integration.py
+python3 scripts/export_skill_catalog.py --check
+python3 scripts/validation/skills_validation.py write-manifest
+python3 scripts/validation/skills_validation.py run
+python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
+python3 scripts/validation/skills_live_validation.py write-manifest
+python3 scripts/validation/skills_live_validation.py run
+python3 scripts/demo_skills.py --mode ros --demo pick_place_container --seed 1011 --recover-safety
 ```
 
 `scripts/validate_grasp_physics.py` in ROS mode launches `sim_node` with
 `eval_mode:=true` itself unless `--attach` is passed; it runs at most five
 episodes per batch by default, writes each episode immediately, and supports
 `--run-id`/`--resume` to continue interrupted runs without overwriting evidence.
+`scripts/validation/skills_validation.py` runs the disclosed controlled physical
+fixture (80 frozen development-seed episodes across pick/place-container,
+relative placement, two-block stack, three-block stack, marked-region push, and
+low-effort slip stress) with preserved per-episode cases/attempts and a frozen
+manifest. `scripts/validation/skills_live_validation.py` runs the fresh
+perception-driven ROS pilot through `skills.launch.py` with real local models,
+`eval_mode=false`, runtime privileged-interface audits, and explicit operator
+safety-recovery logging. `scripts/demo_skills.py` is the lightweight developer
+harness (controlled fixture or full ROS stack) for single-skill debugging.
 
 `scripts/validation/motion_planning_validation.py` is the resumable validation
 runner. `execute` accepts `--experiment A|B`, `--max-episodes` (default 5),
@@ -186,17 +209,17 @@ current commit is verified on `main` before reporting completion.
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7) |
+| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 220 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **299 passed** (50 deselected; includes simulation, motion, perception and scene unit/worker/config/model/metrics tests and architecture markers) |
-| `pytest -m architecture tests/architecture` | PASS | **28 passed** (23 prior + 5 scene boundary/calibration-input isolation checks covering `embodied_motion`, `embodied_perception`, and `embodied_scene`) |
-| `pytest -m "sim and not render" tests` | PASS | **12 passed** |
-| `pytest -m render tests` | PASS | **8 passed** clean in 26.15 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering) |
-| `pytest -m "integration and not render" tests` | PASS | **29 passed** together (non-model ROS/integration suite including 7 scene ROS mock integration tests) |
-| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 83.68 s (real pinned pipeline + real ROS action) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 29.0 s; interfaces compiled; configuration/scenario/motion/perception/scene config/launch/RViz data and console scripts installed |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (19.4 s) |
-| Scene-focused tests | PASS | **30 passed** (25 new unit/evaluator tests + 5 scene architecture tests; overlapping with totals above) |
+| `pytest -m unit tests` | PASS | **323 passed** (57 deselected, 34.58 s; includes simulation, motion, perception, scene and skill unit/worker/config/metrics tests) |
+| `pytest -m architecture tests/architecture` | PASS | **34 passed** (8.71 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **16 passed** (64.77 s; includes skill physical fixture and cylinder hold stability regression) |
+| `pytest -m render tests` | PASS | **8 passed** clean in 27.36 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering) |
+| `pytest -m "integration and not render" tests` | PASS | **32 passed** together in 283.45 s (ROS/integration suite including scene and skill action tests) |
+| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 185.32 s (real pinned pipeline + real ROS action; test teardown grace aligned with slow CPU host) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 43.2 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
+| Scene/perception/skill-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill ROS mock integration) |
 | Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
 | Controller-compatible grasp regression | PASS | Representative ROS episodes after controller change: cube seed 1021 lift `0.1503 m`, cylinder seed 1041 lift `0.1475 m`, both `SUCCESS` under `artifacts/simulation/grasp_validation/controller_compat/` |
 | `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
@@ -206,6 +229,17 @@ Do not sum overlapping selections (architecture tests are also part of `unit`;
 `render` tests are also part of `sim` and `integration`) to produce a larger
 total. `pytest tests` (no marker filter) runs all non-overlapping collected tests
 once; see the local final run log in the completion report/artifacts.
+
+On the CPU-only host, earlier full-suite integration reruns exposed timing
+flakes from fixed waits and launch shutdown grace (diagnostic 1 Hz collection,
+frame-stamp selection under independent callbacks, synthetic monitor-stream
+readiness, test trajectory planning before the stream, and 5 s launch SIGTERM
+escalation during slow model shutdown). Test synchronization and teardown
+grace were hardened without weakening assertions or product thresholds; the
+final full integration rerun passed all 32 tests together (283.45 s), with
+isolated reruns also passing after each fix. All earlier failure logs and
+preserved attempt/recovery evidence remain recorded in the completion report
+and local artifacts.
 
 ## 5. Simulation, calibration, and validation results
 
@@ -550,6 +584,114 @@ development seeds only (held-out 9001–9100 untouched).
 
 **Public scenes and media:** `scripts/generate_scene_demos.py` generated five figures from genuine saved evidence (`docs/media/scene_rgb_instance_pointclouds.png` 314,909 bytes, `scene_3d_bounding_boxes.png` 149,351 bytes, `scene_spatial_relations.png` 63,527 bytes, `scene_unknown_obstacles.png` 146,690 bytes, `scene_perception_motion.png` 90,630 bytes; all <2 MB) with JSON evidence under `artifacts/scene_understanding/demos/`.
 
+### Manipulation-skill validation
+
+Evidence: `artifacts/manipulation_skills/` (frozen manifests, controlled
+physical-fixture cases/attempts, live perception-driven pilot cases/attempts/
+logs, harness demo outputs). Held-out seeds 9001–9100 remain untouched.
+
+**Controlled physical-fixture validation (disclosed non-autonomous fixture;
+exact fixture geometry, in-process MuJoCo contact physics; frozen manifest
+`dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`):**
+80/80 episodes completed; **76/80 success (95.0%)**, all family thresholds met.
+All 80 episodes ended with `NOMINAL` safety and zero safety faults; final
+holding states were recorded for all episodes (59 `RELEASED`, 9 `LOST` on
+genuine low-effort slip, 12 `EMPTY`). Evidence preserves 80 final attempt files
+plus earlier probe/pre-fix runs (`controlled_pre_fix`,
+`controlled_run2_before_push_fix`, `controlled_probe_pre_final`,
+`controlled_pre_relation_fix`, `controlled_relation_fix_intermediate`).
+
+| Family (controlled fixture) | Episodes | Successes | Rate | Threshold | Failed seeds / outcomes | Mean episode wall |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pick/place into container | 30 | 29 | 96.7% | 80% | 1003 `NO_GRASP_FEASIBLE` (short cube blocked by close neighbor; top-down only feasible class) | 11.23 s |
+| Relative placement (`left_of`) | 10 | 10 | 100% | 80% | none | 10.19 s |
+| Two-block stack | 10 | 10 | 100% | 80% | none | 10.14 s |
+| Three-block stack | 10 | 10 | 100% | 80% | none | 19.79 s |
+| Marked-region push | 10 | 8 | 80.0% | 80% | 1043 `PUSH_UNSATISFIED` (0.3099 m longitudinal, 0.0444 m lateral vs 0.030 m tolerance; final region containment physical objective still held), 1050 `MOTION_PLAN_FAILED` (joint discontinuity 0.2784 rad > 0.2200 at push waypoint 1) | 5.14 s |
+| Low-effort slip stress (`close_max_effort_n=0.2`) | 10 | 9 | 90.0% | 90% | 1003 `NO_GRASP_FEASIBLE` (blocked-neighbor seed cannot form a grasp candidate before effort physics; genuine non-lift) | 6.38 s |
+
+Controlled fixture details: 80 cases were saved with per-episode independent
+ground-truth physical evaluation (placement containment/on-floor, relative
+left-of, stack height chains, push region containment/displacement, slip
+non-lift), safety state, final holding state, and contact summaries; zero
+contact-fault entries were recorded in the final episode states; overall wall
+mean 10.66 s, median 10.26 s, max 21.91 s.
+The fixes verified during development (preserved in attempts/probe/pre-fix
+runs): container post-release retreat clearance margin (release gap raised
+from 0.032 to 0.052 m so the conservative Panda hand collision mesh clears the
+container rim while the workspace holds), relative placement gap 0.030 m and
+bounded free-axis offsets so boundary-constrained left-of placements remain
+inside the table margin, grasp-approach Cartesian RRT fallback for IK branch
+discontinuities, push orientation selection between tool-minimal yaw and its
+180° flip by IK joint-limit margin plus finer Cartesian retry and a 0.45 m
+push displacement bound, fixture arm-goal waiting aligned with the
+controller's 2.0 s goal-time-tolerance window, MuJoCo `noslip_iterations="2"`
+to remove artificial soft-contact slip creep for stable grasps while
+preserving genuine low-effort slip, support-adjacent post-release retreat
+allowing only narrow gripper links near the released object and supporting
+block, push retreat 0.15 m so the pushed object clears conservative
+robot-exclusion volumes for fresh observation, support-plane-aware elevated
+geometry plus midpoint-grid footprint overlap for geometric on-top support
+relations so stacked objects remain verifiable when their support is carried
+over explicitly from the prior freshness-validated observation (the stacked
+target itself is always freshly observed). These are engineering fixes to
+model/physics constraints; no safety thresholds were relaxed.
+
+**Harness smoke:** `scripts/demo_skills.py --mode controlled` verified
+`pick_place_container` (pick + place outcomes `SUCCESS`) and `motion_skills`
+(`move_to_perception_pose`, `move_home`, `retreat` all `SUCCESS`) with saved
+JSON under `artifacts/manipulation_skills/demos/`.
+
+**Fresh perception-driven live ROS pilot (real local pinned Grounding DINO
+Tiny + SAM 2.1 Hiera Tiny models, `skills.launch.py`, `eval_mode=false`,
+runtime privileged-interface audit; frozen manifest
+`06fbeeca9bd77af8f9280641e45e106b6f8ce2ba4092ed2f6169b013cfc26358`, 11 config
+hashes, 92 runtime/interface/launch source hashes, CPU-only profile, 640×480
+camera at 0.25 Hz, development seeds 1011/1033/1049/1050/1052):** **5/5 cases
+succeeded** under the single frozen manifest. Each case launched a fresh stack,
+selected its target/destination only from the live `/scene/get_graph`
+observation using color/shape/label query phrases, and executed catalog skills
+through `/skills/execute`:
+
+| Live case | Scenario | Seed | Skills / outcomes | Case wall | Recoveries during case | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cube_pick_place_container` | `basic_pick_place` | 1011 | `pick` SUCCESS, `place` SUCCESS | 363.88 s | 1 (`joint_state_stale` post-inventory; reset 0.45 s) | red cube into observed blue container |
+| `cylinder_pick_place_region` | `basic_pick_place` | 1033 | `pick` SUCCESS, `place` SUCCESS | 293.37 s | 2 (latch across scenario reset; `joint_state_stale` post-inventory; resets 0.41/0.42 s) | blue cylinder into observed marked region |
+| `relative_placement_left_of` | `spatial_placement` | 1049 | `pick` SUCCESS, `place` SUCCESS | 276.85 s | 0 | red cube `left_of` observed green cylinder |
+| `two_block_stack` | `stacking` | 1050 | `pick` SUCCESS, `stack` SUCCESS | 249.74 s | 1 (`clock_stall` post-inventory; reset 0.42 s) | yellow cube stacked on observed red cube |
+| `push_region` | `pushing` | 1052 | `push` SUCCESS | 243.39 s | 0 | yellow cube pushed into observed marked region |
+
+All 9 executed skills returned `SUCCESS`, all final safety states were
+`NOMINAL` with zero contact faults, and every runtime boundary audit found no
+`/sim_eval` service or topic before or after its case. Case wall times were
+243.39–363.88 s (mean 285.44 s, median 276.85 s); process-tree peak RSS was
+4592.69 MiB (models + simulator + scene + motion + safety + skill server +
+driver). The four reset recoveries above were triggered by independent-monitor
+wall-stale/clock-stall conditions under CPU-only host scheduling; all reset
+attempts succeeded (0.41–0.45 s) and are preserved in each case's
+`recoveries_during_case`. The frozen-manifest attempts are all preserved:
+12 JSON files under `live_pilot/attempts/` with this manifest (the 5 successes
+plus 7 failed `ESTOPPED` attempts under CPU contention — 6 cylinder and 1
+relative — retried with fresh stacks), and 80 attempt JSONs total across all
+development manifests plus 17 superseded case/manifest snapshot directories
+under `live_pilot/`. Logs are preserved under `live_pilot/logs/`. No safety
+threshold was disabled or relaxed.
+
+Stack verification evidence for seed 1050: the stacked target was freshly
+observed (`target_partial_observation=false`, `xy_error=1.58 mm`), while the
+support cube was explicitly reused from the prior freshness-validated scene
+because the stacked cube occluded it (`support_fresh=false`, basis
+`carried_over_prior_observation`); reconstructed support-plane elevation gave a
+5.31 mm vertical gap, 1.0 footprint overlap and 1.67 mm center offset, and both
+`on_top_of` and `supported_by` relations were `ASSERTED`. Covering scene fixes:
+`_node_to_spatial` reconstructs the support plane from the node bottom minus
+its recorded bottom offset (works over ROS scene-graph transport without node
+metadata), and `relations.py` uses midpoint-sampled footprint overlap plus
+geometric top-contact support attribution so near-equal footprints are not
+rejected by boundary-only sampling. Final successful cases and preserved
+attempts all used the frozen manifest above (`manifest_hash` matches on every
+case JSON).
+
 ## 6. Known test limitations
 
 - Rendering/calibration and ROS RGB-D rendering integration tests require
@@ -576,6 +718,27 @@ development seeds only (held-out 9001–9100 untouched).
   behavior is not hardware-certified. CPU thermal telemetry is unavailable on
   the WSL2 host; bounded batches/cooldowns were used and GPU telemetry was not
   used as a CPU proxy.
+- Manipulation-skill validation combines a disclosed controlled physical
+  fixture (exact fixture geometry and in-process execution; explicitly not
+  autonomous perception) with a fresh live perception-driven ROS pilot. Grasp
+  and placement synthesis is single-view and conservative; short cubes blocked
+  by nearby objects can still yield `NO_GRASP_FEASIBLE`, and pushing relies on
+  simulated friction and can drift laterally. `noslip_iterations="2"` keeps
+  otherwise stable physical grasps from artificial soft-contact creep while
+  genuine low-effort slip remains physically detectable. The live pilot uses
+  proprioceptive grasp verification plus fresh post-placement/push targeted
+  perception, while the controlled fixture exercises visual pick verification
+  and deliberate low-effort slip stress without inference delays. When a
+  stacked object occludes its supporter, final live stack verification requires
+  the target itself to be fresh and explicitly reuses the prior
+  freshness-validated support geometry as carried-over to assert
+  `on_top_of`/`supported_by`. CPU-only software rendering and host contention
+  can transiently delay fresh camera frames or trigger independent-monitor
+  wall-stale `joint_state`/`clock` e-stops during long multi-case sessions; the
+  harness records every reset recovery/attempt and retries externally without
+  changing safety thresholds (final frozen live pilot 5/5 cases after
+  preserving 7 host-contention `ESTOPPED` attempts under that manifest). These
+  are component validations, not full-system benchmark results.
 - Perception final validation ran real pinned models via ROS actions on 40
   frozen development scenes; targeted/safety validation uses a smaller
   predefined set and real CPU inference. Detection precision remains modest

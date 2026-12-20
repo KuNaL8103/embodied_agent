@@ -559,21 +559,9 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
     publisher = None
     executor = None
     try:
-        harness.start()
-        publisher = SyntheticJointStatePublisher(
-            "/test_joint_states", clock_getter=lambda: harness.latest["clock_s"]
-        )
-        publisher.start()
-        harness.wait_until(
-            lambda: (
-                harness.latest["monitor_status"] is not None
-                and str(harness.latest["monitor_status"].state) == "NOMINAL"
-            ),
-            10.0,
-            "monitor NOMINAL status",
-        )
-        harness.wait_nominal_home()
-        harness.wait_fresh_state(5.0)
+        # Compute the test trajectory before starting the live synthetic stream
+        # so CPU-bound planning cannot delay that stream past the monitor's
+        # stale-joint-state limit on a busy host.
         robot_cfg = load_robot_config(ROOT / "config")
         motion_cfg = load_motion_config(ROOT / "config")
         start = HOME.copy()
@@ -584,6 +572,20 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
         assert timing.success, timing.message
         timed = timing.trajectory
         assert timed is not None
+        # Slow the test trajectory so monitor fault injection reliably lands
+        # while motion is still active even on a busy host.
+        from dataclasses import replace
+
+        timed = replace(
+            timed,
+            times_s=timed.times_s * 2.0,
+            velocities=timed.velocities / 2.0,
+            accelerations=(timed.accelerations / 4.0 if timed.accelerations is not None else None),
+            duration_s=timed.duration_s * 2.0,
+        )
+        harness.start()
+        harness.wait_nominal_home()
+        harness.wait_fresh_state(5.0)
         executor = TrajectoryExecutor(config_dir=ROOT / "config", node=harness.node)
         assert executor.wait_for_server(5.0)
         harness.wait_until(
@@ -594,7 +596,25 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
             5.0,
             "executor joint-state subscription",
         )
-        harness.spin_for(0.2)
+        # Start the synthetic monitor stream only after one-time setup, then
+        # clear any startup grace latch so injection is observed from nominal.
+        publisher = SyntheticJointStatePublisher(
+            "/test_joint_states", clock_getter=lambda: harness.latest["clock_s"]
+        )
+        publisher.start()
+        harness.spin_for(0.25)
+        reset_safety = harness.reset_safety("test setup stabilization")
+        assert reset_safety.success, reset_safety.message
+        harness.wait_until(
+            lambda: (
+                harness.latest["monitor_status"] is not None
+                and str(harness.latest["monitor_status"].state) == "NOMINAL"
+                and harness.latest["safety"] is not None
+                and str(harness.latest["safety"].state) == "NOMINAL"
+            ),
+            5.0,
+            "monitor NOMINAL status",
+        )
         result_holder: dict[str, object] = {}
 
         def run_execute() -> None:
@@ -607,7 +627,16 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
 
         worker = threading.Thread(target=run_execute)
         worker.start()
-        assert _wait_for_motion(harness, start, timeout_s=10.0, executor=executor)
+        if not _wait_for_motion(harness, start, timeout_s=10.0, executor=executor):
+            worker.join(timeout=2.0)
+            result = result_holder.get("result")
+            raise AssertionError(
+                "planned motion did not start: "
+                f"worker_alive={worker.is_alive()} result={result!r} "
+                f"safety={harness.latest['safety']} "
+                f"monitor={harness.latest['monitor_status']} "
+                f"feedback={list(executor.last_feedback_samples)}"
+            )
         inject_wall = time.monotonic()
         publisher.inject_limit_violation()
         worker.join(timeout=10.0)
@@ -717,7 +746,16 @@ def test_safety_responsiveness_during_planning_and_rendering():
 
         worker = threading.Thread(target=run_execute)
         worker.start()
-        assert _wait_for_motion(harness, start, executor=executor)
+        if not _wait_for_motion(harness, start, executor=executor):
+            worker.join(timeout=2.0)
+            result = result_holder.get("result")
+            raise AssertionError(
+                "planned motion did not start: "
+                f"worker_alive={worker.is_alive()} result={result!r} "
+                f"safety={harness.latest['safety']} "
+                f"monitor={harness.latest['monitor_status']} "
+                f"feedback={list(executor.last_feedback_samples)}"
+            )
         cancel_started = time.monotonic()
         executor.request_cancel()
         worker.join(timeout=10.0)

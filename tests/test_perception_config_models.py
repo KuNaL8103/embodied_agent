@@ -87,7 +87,7 @@ def test_resource_profiles_verified_and_unverified_contract():
     assert cpu.profile == "cpu_only"
     assert cpu.perception["verified"] is True
     assert cpu.perception["device"] == "cpu"
-    assert cpu.perception["cpu_threads"] == 4
+    assert cpu.perception["cpu_threads"] == 2
     split = load_profile(config, "gpu_split")
     assert split.perception["verified"] is False
     assert split.perception["sequential_model_residency"] is True

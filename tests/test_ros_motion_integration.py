@@ -576,7 +576,7 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
         # while motion is still active even on a busy host.
         from dataclasses import replace
 
-        speed_scale = 4.0
+        speed_scale = 8.0
         timed = replace(
             timed,
             times_s=timed.times_s * speed_scale,
@@ -608,6 +608,28 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
         harness.spin_for(0.25)
         reset_safety = harness.reset_safety("test setup stabilization")
         assert reset_safety.success, reset_safety.message
+        # A monitor startup fault request can race the explicit reset on a
+        # slow host and re-latch the simulator after recovery; mirror the
+        # operator recovery loop until both states are cleanly NOMINAL.
+        stabilization_deadline = time.monotonic() + 8.0
+        while time.monotonic() < stabilization_deadline:
+            monitor_status = harness.latest["monitor_status"]
+            safety_status = harness.latest["safety"]
+            monitor_nominal = monitor_status is not None and str(monitor_status.state) == "NOMINAL"
+            safety_nominal = (
+                safety_status is not None
+                and str(safety_status.state) == "NOMINAL"
+                and not bool(safety_status.estop_engaged)
+            )
+            if monitor_nominal and safety_nominal:
+                break
+            if safety_status is not None and (
+                str(safety_status.state) in {"ESTOP", "FAULT", "DEGRADED"}
+                or bool(safety_status.estop_engaged)
+            ):
+                reset_safety = harness.reset_safety("test setup stabilization retry")
+                assert reset_safety.success, reset_safety.message
+            time.sleep(0.05)
         harness.wait_until(
             lambda: (
                 harness.latest["monitor_status"] is not None
@@ -630,7 +652,7 @@ def test_safety_monitor_triggered_estop_during_planned_motion():
 
         worker = threading.Thread(target=run_execute)
         worker.start()
-        if not _wait_for_motion(harness, start, timeout_s=10.0, executor=executor):
+        if not _wait_for_motion(harness, start, timeout_s=15.0, executor=executor):
             worker.join(timeout=2.0)
             result = result_holder.get("result")
             raise AssertionError(

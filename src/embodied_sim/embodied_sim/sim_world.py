@@ -896,6 +896,26 @@ class SimWorld:
             }
 
     # --------------------------------------------------------- safety/reset
+    def trigger_estop_guarded(
+        self, reason: str, expected_safety_reset_count: int | None
+    ) -> tuple[bool, str, SafetySnapshot]:
+        """Atomically reject stale e-stop requests whose reset baseline changed."""
+        with self._lock:
+            current_count = int(self.safety.reset_count)
+            if (
+                expected_safety_reset_count is not None
+                and int(expected_safety_reset_count) != current_count
+            ):
+                snapshot = self.safety.snapshot()
+                return (
+                    False,
+                    "stale e-stop request rejected: safety_reset_count changed "
+                    f"{int(expected_safety_reset_count)}->{current_count}; "
+                    f"current safety state {snapshot.state}",
+                    snapshot,
+                )
+            return True, "", self.trigger_estop(reason)
+
     def trigger_estop(self, reason: str) -> SafetySnapshot:
         with self._lock:
             self._estop_request_monotonic = time.monotonic()
@@ -1067,6 +1087,9 @@ class SimWorld:
                 "scenario_hash": self.scenario.scenario_hash,
                 "config_hash": self.config_hash,
                 "objects": objects,
+                "target_regions": [
+                    region.canonical_dict() for region in self.scenario.target_regions
+                ],
             }
 
     def object_names(self) -> tuple[str, ...]:

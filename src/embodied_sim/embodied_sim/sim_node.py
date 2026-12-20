@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import queue
 import signal
@@ -738,10 +739,17 @@ class SimNode(Node):
 
     # --------------------------------------------------------------- services
     def _handle_trigger_estop(self, request: Any, response: Any) -> Any:
-        snapshot = self.world.trigger_estop(str(request.reason) or "unspecified")
+        expected_count = (
+            int(getattr(request, "expected_safety_reset_count", 0))
+            if bool(getattr(request, "enforce_safety_reset_count", False))
+            else None
+        )
+        ok, message, snapshot = self.world.trigger_estop_guarded(
+            str(request.reason) or "unspecified", expected_count
+        )
         self._publish_safety(force=True)
-        response.success = True
-        response.message = f"safety state {snapshot.state}: {snapshot.message}"
+        response.success = bool(ok)
+        response.message = f"safety state {snapshot.state}: {snapshot.message}" if ok else message
         return response
 
     def _handle_reset_safety(self, request: Any, response: Any) -> Any:
@@ -884,6 +892,21 @@ class SimNode(Node):
             response.stamp = make_stamp(float(mask_snapshot["sim_time_s"]))
             response.frame_id = str(mask_snapshot["frame_id"])
             response.reset_generation = int(mask_snapshot["reset_generation"])
+            response.object_metadata_json = [
+                json.dumps(
+                    {
+                        "static": bool(obj.get("static", False)),
+                        "geometry": dict(obj.get("geometry", {})),
+                        "velocity": dict(obj.get("velocity", {})),
+                    },
+                    sort_keys=True,
+                )
+                for obj in mask_objects
+            ]
+            response.target_regions_json = [
+                json.dumps(dict(region), sort_keys=True)
+                for region in (mask_snapshot.get("target_regions", []) or [])
+            ]
             response.message = str(mask_snapshot["message"])
             return response
         snapshot = self._ground_truth_provider.get_ground_truth(requested or None)
@@ -899,9 +922,13 @@ class SimNode(Node):
         response.object_ids = []
         response.labels = []
         response.poses = []
+        response.categories = []
+        response.colors = []
         for obj in objects:
             response.object_ids.append(obj["object_id"])
             response.labels.append(obj["label"])
+            response.categories.append(str(obj.get("category", "") or ""))
+            response.colors.append(str(obj.get("color", "") or ""))
             pose = Pose()
             position = obj["pose"]["position_m"]
             orientation = obj["pose"]["orientation_xyzw"]
@@ -916,6 +943,21 @@ class SimNode(Node):
         response.stamp = make_stamp(float(snapshot["sim_time_s"]))
         response.frame_id = self.world.sim_cfg.world_frame
         response.reset_generation = int(snapshot["reset_generation"])
+        response.object_metadata_json = [
+            json.dumps(
+                {
+                    "static": bool(obj.get("static", False)),
+                    "geometry": dict(obj.get("geometry", {})),
+                    "velocity": dict(obj.get("velocity", {})),
+                },
+                sort_keys=True,
+            )
+            for obj in objects
+        ]
+        response.target_regions_json = [
+            json.dumps(dict(region), sort_keys=True)
+            for region in (snapshot.get("target_regions", []) or [])
+        ]
         response.message = (
             f"sim_time_s={snapshot['sim_time_s']:.6f} "
             f"reset_generation={snapshot['reset_generation']} "

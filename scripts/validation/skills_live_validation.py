@@ -266,11 +266,20 @@ def build_pilot_manifest() -> dict[str, Any]:
 class SkillLiveStack:
     """Own one complete skills.launch.py stack for the whole pilot session."""
 
-    def __init__(self, *, scenario: str, seed: int, log_path: Path, domain_id: int) -> None:
+    def __init__(
+        self,
+        *,
+        scenario: str,
+        seed: int,
+        log_path: Path,
+        domain_id: int,
+        eval_mode: bool = False,
+    ) -> None:
         self.scenario = scenario
         self.seed = int(seed)
         self.log_path = log_path
         self.domain_id = int(domain_id)
+        self.eval_mode = bool(eval_mode)
         self.process: subprocess.Popen[str] | None = None
         self.log_handle: Any = None
         self._peak_tree_rss_mib = 0.0
@@ -282,7 +291,8 @@ class SkillLiveStack:
         command = (
             "source scripts/env.sh && exec ros2 launch embodied_bringup skills.launch.py "
             f"scenario:={self.scenario} seed:={self.seed} headless:=true viewer:=false "
-            "eval_mode:=false rtf:=1.0 camera_rate:=0.25 camera_width:=640 camera_height:=480 "
+            f"eval_mode:={'true' if self.eval_mode else 'false'} "
+            "rtf:=1.0 camera_rate:=0.25 camera_width:=640 camera_height:=480 "
             "resource_profile:=cpu_only debug_image:=false perception_timeout:=360.0 "
             "scene_timeout:=360.0 observation_wait_timeout:=60.0 enable_trace:=true rviz:=false"
         )
@@ -632,7 +642,7 @@ class SkillLiveClient:
         request = ResetScenario.Request()
         request.scenario_id = scenario
         request.seed = int(seed)
-        request.enable_eval_mode = False
+        request.enable_eval_mode = bool(getattr(self.stack, "eval_mode", False))
         started = time.monotonic()
         response = self.call_service(self.reset_client, request, 25.0)
         latency = time.monotonic() - started
@@ -924,7 +934,29 @@ class SkillLiveClient:
             for name, _ in self.node.get_topic_names_and_types()
             if "/sim_eval" in name or "/eval/" in name
         )
-        return {"privileged_services_present": services, "privileged_topics_present": topics}
+        autonomous_nodes = (
+            "sim_node",
+            "safety_monitor_node",
+            "perception_node",
+            "scene_node",
+            "motion_service_node",
+            "skill_server_node",
+        )
+        privileged_clients: dict[str, list[str]] = {}
+        for node_name in autonomous_nodes:
+            try:
+                clients = self.node.get_client_names_and_types_by_node(node_name, "/")
+            except Exception:  # noqa: BLE001
+                continue
+            found = sorted(name for name, _ in clients if "/sim_eval" in name or "/eval/" in name)
+            if found:
+                privileged_clients[node_name] = found
+        return {
+            "privileged_services_present": services,
+            "privileged_topics_present": topics,
+            "autonomous_nodes_checked": list(autonomous_nodes),
+            "autonomous_privileged_clients": privileged_clients,
+        }
 
     def close(self) -> None:
         self._spin_stop.set()

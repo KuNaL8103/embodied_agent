@@ -6,6 +6,7 @@ used by evaluation tooling with explicit ``eval_mode=true``.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,6 +42,32 @@ class GroundTruthResult:
     stamp_sim_s: float = 0.0
     frame_id: str = ""
     reset_generation: int = 0
+    metadata: list[dict[str, Any]] = field(default_factory=list)
+    target_regions: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_evaluation_snapshot(self) -> dict[str, Any]:
+        objects: list[dict[str, Any]] = []
+        for index, object_id in enumerate(self.object_ids):
+            metadata = dict(self.metadata[index]) if index < len(self.metadata) else {}
+            objects.append(
+                {
+                    "object_id": str(object_id),
+                    "label": self.labels[index] if index < len(self.labels) else "",
+                    "category": self.categories[index] if index < len(self.categories) else "",
+                    "color": self.colors[index] if index < len(self.colors) else "",
+                    "pose": (dict(self.poses[index]) if index < len(self.poses) else {}),
+                    **metadata,
+                }
+            )
+        return {
+            "success": bool(self.success),
+            "message": str(self.message),
+            "stamp_sim_s": float(self.stamp_sim_s),
+            "frame_id": str(self.frame_id),
+            "reset_generation": int(self.reset_generation),
+            "objects": objects,
+            "target_regions": [dict(item) for item in self.target_regions],
+        }
 
     def to_snapshot(self) -> dict[str, Any]:
         return {
@@ -165,6 +192,21 @@ class GroundTruthClient:
                         "mask_rle_counts": flat_counts[start:end],
                     }
                 )
+        metadata: list[dict[str, Any]] = []
+        for raw in getattr(response, "object_metadata_json", []):
+            try:
+                parsed = json.loads(str(raw))
+                metadata.append(dict(parsed) if isinstance(parsed, dict) else {})
+            except (TypeError, ValueError):
+                metadata.append({})
+        target_regions: list[dict[str, Any]] = []
+        for raw in getattr(response, "target_regions_json", []):
+            try:
+                parsed = json.loads(str(raw))
+                if isinstance(parsed, dict):
+                    target_regions.append(dict(parsed))
+            except (TypeError, ValueError):
+                continue
         return GroundTruthResult(
             success=bool(response.success),
             message=str(response.message),
@@ -184,6 +226,8 @@ class GroundTruthClient:
             else 0.0,
             frame_id=str(getattr(response, "frame_id", "")),
             reset_generation=int(getattr(response, "reset_generation", 0)),
+            metadata=metadata,
+            target_regions=target_regions,
         )
 
     def destroy(self) -> None:

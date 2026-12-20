@@ -116,9 +116,17 @@ pytest -m "integration and not render" tests/test_ros_skills_integration.py test
 python3 scripts/export_skill_catalog.py --check
 python3 scripts/validation/skills_validation.py write-manifest
 python3 scripts/validation/skills_validation.py run
-python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
 python3 scripts/validation/skills_live_validation.py write-manifest
 python3 scripts/validation/skills_live_validation.py run
+python3 scripts/validation/skills_live_family_manifest.py write-manifest
+python3 scripts/validation/skills_live_family_manifest.py verify-manifest
+python3 scripts/validation/skills_live_family_runner.py list --family container_pick_place
+python3 scripts/validation/skills_live_family_runner.py run --dry-run --family container_pick_place --max-episodes 3
+python3 scripts/validation/skills_live_family_runner.py summary --json
+python3 scripts/validation/skills_runtime_qualification.py preflight
+python3 scripts/validation/skills_runtime_qualification.py faults
+python3 scripts/validation/skills_runtime_qualification.py nominal --eval-mode privileged --seed 1009
+python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
 python3 scripts/demo_skills.py --mode ros --demo pick_place_container --seed 1011 --recover-safety
 ```
 
@@ -130,10 +138,30 @@ episodes per batch by default, writes each episode immediately, and supports
 fixture (80 frozen development-seed episodes across pick/place-container,
 relative placement, two-block stack, three-block stack, marked-region push, and
 low-effort slip stress) with preserved per-episode cases/attempts and a frozen
-manifest. `scripts/validation/skills_live_validation.py` runs the fresh
+manifest. The live-family manifest/runner and runtime-qualification tools cover
+the sustained perception-driven validation and bounded runtime checks. `scripts/validation/skills_live_validation.py` runs the fresh
 perception-driven ROS pilot through `skills.launch.py` with real local models,
 `eval_mode=false`, runtime privileged-interface audits, and explicit operator
-safety-recovery logging. `scripts/demo_skills.py` is the lightweight developer
+safety-recovery logging. `scripts/validation/skills_live_family_manifest.py`
+writes/verifies the frozen full-family live-validation manifest with software
+fingerprints and archive-on-refreeze; `skills_live_family_runner.py` selects,
+resumes, retries, and accounts for bounded fresh-stack episodes with
+evaluator-only snapshots, trace sampling, and strict targeted post-observation
+gating; `skills_runtime_qualification.py` runs resource preflight, bounded
+nominal qualification, focused cancellation/e-stop/explicit-reset/stale-fault
+tests; `skills_live_stream_monitor.py` records stream/TF/camera/safety gaps.
+The final frozen full-family manifest hash is
+`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`
+(prior `c2fff05b…` and `5d53cfe5…` archived in `manifest_history.jsonl`); all
+config/runtime/script fingerprint checks pass and the full 80-episode cohort
+remains unexecuted. Bounded runtime qualification evidence (seed 1009) passed:
+pick/place `SUCCESS` + independent physical checks all true in 516.31 s, zero
+rendering failures/contact faults, final `NOMINAL`; one pre-manipulation
+startup host-pause stale latch recovered by explicit reset in 0.377 s; focused
+cancellation, deliberate e-stop + explicit reset, and genuine stale-stream
+monitor-fault tests all passed. Evidence:
+`artifacts/manipulation_skills/reliability_audit/qualification/`.
+`scripts/demo_skills.py` is the lightweight developer
 harness (controlled fixture or full ROS stack) for single-skill debugging.
 
 `scripts/validation/motion_planning_validation.py` is the resumable validation
@@ -209,15 +237,15 @@ current commit is verified on `main` before reporting completion.
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 222 files `ruff format --check` clean) |
+| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 229 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **330 passed** (57 deselected, 37.29 s; includes simulation, motion, perception, scene, skill and runtime-affinity/scheduling-pause tests) |
-| `pytest -m architecture tests/architecture` | PASS | **34 passed** (10.41 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
-| `pytest -m "sim and not render" tests` | PASS | **16 passed** (62.32 s; includes skill physical fixture and cylinder hold stability regression) |
-| `pytest -m render tests` | PASS | **8 passed** clean in 47.29 s (local EGL; includes camera calibration, ROS RGB-D publication, and motion safety responsiveness during rendering; a later batch rerun hit a host scheduling pause and preserved its failed stack log) |
-| `pytest -m "integration and not render and not models" tests` | PASS | **31 passed** together in 152.58 s (ROS/integration suite including scene, skill, monitor and motion action tests; later host-contention rerun preserved one timing-sensitive concurrent-goal failure in local evidence) |
-| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action; local pinned weights) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 46.0 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
+| `pytest -m unit tests` | PASS | **350 passed** (58 deselected, 48.55 s; includes simulation, motion, perception, scene, skill, independent physical evaluator, validation infrastructure and runtime-affinity/scheduling-ordering tests) |
+| `pytest -m architecture tests/architecture` | PASS | **34 passed** (12.87 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **16 passed** (84.27 s; includes skill physical fixture and cylinder hold stability regression) |
+| `pytest -m render tests` | HISTORICAL PASS | **8 passed** clean in 47.29 s (local EGL); not rerun in the bounded runtime-qualification change set (rendering logic unchanged; live qualification rendered 106 frames with zero failures) |
+| `pytest -m "integration and not render and not models" tests` | PASS | **32 passed** together in 237.48 s (ROS/integration suite including scene, skill, monitor and motion action tests; earlier runs in this change set under multi-second host scheduling pauses preserved failures that passed individually before the final clean full-suite rerun) |
+| `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the bounded runtime-qualification change set (real inference exercised in live qualification) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 53.0 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
 | `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
 | Scene/perception/skill-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill ROS mock integration) |
 | Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
@@ -230,16 +258,20 @@ Do not sum overlapping selections (architecture tests are also part of `unit`;
 total. `pytest tests` (no marker filter) runs all non-overlapping collected tests
 once; see the local final run log in the completion report/artifacts.
 
-On the CPU-only host, earlier full-suite integration reruns exposed timing
-flakes from fixed waits and launch shutdown grace (diagnostic 1 Hz collection,
-frame-stamp selection under independent callbacks, synthetic monitor-stream
-readiness, test trajectory planning before the stream, and 5 s launch SIGTERM
-escalation during slow model shutdown). Test synchronization and teardown
-grace were hardened without weakening assertions or product thresholds; the
-final full integration rerun passed all 32 tests together (283.45 s), with
-isolated reruns also passing after each fix. All earlier failure logs and
-preserved attempt/recovery evidence remain recorded in the completion report
-and local artifacts.
+On the CPU-only host, full-suite integration reruns under host scheduling
+pauses required test synchronization hardening without weakening assertions or
+product thresholds: reset-during-motion classification returns `RESET` after
+immediate cancellation/bounded reset-result wait even when the blocking reset
+window transiently makes safety status unavailable; the reset test records
+monitor stale latches and requires an explicit operator safety reset before
+continuing; the monitor-injection test stabilizes a synthetic stream that can
+be delayed past startup grace and still asserts its 1.5 s estop latency; and
+skill-server tests keep their motion-result assertions (a host-pause stale
+safety-stream cancellation passed on individual rerun and in the final full
+suite). The final full integration rerun passed all 32 tests together
+(237.48 s), with isolated reruns passing after each fix; all earlier failure
+logs and preserved attempt/recovery evidence remain recorded in the completion
+report and local artifacts.
 
 ## 5. Simulation, calibration, and validation results
 
@@ -597,13 +629,54 @@ only. The full live family counts (>=30 container pick/place episodes
 covering cubes and cylinders, >=10 relative placement, >=10 two-block stacks,
 >=10 three-block stacks, >=10 marked-region pushes, and genuine physical slip
 detection) have not yet been executed, and independent per-family physical
-evaluation of live episodes is pending. Runtime reliability qualification under
-CPU-only host scheduling contention is also incomplete; see the preserved
-per-CPU canary and stream-gap diagnostics under
-`artifacts/manipulation_skills/reliability_audit/`. The independent safety
-monitor now discounts only its own detected scheduling-pause intervals from
-stream-age timers while preserving configured thresholds and genuine stale
-fault detection.
+evaluation of live episodes is pending. Runtime reliability under CPU-only
+host scheduling contention is audited through bounded qualification tooling;
+the independent safety monitor treats scheduling gaps as diagnostics only
+(never discounting wall-age timers or refreshing stale state), ignores
+duplicate/out-of-order messages and older safety/diagnostics stamps, clears
+latches only after a strictly newer explicit reset counter observed in a valid
+generation while `NOMINAL`, and rejects stale guarded e-stop requests whose
+reset-count baseline changed. See preserved per-CPU canary and stream-gap
+diagnostics under `artifacts/manipulation_skills/reliability_audit/`. The
+frozen full-family live manifest (80 development-seed episodes: 30 container
+pick/place covering cubes and cylinders selected for existing release-clearance
+compatibility, 10 relative `left_of`, 10 two-block stacks, 10 three-block
+stacks, 10 marked-region pushes, and 10 genuine low-effort slip experiments)
+and its resumable fresh-stack runner plus independent evaluator-only physical
+checks are implemented and software-fingerprinted; the full cohort has not
+been executed. Bounded runtime qualification uses a separate-process stream/
+TF/camera monitor, resource/thermal preflight, focused live cancellation,
+deliberate e-stop with explicit reset, and genuine stale-state monitor fault
+tests, plus a bounded live pick/place episode with evaluator-only physical
+evaluation. The frozen manifest hash is
+`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`
+(prior candidate `c2fff05b…` and `5d53cfe5…` archived in manifest history);
+all config/runtime/script fingerprint checks pass and the full 80-episode
+cohort remains unexecuted.
+
+**Bounded runtime qualification (CPU-only, real pinned models, one fresh
+privileged stack, development seed 1009, evaluator-only ground truth):** the
+nominal episode completed in 516.31 s with `pick` `SUCCESS` (38.17 s) and
+`place` `SUCCESS` (128.36 s); initial scene update 210.11 s (`STABLE_AGED`,
+197.31 s inference), targeted post-observation 106.63 s (53.76 s inference),
+and all independent physical checks passed (lift 0.1622 m, transport 0.1958 m,
+target bottom 0.26799 m on floor 0.26800 m, container XY offset 2.84/0.48 mm,
+neighbor displacement 3.2e-6 m, settle drift ~5e-13 m, nominal final safety,
+zero contact faults). One startup-period host-pause monitor stale latch was
+recovered by explicit `safety/reset` in 0.377 s before manipulation; runtime
+boundary checks passed before/after. Focused fault qualification passed:
+cancellation ack/result 0.0215/0.0439 s, post-stop movement 0.0037 rad;
+deliberate e-stop trigger 0.0127 s / abort result 0.0349 s / hold drift
+8.6e-5 rad / explicit-reset service 0.0131 s / recovery 0.0216 s; genuine
+stale-stream detection/latch 2.58 s with explicit-reset recovery 0.0202 s.
+Nominal stream metrics: joint/clock/TF p95 gaps 18.0/18.2/20.5 ms, max gaps
+6.17/6.16/6.18 s under residual host scheduling pauses, joint simulation-stamp
+age p95 10 ms, 27 monitor scheduling-gap warnings (max 2.93 s; diagnostics
+only), required TF frames present, rendering 106 frames at 0.227 Hz with zero
+failures; peak tree RSS 5335.64 MiB, minimum available RAM 3415.09 MiB, mean
+2.97/max 5.54 CPU cores, 138 threads max, peak load 9.74; CPU thermal telemetry
+unavailable in WSL2. Evidence:
+`artifacts/manipulation_skills/reliability_audit/qualification/`.
 
 **Controlled physical-fixture validation (disclosed non-autonomous fixture;
 exact fixture geometry, in-process MuJoCo contact physics; frozen manifest

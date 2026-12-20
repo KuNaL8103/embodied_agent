@@ -272,48 +272,52 @@ def test_monitor_latch_requires_authoritative_safety_reset_not_auto_clear():
     assert not reset.estop_required
 
 
-def test_monitor_scheduling_pause_is_discounted_without_hiding_genuine_stale_stream():
+def test_monitor_scheduling_pause_does_not_make_stale_state_fresh():
     core = _core()
     _feed_normal(core, end=3.5)
-    # Normal evaluation shortly after the last joint message.
     assert core.evaluate(3.65).state == "NOMINAL"
-    # The monitor process itself was not scheduled for two seconds.  Without
-    # discounting that local outage, the wall age of the last joint message
-    # would exceed the stale threshold solely because the monitor could not run.
-    paused = core.evaluate(5.65, scheduling_gap_s=2.0)
-    assert paused.state == "NOMINAL"
-    assert not paused.estop_required
-    assert paused.metrics["monitor_scheduling_pause_discounted_s"] == pytest.approx(2.0)
-    # Genuine staleness after the monitor resumes is still detected with the
-    # configured wall timeout plus sustained-violation delay, measured after
-    # the resumed freshness window rather than from before the monitor pause.
-    assert core.evaluate(5.70).state == "NOMINAL"
-    pending = core.evaluate(6.55)
-    assert pending.state == "WARNING"
-    assert not pending.estop_required
-    assert any(w.startswith("joint_state_stale") for w in pending.warnings)
-    assert core.evaluate(6.65).estop_required is False
-    fault = core.evaluate(6.71)
+    # The monitor itself was descheduled for two seconds while no fresh joint
+    # sample arrived.  The stale stream must not be converted to fresh data;
+    # the wall stale condition becomes active immediately on resume.
+    resumed = core.evaluate(5.65, scheduling_gap_s=2.0)
+    assert resumed.state == "WARNING"
+    assert not resumed.estop_required
+    assert any(w.startswith("joint_state_stale") for w in resumed.warnings)
+    assert resumed.metrics["monitor_scheduling_gap_s"] == pytest.approx(2.0)
+    # Existing sustained-violation timer still applies from resume onward.
+    assert core.evaluate(5.75).estop_required is False
+    fault = core.evaluate(5.81)
     assert fault.state == "FAULT"
     assert fault.estop_required
     assert "joint_state_stale" in fault.active_faults
 
 
-def test_monitor_scheduling_pause_does_not_count_towards_sustained_onset():
+def test_monitor_scheduling_pause_with_fresh_post_resume_stream_is_nominal():
     core = _core()
     _feed_normal(core, end=3.5)
-    # Start a genuine stale interval, then the monitor itself is descheduled.
+    assert core.evaluate(3.65).state == "NOMINAL"
+    # Simulator and monitor pause together; fresh messages are delivered just
+    # after resume.  Fresh post-resume timestamps evaluate nominal even though
+    # the monitor recorded a 2 s scheduling gap.
+    core.on_clock(5.60, 5.60)
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=5.60, wall_time_s=5.60)
+    core.on_safety_status("NOMINAL", False, [], wall_time_s=5.60)
+    evaluation = core.evaluate(5.65, scheduling_gap_s=2.0)
+    assert evaluation.state == "NOMINAL"
+    assert not evaluation.estop_required
+
+
+def test_monitor_scheduling_pause_does_not_reset_existing_sustained_onset():
+    core = _core()
+    _feed_normal(core, end=3.5)
     first = core.evaluate(4.60)
     assert first.state == "WARNING"
-    paused = core.evaluate(6.10, scheduling_gap_s=1.5)
-    assert paused.state == "WARNING"
-    assert not paused.estop_required
-    # Time that elapsed while the monitor was not running must not satisfy the
-    # sustained-violation duration; active monitoring must observe it.
-    assert core.evaluate(6.20).estop_required is False
-    fault = core.evaluate(6.26)
-    assert fault.state == "FAULT"
-    assert "joint_state_stale" in fault.active_faults
+    # The stale condition already existed; the monitor pause cannot erase its
+    # onset or extend the grace period.
+    resumed = core.evaluate(6.10, scheduling_gap_s=1.5)
+    assert resumed.state == "FAULT"
+    assert resumed.estop_required
+    assert "joint_state_stale" in resumed.active_faults
 
 
 def test_monitor_scheduling_pause_still_enforces_immediate_robot_faults():
@@ -321,11 +325,69 @@ def test_monitor_scheduling_pause_still_enforces_immediate_robot_faults():
     _feed_normal(core, end=3.5)
     bad = HOME.copy()
     bad[3] = 3.5
-    core.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=3.5, wall_time_s=3.5)
+    core.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=3.6, wall_time_s=3.6)
     evaluation = core.evaluate(5.65, scheduling_gap_s=2.0)
     assert evaluation.state == "FAULT"
     assert evaluation.estop_required
     assert "joint_position_limit" in evaluation.active_faults
+
+
+def test_repeated_monitor_scheduling_pauses_cannot_extend_stale_detection():
+    core = _core()
+    _feed_normal(core, end=3.5)
+    assert core.evaluate(3.65).state == "NOMINAL"
+    pending = core.evaluate(5.65, scheduling_gap_s=2.0)
+    assert pending.state == "WARNING"
+    assert core.evaluate(5.70).estop_required is False
+    fault = core.evaluate(7.70, scheduling_gap_s=2.0)
+    assert fault.state == "FAULT"
+    assert fault.estop_required
+    # Further pauses/resumes never clear the latch without an explicit reset.
+    again = core.evaluate(10.0, scheduling_gap_s=2.3)
+    assert again.estop_required
+    assert again.metrics["monitor_scheduling_gap_s"] == pytest.approx(2.3)
+
+
+def test_queued_stale_joint_and_clock_messages_do_not_refresh_liveness():
+    core = _core()
+    _feed_normal(core, end=3.5)
+    core.on_clock(3.6, 3.6)
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=3.6, wall_time_s=3.6)
+    assert core.evaluate(3.65).state == "NOMINAL"
+    # Delayed/duplicate queue deliveries with old timestamps arrive later.
+    core.on_clock(3.0, 5.0)
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=3.0, wall_time_s=5.0)
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=3.6, wall_time_s=5.0)
+    assert core._joint_stamp_sim_s == pytest.approx(3.6)
+    assert core._joint_received_wall_s == pytest.approx(3.6)
+    assert core._joint_stamp_ignored_count == 2
+    # Last genuinely fresh receipt was at wall 3.6, so the queue burst cannot
+    # suppress wall-clock staleness.
+    pending = core.evaluate(5.0)
+    assert pending.state == "WARNING"
+    assert any(w.startswith("joint_state_stale") for w in pending.warnings)
+    assert core.evaluate(5.16).estop_required is True
+
+
+def test_queued_old_safety_status_cannot_overwrite_newer_estop_or_reset():
+    core = _core()
+    _feed_normal(core, end=1.0)
+    core.on_safety_status(
+        "ESTOP",
+        True,
+        ["monitor_estop_request"],
+        message="latched",
+        stamp_sim_s=2.0,
+        wall_time_s=2.0,
+    )
+    assert core.evaluate(2.01).state == "ESTOP"
+    # Old queued NOMINAL status with an earlier stamp must not clear ESTOP.
+    core.on_safety_status("NOMINAL", False, [], message="old", stamp_sim_s=1.5, wall_time_s=2.1)
+    assert core.evaluate(2.11).state == "ESTOP"
+    assert core._safety_stamp_ignored_count == 1
+    # Explicit reset at a newer stamp is accepted and clears the simulator estop.
+    core.on_safety_status("NOMINAL", False, [], message="reset", stamp_sim_s=2.2, wall_time_s=2.2)
+    assert core.evaluate(2.21).state == "NOMINAL"
 
 
 def test_authoritative_simulator_reset_counter_clears_monitor_latch_after_race():
@@ -365,3 +427,130 @@ def test_authoritative_simulator_reset_counter_clears_monitor_latch_after_race()
     assert core.evaluate(1.36).estop_required is True
     core.on_safety_status("NOMINAL", False, [], wall_time_s=1.40)
     assert core.evaluate(1.41).estop_required is True
+
+
+def test_delayed_messages_after_pause_cannot_hide_genuine_stale_stream():
+    core = _core()
+    _feed_normal(core, end=3.5)
+    # Pause 2 s; simulator stopped publishing.  A queued old message arrives
+    # after resume and must not reset freshness.
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=3.0, wall_time_s=5.66)
+    evaluation = core.evaluate(5.66, scheduling_gap_s=2.0)
+    assert evaluation.state == "WARNING"
+    assert core.evaluate(5.82).estop_required is True
+
+
+def test_authoritative_reset_counter_monotonicity_and_generation_consistency():
+    core = _core()
+    _feed_normal(core, end=1.0)
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "2"},
+            "controllers": {},
+        },
+        wall_time_s=1.0,
+    )
+    bad = HOME.copy()
+    bad[3] = 3.5
+    core.on_clock(1.05, 1.05)
+    core.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=1.05, wall_time_s=1.05)
+    assert core.evaluate(1.06).estop_required
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=1.20, wall_time_s=1.20)
+    core.on_safety_status("NOMINAL", False, [], stamp_sim_s=1.20, wall_time_s=1.20)
+    # Same counter, lower counter, or stale generation must never clear latch.
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "2"},
+            "controllers": {},
+        },
+        wall_time_s=1.22,
+    )
+    assert core.evaluate(1.23).estop_required
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "1"},
+            "controllers": {},
+        },
+        wall_time_s=1.24,
+    )
+    assert core.evaluate(1.25).estop_required
+    assert core._reset_counter_nonmonotonic_count == 1
+    assert core.safety_reset_count == 2
+    # A valid higher counter in current generation clears the latch.
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "3"},
+            "controllers": {},
+        },
+        wall_time_s=1.30,
+    )
+    assert not core.evaluate(1.31).estop_required
+    # New latch at generation 0/count 3; old-generation reset diagnostics
+    # claiming count 4 must be ignored and cannot clear it.
+    core.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=1.35, wall_time_s=1.35)
+    assert core.evaluate(1.36).estop_required
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=1.40, wall_time_s=1.40)
+    core.on_safety_status("NOMINAL", False, [], stamp_sim_s=1.40, wall_time_s=1.40)
+    # Advance to generation 1, latch again at count 3, then stale generation 0
+    # reset count 4 must not clear latch.
+    core2 = _core()
+    _feed_normal(core2, end=1.0)
+    core2.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "1"},
+            "safety": {"safety_reset_count": "3"},
+            "controllers": {},
+        },
+        wall_time_s=1.0,
+    )
+    core2.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=1.05, wall_time_s=1.05)
+    assert core2.evaluate(1.06).estop_required
+    core2.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=1.10, wall_time_s=1.10)
+    core2.on_safety_status("NOMINAL", False, [], stamp_sim_s=1.10, wall_time_s=1.10)
+    core2.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "4"},
+            "controllers": {},
+        },
+        wall_time_s=1.15,
+    )
+    assert core2.evaluate(1.16).estop_required
+    assert core2._diagnostics_ignored_count >= 1
+
+
+def test_first_observed_reset_counter_cannot_clear_prior_unobserved_latch():
+    core = _core()
+    _feed_normal(core, end=1.0)
+    bad = HOME.copy()
+    bad[3] = 3.5
+    core.on_joint_state(NAMES, bad, np.zeros(7), stamp_sim_s=1.05, wall_time_s=1.05)
+    assert core.evaluate(1.06).estop_required
+    core.on_joint_state(NAMES, HOME, np.zeros(7), stamp_sim_s=1.10, wall_time_s=1.10)
+    core.on_safety_status("NOMINAL", False, [], wall_time_s=1.10)
+    # First diagnostics ever seen after latch: no baseline to prove increase.
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "5"},
+            "controllers": {},
+        },
+        wall_time_s=1.20,
+    )
+    assert core.evaluate(1.21).estop_required
+    # A later strict increase is provably after the latch baseline.
+    core.on_diagnostics(
+        {
+            "simulation": {"reset_generation": "0"},
+            "safety": {"safety_reset_count": "6"},
+            "controllers": {},
+        },
+        wall_time_s=1.30,
+    )
+    # baseline was None at latch; first observed count 5 is not enough, but
+    # once established, an increase to 6 is.
+    assert not core.evaluate(1.31).estop_required

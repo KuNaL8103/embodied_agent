@@ -35,6 +35,13 @@ def configure_safety_core_affinity() -> dict[str, Any]:
         "render_cpus": [],
         "reason": "",
     }
+    if os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
+        report["reason"] = "disabled by EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT"
+        return report
     try:
         cpus = sorted(int(value) for value in os.sched_getaffinity(0))
     except Exception as exc:  # noqa: BLE001

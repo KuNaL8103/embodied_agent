@@ -70,6 +70,19 @@ class SafetyMonitorCore:
         self._last_evaluation: SafetyMonitorEvaluation | None = None
         self._safety_reset_count: int | None = None
         self._cleared_safety_reset_count: int | None = None
+        self._safety_reset_generation: int | None = None
+        self._latch_safety_reset_count: int | None = None
+        self._latch_reset_generation: int | None = None
+        self._joint_stamp_ignored_count = 0
+        self._safety_stamp_sim_s: float | None = None
+        self._diagnostics_stamp_sim_s: float | None = None
+        self._safety_stamp_ignored_count = 0
+        self._diagnostics_ignored_count = 0
+        self._reset_counter_nonmonotonic_count = 0
+
+    @property
+    def safety_reset_count(self) -> int | None:
+        return self._safety_reset_count
 
     # ---------------------------------------------------------------- inputs
     def _ensure_started(self, wall_time_s: float) -> None:
@@ -101,8 +114,30 @@ class SafetyMonitorCore:
         wall_time_s: float,
     ) -> None:
         self._ensure_started(wall_time_s)
+        stamp: float | None = None
+        if stamp_sim_s is not None:
+            try:
+                candidate = float(stamp_sim_s)
+            except (TypeError, ValueError):
+                candidate = None
+            if candidate is not None and math.isfinite(candidate) and candidate >= 0.0:
+                stamp = candidate
+        if stamp is None:
+            # Unstamped/queued stale messages cannot refresh liveness or
+            # overwrite the latest validated joint sample.
+            self._joint_stamp_ignored_count += 1
+            return
+        if self._joint_stamp_sim_s is not None:
+            if stamp < self._joint_stamp_sim_s - 1e-9:
+                self._joint_stamp_ignored_count += 1
+                return
+            if abs(stamp - self._joint_stamp_sim_s) <= 1e-9:
+                # Duplicate delivery of an already-observed timestamp must not
+                # refresh wall-clock freshness.
+                self._joint_stamp_ignored_count += 1
+                return
         self._joint_received_wall_s = float(wall_time_s)
-        self._joint_stamp_sim_s = None if stamp_sim_s is None else float(stamp_sim_s)
+        self._joint_stamp_sim_s = stamp
         name_to_index = {str(name): index for index, name in enumerate(names)}
         missing = [name for name in self.canonical_names if name not in name_to_index]
         if missing:
@@ -146,8 +181,27 @@ class SafetyMonitorCore:
         *,
         message: str = "",
         wall_time_s: float,
+        stamp_sim_s: float | None = None,
     ) -> None:
         self._ensure_started(wall_time_s)
+        stamp_valid = False
+        stamp_value: float | None = None
+        if stamp_sim_s is not None:
+            try:
+                candidate = float(stamp_sim_s)
+            except (TypeError, ValueError):
+                candidate = None
+            if candidate is not None and math.isfinite(candidate) and candidate > 0.0:
+                stamp_value = candidate
+                stamp_valid = True
+        if stamp_valid and stamp_value is not None:
+            if (
+                self._safety_stamp_sim_s is not None
+                and stamp_value < self._safety_stamp_sim_s - 1e-9
+            ):
+                self._safety_stamp_ignored_count += 1
+                return
+            self._safety_stamp_sim_s = stamp_value
         self._sim_state = str(state)
         self._sim_estop = bool(estop_engaged) or self._sim_state == "ESTOP"
         self._sim_faults = tuple(str(v) for v in active_faults if str(v))
@@ -158,6 +212,8 @@ class SafetyMonitorCore:
             self._monitor_latch = False
             self._monitor_latch_reason = ""
             self._fault_first_observed_wall_s = None
+            self._latch_safety_reset_count = None
+            self._latch_reset_generation = None
         self._sim_estop_previous = self._sim_estop
         self._maybe_clear_monitor_latch_on_authoritative_reset()
 
@@ -166,11 +222,59 @@ class SafetyMonitorCore:
         values_by_status: dict[str, dict[str, str]],
         *,
         wall_time_s: float,
+        stamp_sim_s: float | None = None,
     ) -> None:
         self._ensure_started(wall_time_s)
+        stamp_valid = False
+        stamp_value: float | None = None
+        if stamp_sim_s is not None:
+            try:
+                candidate = float(stamp_sim_s)
+            except (TypeError, ValueError):
+                candidate = None
+            if candidate is not None and math.isfinite(candidate) and candidate > 0.0:
+                stamp_value = candidate
+                stamp_valid = True
+        if stamp_valid and stamp_value is not None:
+            if (
+                self._diagnostics_stamp_sim_s is not None
+                and stamp_value < self._diagnostics_stamp_sim_s - 1e-9
+            ):
+                self._diagnostics_ignored_count += 1
+                return
+            self._diagnostics_stamp_sim_s = stamp_value
         simulation = values_by_status.get("simulation", {})
         simulation_errors = values_by_status.get("simulation_timing", {})
         controllers = values_by_status.get("controllers", {})
+        generation_stale = False
+        generation: int | None = None
+        if "reset_generation" in simulation:
+            try:
+                generation = int(float(simulation["reset_generation"]))
+            except (TypeError, ValueError):
+                generation = None
+            if generation is not None:
+                if self._reset_generation is not None and generation < self._reset_generation:
+                    generation_stale = True
+                elif self._reset_generation is not None and generation > self._reset_generation:
+                    self._reset_grace_until_wall_s = (
+                        float(wall_time_s) + self.cfg.reset_grace_wall_s
+                    )
+                    for key in list(self._sustained_onset):
+                        if key in (
+                            "joint_state_stale",
+                            "clock_stall",
+                            "tcp_workspace_bounds",
+                        ):
+                            self._sustained_onset.pop(key, None)
+                    self._reset_generation = generation
+                else:
+                    self._reset_generation = generation
+        if generation_stale:
+            # Out-of-order/old diagnostics cannot grant reset grace or change
+            # reset counters/controller state.
+            self._diagnostics_ignored_count += 1
+            return
         self._physics_loop_error = str(simulation_errors.get("physics_loop_error", "") or "")
         self._controller_states = {
             "arm": str(controllers.get("arm_controller_state", "") or ""),
@@ -185,24 +289,6 @@ class SafetyMonitorCore:
                 )
             else:
                 self._reset_in_progress_until_wall_s = -math.inf
-        if "reset_generation" in simulation:
-            try:
-                generation = int(float(simulation["reset_generation"]))
-            except (TypeError, ValueError):
-                generation = None
-            if generation is not None:
-                if self._reset_generation is not None and generation != self._reset_generation:
-                    self._reset_grace_until_wall_s = (
-                        float(wall_time_s) + self.cfg.reset_grace_wall_s
-                    )
-                    for key in list(self._sustained_onset):
-                        if key in (
-                            "joint_state_stale",
-                            "clock_stall",
-                            "tcp_workspace_bounds",
-                        ):
-                            self._sustained_onset.pop(key, None)
-                self._reset_generation = generation
         safety_values = values_by_status.get("safety", {})
         raw_reset_count = safety_values.get("safety_reset_count")
         if raw_reset_count not in (None, ""):
@@ -210,13 +296,17 @@ class SafetyMonitorCore:
                 reset_count = int(float(raw_reset_count))
             except (TypeError, ValueError):
                 reset_count = None
-            if reset_count is not None:
+            if reset_count is not None and reset_count >= 0:
                 if self._safety_reset_count is None:
                     self._safety_reset_count = reset_count
-                    if self._cleared_safety_reset_count is None:
-                        self._cleared_safety_reset_count = reset_count
-                else:
+                    self._cleared_safety_reset_count = reset_count
+                    self._safety_reset_generation = self._reset_generation
+                elif reset_count > self._safety_reset_count:
                     self._safety_reset_count = reset_count
+                    self._safety_reset_generation = self._reset_generation
+                elif reset_count < self._safety_reset_count:
+                    self._reset_counter_nonmonotonic_count += 1
+                    # Non-monotonic/stale reset counter must never clear a latch.
         self._diagnostics_received_wall_s = float(wall_time_s)
         self._maybe_clear_monitor_latch_on_authoritative_reset()
 
@@ -254,26 +344,47 @@ class SafetyMonitorCore:
         """Clear a monitor latch only after an explicit simulator safety reset.
 
         The simulator advertises a monotonically increasing successful
-        ``/safety/reset`` counter (including no-op resets) in diagnostics.  A
-        reset can legitimately race with the monitor's asynchronous e-stop
-        request; clearing on a *new* counter observed while the simulator
-        reports NOMINAL prevents a stale monitor latch without auto-clearing on
-        ordinary NOMINAL status messages or unacknowledged requests.
+        ``/safety/reset`` counter (including no-op resets) and monotonic reset
+        generation in diagnostics.  A latch can only be cleared by a reset
+        counter increase observed *after* that latch was established, in a
+        generation at least as new as the latch generation, while the
+        simulator reports NOMINAL.  Stale/out-of-order diagnostics, counter
+        decreases, or ordinary NOMINAL status never clear a latch.
         """
         if self._safety_reset_count is None:
             return
         if not self._monitor_latch:
             self._cleared_safety_reset_count = self._safety_reset_count
             return
+        baseline = self._latch_safety_reset_count
+        if baseline is None:
+            # No reset counter was observed before the latch.  Establish a
+            # baseline from this first post-latch observation so only a later
+            # strict increase (provably after the latch) can clear it.
+            self._latch_safety_reset_count = self._safety_reset_count
+            self._latch_reset_generation = self._safety_reset_generation
+            return
+        if self._safety_reset_count <= baseline:
+            return
         if (
-            not self._sim_estop
-            and self._sim_state == "NOMINAL"
-            and self._safety_reset_count != self._cleared_safety_reset_count
+            self._safety_reset_generation is not None
+            and self._latch_reset_generation is not None
+            and self._safety_reset_generation < self._latch_reset_generation
         ):
+            return
+        if (
+            self._safety_reset_generation is not None
+            and self._reset_generation is not None
+            and self._safety_reset_generation > self._reset_generation
+        ):
+            return
+        if not self._sim_estop and self._sim_state == "NOMINAL":
             self._monitor_latch = False
             self._monitor_latch_reason = ""
             self._fault_first_observed_wall_s = None
             self._cleared_safety_reset_count = self._safety_reset_count
+            self._latch_safety_reset_count = None
+            self._latch_reset_generation = None
 
     def evaluate(
         self,
@@ -283,42 +394,16 @@ class SafetyMonitorCore:
     ) -> SafetyMonitorEvaluation:
         now = time.monotonic() if now_wall_s is None else float(now_wall_s)
         self._ensure_started(now)
-        # Distinguish a stale robot stream from the monitor process itself
-        # being descheduled (for example during a host/VM scheduling pause).
-        # When a timer evaluation resumes after a scheduling outage longer
-        # than the configured period, do not charge the monitor's own
-        # unscheduled interval against stream freshness timers or sustained
-        # fault durations.  A genuinely stale stream is still detected on
-        # subsequent normally scheduled evaluations.
-        unavailable_s = 0.0
+        # A monitor scheduling gap is diagnostic information only: it must not
+        # convert stale data into fresh data, reset stale-onset timing, or
+        # extend the time before a genuine stale stream can latch.  Existing
+        # timestamps and sustained-fault onsets are evaluated unchanged.
         try:
             scheduling_gap = max(0.0, float(scheduling_gap_s))
         except (TypeError, ValueError):
             scheduling_gap = 0.0
         scheduling_threshold_s = max(0.25, 5.0 * float(self.cfg.evaluation_period_s))
-        if scheduling_gap > scheduling_threshold_s:
-            available_span = (
-                0.0 if self._first_wall_s is None else max(0.0, now - self._first_wall_s)
-            )
-            unavailable_s = min(scheduling_gap, available_span)
-            if unavailable_s > 0.0:
-                # Clip the monitor's unscheduled interval out of the stream-age
-                # reference timestamps received before this resume.  Without
-                # persisting the adjustment, the very next timer tick (20 ms
-                # later, often before resumed DDS messages are drained) would
-                # immediately see the full pre-pause age again.
-                resume_cutoff_wall_s = now - scheduling_gap
-                for attribute in (
-                    "_joint_received_wall_s",
-                    "_last_clock_advance_wall_s",
-                    "_safety_received_wall_s",
-                    "_diagnostics_received_wall_s",
-                ):
-                    value = getattr(self, attribute)
-                    if value is not None and float(value) <= resume_cutoff_wall_s + 1e-6:
-                        setattr(self, attribute, min(now, float(value) + unavailable_s))
-                for key in list(self._sustained_onset):
-                    self._sustained_onset[key] += unavailable_s
+        scheduling_gap_observed = scheduling_gap > scheduling_threshold_s
         in_grace = self._in_grace(now)
         immediate_faults: list[str] = []
         reasons: list[str] = []
@@ -511,6 +596,8 @@ class SafetyMonitorCore:
             if not self._monitor_latch:
                 self._monitor_latch = True
                 self._monitor_latch_reason = reasons[0] if reasons else immediate_faults[0]
+                self._latch_safety_reset_count = self._safety_reset_count
+                self._latch_reset_generation = self._reset_generation
         if self._monitor_latch and not self._sim_estop:
             estop_required = True
             estop_reason = self._monitor_latch_reason
@@ -546,8 +633,8 @@ class SafetyMonitorCore:
             metrics["joint_state_stamp_age_sim_s"] = float(
                 max(0.0, self._clock_sim_time_s - self._joint_stamp_sim_s)
             )
-        if unavailable_s > 0.0:
-            metrics["monitor_scheduling_pause_discounted_s"] = float(unavailable_s)
+        if scheduling_gap_observed:
+            metrics["monitor_scheduling_gap_s"] = float(scheduling_gap)
         evaluation = SafetyMonitorEvaluation(
             state=state,
             estop_required=bool(estop_required),

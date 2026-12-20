@@ -150,6 +150,7 @@ class SafetyMonitorNode(Node):
 
     def _on_safety(self, msg: SafetyStatus) -> None:
         now = time.monotonic()
+        stamp = _stamp_seconds(msg.stamp) if hasattr(msg, "stamp") else 0.0
         state = str(msg.state)
         estop = bool(msg.estop_engaged) or state == "ESTOP"
         if estop and not self.core.last_evaluation:
@@ -160,6 +161,7 @@ class SafetyMonitorNode(Node):
             [str(v) for v in msg.active_faults],
             message=str(msg.message),
             wall_time_s=now,
+            stamp_sim_s=stamp if stamp > 0.0 else None,
         )
         if estop:
             self._last_estop_observed_wall = now
@@ -168,7 +170,12 @@ class SafetyMonitorNode(Node):
         values: dict[str, dict[str, str]] = {}
         for status in msg.status:
             values[str(status.name)] = {str(kv.key): str(kv.value) for kv in status.values}
-        self.core.on_diagnostics(values, wall_time_s=time.monotonic())
+        stamp = _stamp_seconds(msg.header.stamp) if hasattr(msg, "header") else 0.0
+        self.core.on_diagnostics(
+            values,
+            wall_time_s=time.monotonic(),
+            stamp_sim_s=stamp if stamp > 0.0 else None,
+        )
 
     # ---------------------------------------------------------------- control
     def _evaluate_and_act(self) -> None:
@@ -177,11 +184,11 @@ class SafetyMonitorNode(Node):
         self._last_evaluation_wall = now
         scheduling_gap_s = 0.0 if last_evaluation is None else max(0.0, now - last_evaluation)
         evaluation = self.core.evaluate(now, scheduling_gap_s=scheduling_gap_s)
-        if evaluation.metrics.get("monitor_scheduling_pause_discounted_s"):
+        gap_threshold_s = max(0.25, 5.0 * float(self.cfg.evaluation_period_s))
+        if scheduling_gap_s > gap_threshold_s:
             self.get_logger().warning(
-                "safety monitor scheduling pause detected: "
-                f"{evaluation.metrics['monitor_scheduling_pause_discounted_s']:.3f} s; "
-                "discounted from stream-age timers"
+                "safety monitor scheduling gap observed: "
+                f"{scheduling_gap_s:.3f} s; safety timers unchanged"
             )
         self._last_status_state = evaluation.state
         if evaluation.estop_required:
@@ -200,6 +207,10 @@ class SafetyMonitorNode(Node):
             return
         request = TriggerEstop.Request()
         request.reason = f"independent safety monitor: {reason or 'safety violation'}"
+        reset_count = self.core.safety_reset_count
+        if reset_count is not None:
+            request.enforce_safety_reset_count = True
+            request.expected_safety_reset_count = int(reset_count)
         if self._last_estop_request_wall is None:
             self._last_estop_request_wall = now
             first_observed = self.core.fault_first_observed_wall_s
@@ -314,6 +325,13 @@ def _configure_safety_core_affinity() -> dict[str, Any]:
     monitor to the same virtual CPU so host scheduling pauses affect both.
     """
     report: dict[str, Any] = {"enabled": False, "safety_cpu": None}
+    if os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
+        report["reason"] = "disabled by EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT"
+        return report
     try:
         cpus = sorted(int(value) for value in os.sched_getaffinity(0))
     except Exception as exc:  # noqa: BLE001

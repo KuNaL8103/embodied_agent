@@ -128,6 +128,7 @@ class TrajectoryExecutor:
         self._safety_faults: tuple[str, ...] = ()
         self._safety_message = ""
         self._safety_wall_s: float | None = None
+        self._reset_in_progress = False
         self._estop_event = threading.Event()
         self._last_estop_wall_s: float | None = None
         self._reset_generation: int | None = None
@@ -277,6 +278,10 @@ class TrajectoryExecutor:
                     self._reset_generation = int(float(simulation["reset_generation"]))
                 except (TypeError, ValueError):
                     pass
+            if "reset_in_progress" in simulation:
+                self._reset_in_progress = (
+                    str(simulation["reset_in_progress"]).strip().lower() == "true"
+                )
 
     # ---------------------------------------------------------------- helpers
     def wait_for_server(self, timeout_s: float | None = None) -> bool:
@@ -312,6 +317,11 @@ class TrajectoryExecutor:
             if clock - stamp > max(0.5, self.cfg.state_stale_wall_s):
                 return False
         return True
+
+    def _safety_status_fresh(self, now_wall: float) -> bool:
+        with self._lock:
+            wall = self._safety_wall_s
+        return wall is not None and (now_wall - wall) <= float(self.cfg.state_stale_wall_s)
 
     def _reset_current_safety(self) -> tuple[str, bool, tuple[str, ...], str]:
         with self._lock:
@@ -451,8 +461,10 @@ class TrajectoryExecutor:
             )
         state_deadline = time.monotonic() + max(0.5, self.cfg.state_stale_wall_s)
         while time.monotonic() < state_deadline:
+            now = time.monotonic()
             if (
-                self._joint_state_fresh(time.monotonic())
+                self._joint_state_fresh(now)
+                and self._safety_status_fresh(now)
                 and self._current_arm_positions() is not None
             ):
                 break
@@ -462,12 +474,24 @@ class TrajectoryExecutor:
                 ExecutionStatus.STATE_STALE,
                 "no fresh joint state available for pre-execution validation",
             )
+        if not self._safety_status_fresh(time.monotonic()):
+            return self._result(
+                ExecutionStatus.STATE_STALE,
+                "no fresh safety status available for pre-execution validation",
+            )
         actual_start = self._current_arm_positions()
         if actual_start is None:
             return self._result(
                 ExecutionStatus.STATE_STALE, "joint state stream is missing arm positions"
             )
         safety_state, estop, faults, safety_message = self._reset_current_safety()
+        if safety_state != "NOMINAL" and not estop:
+            return self._result(
+                ExecutionStatus.STATE_STALE,
+                f"motion rejected while safety state is {safety_state}: {safety_message}",
+                metrics={"duration_wall_s": time.monotonic() - started_wall},
+                detail={"safety_state": safety_state, "active_faults": list(faults)},
+            )
         if estop:
             return self._result(
                 ExecutionStatus.ESTOPPED,
@@ -632,20 +656,51 @@ class TrajectoryExecutor:
         cancel_requested_wall: float | None = None
         estop_observed_wall: float | None = None
         reset_observed = False
+        reset_wait_deadline: float | None = None
         tracking_violation = False
         cancel_sent = False
         tracking_cancel_sent = False
+        safety_unavailable = False
         timeout_reason = ""
         timeout_deadline: float | None = None
         wait_result_until: float | None = None
         while not result_future.done():
             now = time.monotonic()
+            with self._lock:
+                generation = self._reset_generation
+                reset_in_progress = bool(self._reset_in_progress)
+            if reset_in_progress or (
+                baseline_generation is not None
+                and generation is not None
+                and generation != baseline_generation
+            ):
+                reset_observed = True
+            if reset_observed:
+                # A simulator reset cancels the active goal and blocks physics
+                # publication while rebuilding/swapping state.  Cancel now and
+                # wait boundedly for the server's reset result; do not mislabel
+                # the expected safety-stream pause as a separate motion fault.
+                if reset_wait_deadline is None:
+                    reset_wait_deadline = now + max(
+                        10.0, float(self.cfg.cancel_response_timeout_s) + 2.0
+                    )
+                if not cancel_sent:
+                    cancel_sent = True
+                    cancel_requested_wall = now
+                    try:
+                        goal_handle.cancel_goal_async()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if now > reset_wait_deadline:
+                    timeout_reason = "simulation reset result timeout"
+                    timeout_deadline = now
+                    break
             if timeout_reason:
                 if timeout_deadline is not None and now > timeout_deadline:
                     break
                 time.sleep(0.005)
                 continue
-            if cancel_sent and cancel_requested_wall is not None:
+            if cancel_sent and cancel_requested_wall is not None and not reset_observed:
                 if now - cancel_requested_wall > self.cfg.cancel_response_timeout_s:
                     timeout_reason = "cancellation response timeout"
                     timeout_deadline = now
@@ -664,14 +719,22 @@ class TrajectoryExecutor:
             if self._estop_event.is_set() and estop_observed_wall is None:
                 with self._lock:
                     estop_observed_wall = self._last_estop_wall_s or now
-            with self._lock:
-                generation = self._reset_generation
             if (
-                baseline_generation is not None
-                and generation is not None
-                and generation != baseline_generation
+                estop_observed_wall is None
+                and not reset_observed
+                and not self._safety_status_fresh(now)
             ):
-                reset_observed = True
+                safety_unavailable = True
+                if not timeout_reason:
+                    timeout_reason = "safety status unavailable (stale or missing)"
+                    timeout_deadline = now + self.cfg.cancel_response_timeout_s
+                if not cancel_sent:
+                    cancel_sent = True
+                    cancel_requested_wall = now
+                    try:
+                        goal_handle.cancel_goal_async()
+                    except Exception:  # noqa: BLE001
+                        pass
             with self._feedback_lock:
                 max_error = float(self._active_feedback.get("max_error", 0.0))
             if max_error > tracking_limit and not tracking_violation and not cancel_sent:
@@ -760,6 +823,7 @@ class TrajectoryExecutor:
             "feedback_count": feedback_count,
             "cancel_requested": cancel_requested_wall is not None,
             "tracking_violation": tracking_violation,
+            "safety_unavailable": safety_unavailable,
             "estop_observed": estop_observed_wall is not None or self._estop_event.is_set(),
             "reset_observed": reset_observed,
             "timeout_reason": timeout_reason,
@@ -767,8 +831,22 @@ class TrajectoryExecutor:
             "action_error_code": error_code,
             "action_error_string": error_string,
         }
-        # Outcome precedence: safety stop, reset, tracking error, cancellation,
-        # timeout, then action-status interpretation.
+        # Outcome precedence: a simulator reset explicitly reported by the
+        # action server is the trajectory's terminating event, even if the
+        # same blocking reset window also made safety status temporarily
+        # unavailable or the independent monitor raced an e-stop.  Safety
+        # remains stopped either way; the reset classification avoids
+        # misreporting reset cancellation as an operator e-stop.
+        if reset_observed or "scenario reset" in error_string.lower():
+            return self._result(
+                ExecutionStatus.RESET,
+                f"trajectory interrupted by simulation reset: {error_string}",
+                action_status=action_status,
+                error_code=error_code,
+                error_string=error_string,
+                metrics=metrics,
+                detail=detail,
+            )
         if estop_observed_wall is not None or self._estop_event.is_set():
             return self._result(
                 ExecutionStatus.ESTOPPED,
@@ -779,10 +857,10 @@ class TrajectoryExecutor:
                 metrics=metrics,
                 detail=detail,
             )
-        if reset_observed or "scenario reset" in error_string.lower():
+        if safety_unavailable:
             return self._result(
-                ExecutionStatus.RESET,
-                f"trajectory interrupted by simulation reset: {error_string}",
+                ExecutionStatus.STATE_STALE,
+                "trajectory interrupted: safety status unavailable (stale or missing)",
                 action_status=action_status,
                 error_code=error_code,
                 error_string=error_string,

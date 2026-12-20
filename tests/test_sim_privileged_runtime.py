@@ -50,8 +50,34 @@ def test_privileged_service_exists_only_in_eval_mode_and_evaluator_client_works(
     result = client.call(timeout_s=5.0)
     assert result.success is True
     assert len(result.object_ids) == len(result.labels) == len(result.poses) == 3
+    assert len(result.categories) == len(result.colors) == len(result.metadata) == len(result.poses)
     assert "cube_0" in result.object_ids and "cylinder_0" in result.object_ids
     assert any("cube" in label for label in result.labels)
+    by_id = {object_id: index for index, object_id in enumerate(result.object_ids)}
+    cube_index = by_id["cube_0"]
+    container_index = by_id["container_0"]
+    assert result.categories[cube_index] == "cube"
+    assert result.colors[cube_index] == "red"
+    assert result.categories[container_index] == "container"
+    assert result.colors[container_index] == "blue"
+    cube_metadata = result.metadata[cube_index]
+    container_metadata = result.metadata[container_index]
+    assert cube_metadata["static"] is False
+    assert cube_metadata["geometry"]["kind"] == "box"
+    assert len(cube_metadata["geometry"]["size"]) == 3
+    assert container_metadata["static"] is False
+    assert container_metadata["geometry"]["kind"] == "open_box"
+    assert {"linear_m_s", "angular_rad_s"} <= set(cube_metadata["velocity"])
+    regions = {region["name"]: region for region in result.target_regions}
+    assert "goal_region" in regions
+    assert regions["goal_region"]["color_name"] == "green"
+    assert len(regions["goal_region"]["center_m"]) == 3
+    assert len(regions["goal_region"]["size_m"]) == 2
+    snapshot = result.to_evaluation_snapshot()
+    assert snapshot["objects"][cube_index]["category"] == "cube"
+    assert snapshot["objects"][cube_index]["color"] == "red"
+    assert snapshot["objects"][cube_index]["geometry"]["kind"] == "box"
+    assert snapshot["target_regions"][0]["name"] == "goal_region"
     for pose in result.poses:
         position = pose["position_m"]
         orientation = pose["orientation_xyzw"]

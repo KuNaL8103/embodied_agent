@@ -1,4 +1,8 @@
 string reason
+# Optional optimistic guard: reject a delayed independent-monitor request
+# if an explicit safety reset happened after the monitor observed this count.
+uint64 expected_safety_reset_count
+bool enforce_safety_reset_count
 ---
 bool success
 string message

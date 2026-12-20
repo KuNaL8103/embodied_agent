@@ -18,7 +18,7 @@ perception-to-motion flows; none are full-system benchmark results.
 | Kinematics, collision-aware motion planning, and extended safety monitoring | **Validated** |
 | Event-driven open-vocabulary perception | **Validated** |
 | RGB-D 3D scene understanding and spatial reasoning | **Validated** |
-| Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot; full live family validation pending) |
+| Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | Planned |
 | Reactive behavior-tree executive and autonomous recovery | Planned |
 | Integrated evaluation and quantitative benchmarking | Planned |
@@ -251,12 +251,14 @@ and tests/build evidence were added; all full-system benchmark results remain
   perception-driven live ROS pilot using real pinned models, `eval_mode=false`,
   runtime privileged-interface audits, and safety-recovery logging. The
   controlled fixture is explicitly non-autonomous; the live pilot currently
-  covers only five cases. Mandatory full-family live validation (>=30 container
-  pick/place episodes covering cubes and cylinders, >=10 relative placement,
-  >=10 two-block stacks, >=10 three-block stacks, >=10 marked-region pushes,
-  and genuine physical slip detection) remains outstanding. These are component
-  validation results, not full-system benchmark results; all full-system
-  benchmarks remain **NOT RUN**.
+  covers only five cases and the bounded runtime qualification covers one
+  nominal pick/place episode plus focused fault tests. Mandatory full-family
+  live validation (>=30 container pick/place episodes covering cubes and
+  cylinders, >=10 relative placement, >=10 two-block stacks, >=10 three-block
+  stacks, >=10 marked-region pushes, and genuine physical slip detection)
+  remains outstanding; the frozen 80-episode runner and independent physical
+  evaluator are implemented. These are component validation results, not
+  full-system benchmark results; all full-system benchmarks remain **NOT RUN**.
 - Controlled physical-fixture validation (frozen development seeds, disclosed
   non-autonomous fixture; frozen manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`)
   passed every family threshold: 76/80 episodes succeeded (95.0%) with 80/80
@@ -275,6 +277,18 @@ and tests/build evidence were added; all full-system benchmark results remain
   monitor stalls and all attempts are preserved (80 attempt JSON files total;
   12 under the final manifest including 7 `ESTOPPED` failures retried with
   fresh stacks); no safety thresholds were relaxed.
+- Bounded live runtime qualification (real pinned models, one fresh privileged
+  stack, seed 1009, evaluator-only physical checks) passed: `pick`/`place`
+  `SUCCESS` and all independent physical checks true in 516.31 s
+  (lift 0.1622 m, transport 0.1958 m, container floor/XY/neighbor/settling
+  checks, final `NOMINAL`, zero contact faults, rendering 106 frames/zero
+  failures, runtime boundary clean before/after); one pre-manipulation startup
+  host-pause stale latch was recovered only by explicit reset (0.377 s).
+  Focused live cancellation, deliberate e-stop/explicit-reset, and genuine
+  stale-stream monitor-fault tests also passed. The frozen 80-episode
+  full-family manifest (`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`)
+  and independent evaluator/runner are implemented but the full cohort has not
+  been executed; full live family validation remains outstanding.
 
 ## Planned capabilities
 

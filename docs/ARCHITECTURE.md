@@ -248,8 +248,8 @@ live `data.ctrl` or live `qpos`.
 | `direct_interpolation.py` | Straight joint-space baseline using the same scene, margins, policies, resolution, limits, and post-validation as RRT-Connect |
 | `trajectory_timing.py` | TOPPRA 0.6.11 `ParametrizeConstAccel` with `seidel` solver; spline resampling/retry and collision revalidation; position/velocity/acceleration limits; dense sampling; conservative uniform time scaling for discretized and controller-interpolated limits; start/end at rest; typed failures |
 | `trajectory_validation.py` | Independent checks of joint ordering, dimensions, finite values, monotonic timestamps, limits, start/end consistency, timing consistency, scene version/reset generation, geometric collision, and controller-reference interpolation at the configured control period |
-| `trajectory_executor.py` | Reusable asynchronous `FollowJointTrajectory` client; pre-execution validation, stale-start/scene/reset checks, tighter settling goal tolerance, conservative 25% command timing dilation (unchanged geometric path/tracking limit), feedback desired/actual tracking comparison, tracking threshold cancellation, wall/sim watchdogs, cancellation, e-stop/reset awareness, structured outcomes and metrics |
-| `safety_monitor.py` / `safety_monitor_node.py` | ROS-independent monitor logic plus separate ROS process observing `/joint_states`, `/clock`, `/safety/status`, `/diagnostics`; startup/reset grace, immediate and sustained violation policies, warnings, latching, retry policy, call to `/safety/trigger_estop`, separate status/diagnostics publication |
+| `trajectory_executor.py` | Reusable asynchronous `FollowJointTrajectory` client; pre-execution validation, stale-start/scene/reset checks, fresh-safety-status gating before and during execution (`STATE_STALE` if unavailable/non-`NOMINAL`), tighter settling goal tolerance, conservative 25% command timing dilation (unchanged geometric path/tracking limit), feedback desired/actual tracking comparison, tracking threshold cancellation, wall/sim watchdogs, cancellation, e-stop/reset awareness, structured outcomes and metrics |
+| `safety_monitor.py` / `safety_monitor_node.py` | ROS-independent monitor logic plus separate ROS process observing `/joint_states`, `/clock`, `/safety/status`, `/diagnostics`; startup/reset grace, immediate and sustained violation policies, warnings, latching, monotonic timestamp/reset-counter ordering, scheduling-gap diagnostics without timer discount, retry policy, guarded `/safety/trigger_estop` calls, separate status/diagnostics publication |
 | `motion_service_node.py` | Thin bounded-concurrency services `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene` with atomic scene updates, scene-version freshness, typed failures, and no privileged-service access |
 
 **Planning-model isolation and collision policy (D4):** `PlanningScene` builds a
@@ -317,13 +317,26 @@ state, simulator faults/DEGRADED/FAULT, physics-loop errors, and controller
 faults; contact warnings are expected only as defined by the simulator safety
 policy. The monitor latches its own request until the simulator's authoritative
 `/safety/status` explicitly reports a reset; explicit `/safety/reset` remains
-required. When a timer evaluation resumes after the monitor process itself was
-descheduled for longer than a small multiple of the evaluation period (for
-example during a host/VM scheduling pause), the core discounts only that
-detected unscheduled interval from wall stream-age and sustained-fault timers;
-it does not alter configured thresholds, fabricate observations, or suppress
-immediate limit/contact faults, and genuinely stale streams after resume still
-latch. It publishes its own `/safety/monitor_status` and
+required. Host scheduling gaps are recorded as diagnostics only
+(`monitor_scheduling_gap_s` and warning logs); they never discount wall
+stream-age timers, shift previous receipt timestamps, reset sustained-fault
+onsets, or convert stale data into fresh data. Message ordering is monotonic:
+joint-state stamps must strictly increase (duplicate or out-of-order deliveries
+are ignored for liveness and state), older safety-status or diagnostics stamps
+cannot overwrite newer state, and decreasing reset counters are ignored.
+Monitor latch clearing requires an explicit simulator reset counter strictly
+increased after the latch was established (or a first post-latch baseline then
+a later strict increase), in a generation at least as new as the latch
+generation, while the simulator reports `NOMINAL`; ordinary `NOMINAL` status
+alone never clears a monitor latch. The monitor attaches its observed
+`safety_reset_count` to `/safety/trigger_estop` requests
+(`enforce_safety_reset_count=true`, `expected_safety_reset_count`); the
+simulator atomically rejects stale e-stop requests whose expected counter no
+longer matches, so a delayed request cannot invalidate a newer explicit reset
+or safety state. `TrajectoryExecutor` also requires a fresh `NOMINAL` safety
+status before and during execution; missing or stale safety status cancels the
+active goal and returns `STATE_STALE` instead of authorizing or continuing
+motion. It publishes its own `/safety/monitor_status` and
 `/motion/safety_monitor/diagnostics` rather than competing with
 `/safety/status`. High-rate state subscriptions in scene, perception, and motion
 nodes run on dedicated lightweight single-threaded I/O nodes/executors while
@@ -331,11 +344,10 @@ their action/service executors remain separate. On hosts with at least eight
 available logical CPUs, `sim_node` physics/state threads and the independent
 safety monitor are placed on the same lowest logical CPU while CPU-heavy
 renderer/llvmpipe threads are kept on the remaining CPUs; this ties their
-host-scheduling pauses together without changing safety thresholds. The
-simulator's diagnostics expose a monotonic explicit safety-reset counter so the
-monitor can clear its own latch after an authoritative reset observed while
-NOMINAL, including when an asynchronous e-stop request raced with the reset;
-ordinary NOMINAL status alone never clears a monitor latch.
+host-scheduling pauses together without changing safety thresholds. The simulator's diagnostics expose a monotonic explicit safety-reset counter and
+reset generation; the monitor uses strict post-latch counter increases with
+generation consistency to clear an authoritative reset race without accepting
+ordinary `NOMINAL` messages or older diagnostics.
 
 ### `embodied_sim` core structure
 
@@ -752,15 +764,22 @@ ordinary NOMINAL status alone never clears a monitor latch.
   stalls, unexpected faults, controller faults, and TCP workspace bounds with
   documented tolerances/grace/hysteresis/latching, and calls the existing
   `/safety/trigger_estop` while publishing separate monitor status/diagnostics.
-  The simulator remains the authoritative latch owner; explicit `/safety/reset`
-  is still required. It never writes actuators or generates trajectories.
+  Scheduling gaps are diagnostic only and never refresh data or discount
+  timers; joint/safety/diagnostics timestamps and reset counters are ordered
+  monotonically; latch clearing requires a strictly newer explicit reset
+  baseline while `NOMINAL`; guarded e-stop requests reject stale reset-counter
+  baselines atomically. The simulator remains the authoritative latch owner;
+  explicit `/safety/reset` is still required. It never writes actuators or
+  generates trajectories.
 - **Implemented executor safety:** `TrajectoryExecutor` validates trajectories
-  before sending, checks start/scene/reset freshness, captures feedback and
-  tracking errors, supports cancellation, observes e-stop/reset, and maps
-  actual action results to structured outcomes (`SUCCEEDED`, `GOAL_REJECTED`,
-  `INVALID_TRAJECTORY`, `STALE_START`, `SCENE_CHANGED`, `TRACKING_ERROR`,
-  `TIMEOUT`, `CANCELLED`, `ESTOPPED`, `COLLISION`, `RESET`,
-  `SERVER_UNAVAILABLE`, `STATE_STALE`).
+  before sending, checks start/scene/reset freshness and fresh `NOMINAL` safety
+  status before and during execution, captures feedback and tracking errors,
+  supports cancellation, observes e-stop/reset, and maps actual action results
+  to structured outcomes (`SUCCEEDED`, `GOAL_REJECTED`, `INVALID_TRAJECTORY`,
+  `STALE_START`, `SCENE_CHANGED`, `TRACKING_ERROR`, `TIMEOUT`, `CANCELLED`,
+  `ESTOPPED`, `COLLISION`, `RESET`, `SERVER_UNAVAILABLE`, `STATE_STALE`).
+  Unavailable or stale safety information cancels the goal and returns
+  `STATE_STALE` rather than authorizing or continuing motion.
 - **Measured (final safety experiment, frozen fixture):** cancellation
   end-to-end 0.047 s (reported client latency 0.021 s), e-stop service-to-result
   0.033 s (service response 0.011 s), monitor-injected limit violation → actual
@@ -800,7 +819,7 @@ cancellation, and e-stop for skill/executive use.
 | Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client implemented; full evaluator/benchmark runner planned |
 | Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
 | Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
-| Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); full-system benchmarks NOT RUN |
+| Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); bounded live runtime qualification 1/1 episode `SUCCESS` with all evaluator-only physical checks true; frozen 80-episode full-family cohort not executed; full-system benchmarks NOT RUN |
 | LLM / executive | Local symbolic planning and behavior-tree execution/recovery | Planned; task planner and executive not implemented |
 | Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

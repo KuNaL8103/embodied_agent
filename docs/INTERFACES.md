@@ -42,13 +42,13 @@ build` and `colcon test`.
 | Service | Request | Response | Notes |
 | --- | --- | --- | --- |
 | `ResetScenario` | `scenario_id`, `seed`, `enable_eval_mode` | `success`, `message` | Implemented on `sim_node`; `enable_eval_mode` must match startup `eval_mode`; message includes scenario hash, config hash, simulation time, reset generation transition, and safety state |
-| `TriggerEstop` | `reason` | `success`, `message` | Implemented on `sim_node`; latches `ESTOP` |
+| `TriggerEstop` | `reason`, optional `enforce_safety_reset_count`, `expected_safety_reset_count` | `success`, `message` | Implemented on `sim_node`; latches `ESTOP`; when guarded, a request whose expected reset counter differs from the current counter is rejected atomically so delayed e-stop requests cannot invalidate a newer explicit reset/state |
 | `ResetSafety` | `reason` | `success`, `message` | Implemented on `sim_node`; requires no active goals, low velocities, and no active contact faults |
 | `SolveIK` | `target_pose`, `seed_joint_positions[]`, `frame_id`, `position_tolerance_m`, `orientation_tolerance_rad`, `max_iterations`, `timeout_sec`, `number_of_restarts` | `success`, `joint_positions[]`, `position_error_m`, `orientation_error_rad`, `message`, `failure_reason`, `solve_time_sec`, `restarts_used`, `iterations` | Implemented on `motion_service_node`; TCP pose `panda_hand_tcp` in `world`/`panda_link0`/`robot_base`; zero tolerance/timeout/iteration/restart fields use configured defaults |
 | `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec`, `target_pose`, `frame_id`, `use_pose_goal`, `planning_backend`, `expected_scene_version` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message`, `failure_reason`, `planning_backend`, `scene_version`, `reset_generation`, `planning_time_sec`, `timed_trajectory`, `waypoint_count`, `path_length`, `min_sampled_clearance_m`, `geometric_path[]` | Implemented on `motion_service_node`; joint or pose goal (`rrt_connect` or `direct_interpolation`), returns timed trajectory + flattened geometric path; `expected_scene_version=0` skips exact-version check |
 | `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4); accepts `UpdateScene` `collision_scene_json` payloads and rejects `source_mode="offline_artifact_replay"` as non-authoritative live planning input |
 | `GetSceneGraph` | `request_id`, `require_planning_usable` | `available`, `SceneGraph graph`, `message`, `graph_json`, `planning_usable`, `freshness_state`, `scene_version`, `reset_generation` | Implemented on `scene_node`; returns latest graph (including reset-invalidated graphs with `planning_usable=false`), supports requiring planning-usable freshness |
-| `GetGroundTruth` | `object_ids[]`, optional exact `image_stamp` + `reset_generation`, `include_instance_masks` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `categories[]`, `colors[]`, `visibility_groups[]`, `visible_fraction[]`, `border_truncated[]`, `mask_rle_offsets[]`, `mask_rle_counts[]`, `mask_width`, `mask_height`, `stamp`, `frame_id`, `reset_generation`, `message` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only. Legacy `object_ids[]`-only calls preserve the original pose-list behavior; mask-capable calls render instance masks from the exact cached observation snapshot (`stamp` + `reset_generation`) and include marked-region entries |
+| `GetGroundTruth` | `object_ids[]`, optional exact `image_stamp` + `reset_generation`, `include_instance_masks` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `categories[]`, `colors[]`, `visibility_groups[]`, `visible_fraction[]`, `border_truncated[]`, `mask_rle_offsets[]`, `mask_rle_counts[]`, `mask_width`, `mask_height`, `stamp`, `frame_id`, `reset_generation`, `message`, `object_metadata_json[]`, `target_regions_json[]` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only. Legacy `object_ids[]`-only calls preserve pose-list behavior and populate category/color plus evaluation metadata (static flag, geometry, world velocity); mask-capable calls render instance masks from the exact cached observation snapshot (`stamp` + `reset_generation`) and include marked-region entries. Target-region geometry (name, center, size, color) is returned for independent physical evaluation |
 
 ## 2. Implemented `sim_node` interfaces
 
@@ -166,16 +166,19 @@ disabled.
 - **`/safety/trigger_estop`** (`TriggerEstop`): latches `ESTOP`, interrupts active
   goals, holds arm at measured position, freezes gripper command, rejects new
   incompatible goals, publishes latched safety status. Requires explicit
-  `/safety/reset`.
+  `/safety/reset`. Optional guarded fields (`enforce_safety_reset_count`,
+  `expected_safety_reset_count`) atomically reject stale requests whose expected
+  safety-reset counter no longer matches the simulator's current counter.
 - **`/safety/reset`** (`ResetSafety`): clears `ESTOP` and dynamic faults only if
   no active goals, arm/finger velocities are stopped, and no contact faults are
   active; otherwise returns `success=false` with diagnostics message.
 - **`/sim_eval/get_ground_truth`** (`GetGroundTruth`): created only when
   `eval_mode=true`; accepts empty `object_ids` for all objects or a subset;
-  returns ids, labels, body-origin poses in `world`, and simulation/generation
-  metadata in `message`; unknown ids return `success=false`. The provider also
-  offers geometry/velocity in its Python API for isolated evaluator/fixture use.
-  Autonomous packages are statically forbidden from referencing this interface.
+  returns ids, labels, categories, colors, body-origin poses in `world`,
+  simulation/generation metadata in `message`, per-object static/geometry/
+  velocity JSON metadata, and target-region geometry JSON; unknown ids return
+  `success=false`. Autonomous packages are statically forbidden from referencing
+  this interface.
 
 ### TF hierarchy
 

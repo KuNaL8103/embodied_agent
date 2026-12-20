@@ -366,10 +366,17 @@ deterministic synthetic tracking passed 10/10 scenarios.
   stalls, unexpected contact/safety-status faults, controller/simulation fault
   diagnostics, and TCP workspace bounds with documented startup/reset grace,
   sustained-violation timing, warnings, latching, retry policy, and explicit
-  reset recovery. The simulator remains the authoritative latched safety owner;
-  the monitor calls `/safety/trigger_estop` when required and publishes its
-  own separate status/diagnostics topics without competing on
-  `/safety/status`.
+  reset recovery. Host scheduling gaps are diagnostic only and never refresh
+  data or discount timers; duplicate/out-of-order joint or older safety/
+  diagnostics messages are ignored, latch clearing requires a strictly newer
+  explicit reset counter observed after the latch in a valid generation while
+  `NOMINAL`, and guarded e-stop requests carry the observed reset counter so
+  stale delayed requests cannot invalidate newer safety state. The simulator
+  remains the authoritative latched safety owner; the monitor calls
+  `/safety/trigger_estop` when required and publishes its own separate status/
+  diagnostics topics without competing on `/safety/status`. The trajectory
+  executor also requires fresh `NOMINAL` safety status before and during
+  execution, cancelling with `STATE_STALE` when unavailable.
 - **ROS motion services and bringup:** `motion_service_node` exposes
   `/motion/solve_ik`, `/motion/plan_joint_path`, and
   `/motion/update_planning_scene` as thin bounded-concurrency wrappers over the
@@ -441,13 +448,15 @@ deterministic synthetic tracking passed 10/10 scenarios.
   launches simulation, perception, scene, motion, safety, and skills with
   `eval_mode=false`; `scripts/demo_skills.py` provides a developer harness in
   controlled-fixture or full-ROS modes. Development-seed validation currently
-  consists of a disclosed controlled physical fixture (non-autonomous) plus a
-  fresh five-case perception-driven live pilot. **Full
+  consists of a disclosed controlled physical fixture (non-autonomous), a
+  fresh five-case perception-driven live pilot, and a bounded privileged
+  runtime-qualification episode with evaluator-only physical checks. **Full
   live-perception family validation has not yet been completed** (>=30
   container pick/place episodes covering cubes and cylinders, >=10 relative
   placement, >=10 two-block stacks, >=10 three-block stacks, >=10 marked-region
-  pushes, and genuine physical slip detection); the five-case pilot is
-  preliminary evidence and does not satisfy those family counts. Controlled
+  pushes, and genuine physical slip detection); the five-case pilot and
+  single-episode qualification are preliminary evidence and do not satisfy
+  those family counts, while the frozen 80-episode manifest/runner is ready. Controlled
   fixture results (frozen manifest, 80 episodes): **76/80 succeeded (95.0%)**
   with all family thresholds met — container pick/place 29/30 (96.7%),
   relative placement 10/10 (100%), two-block stack 10/10 (100%), three-block
@@ -583,12 +592,14 @@ planning, and geometric manipulation skills are implemented and validated as
 subsystems (including live perception → scene graph → collision payload →
 motion execution and fresh perception-driven skill execution through
 `/skills/execute`). Full live-perception manipulation validation across the
-required family counts, runtime qualification under sustained CPU-only host
-contention, and independent per-family physical evaluation of live episodes
-remain outstanding. The system cannot yet autonomously interpret a
-natural-language instruction, synthesize a symbolic plan, or choose/sequence
-skills end-to-end without an external client. Motion planning consumes explicit
-collision payloads from live scene updates or controlled fixtures.
+required 80-episode family manifest remains outstanding; the bounded live
+runtime-qualification workload (including evaluator-only physical checks,
+focused cancellation/e-stop/stale-fault tests) has passed locally and the
+resumable full-family runner is ready. The system cannot yet autonomously
+interpret a natural-language instruction, synthesize a symbolic plan, or
+choose/sequence skills end-to-end without an external client. Motion planning
+consumes explicit collision payloads from live scene updates or controlled
+fixtures.
 
 ## Technology stack
 
@@ -1010,16 +1021,17 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS (222 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **330 passed** (57 deselected, 37.29 s) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (10.41 s; including scene and manipulation-skill privileged/actuator isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (62.32 s) |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean (47.29 s) |
-| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **31 passed** clean (152.58 s; non-render ROS/integration suite including scene, skill, monitor and motion action tests; a later rerun under a multi-second host scheduling pause had one timing-sensitive concurrent-goal failure preserved in local evidence) |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean (181.59 s; real pipeline + real ROS action, local pinned weights) |
+| `ruff check .` / `ruff format --check .` | PASS (229 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **350 passed** (58 deselected, 48.55 s) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (12.87 s; including scene and manipulation-skill privileged/actuator isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (84.27 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean historically (47.29 s); not rerun in the bounded runtime-qualification change set (rendering path unchanged; qualification exercised 106 live render frames with zero failures) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **32 passed** together (237.48 s; non-render ROS/integration suite including scene, skill, monitor and motion action tests; earlier runs under multi-second host scheduling pauses had preserved failures that passed individually before the final clean full-suite rerun) |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean historically (181.59 s; local pinned weights); not rerun in the bounded runtime-qualification change set (real model inference was exercised live in the qualification episode and preserved pilot evidence) |
+| Bounded live runtime qualification (`skills_runtime_qualification.py`) | **PASS** — nominal seed-1009 privileged pick/place episode `SUCCESS` in 516.31 s (both skills `SUCCESS`, targeted post-observation `SUCCESS`, all independent physical checks true, final `NOMINAL`, zero contact faults, runtime boundary clean, 106 render frames/zero failures, one pre-manipulation startup host-pause explicit reset recovery 0.377 s); focused cancellation, deliberate e-stop/explicit-reset, and genuine stale-stream monitor-fault tests `all_passed=true` |
 | Scene/perception-focused tests | Included in unit/architecture totals above (scene geometry/tracking/eligibility/collision plus perception scene integration) |
-| Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation after the final test-hardening edits**; selected suites above were run individually and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages (46.0 s) |
+| Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation**; selected suites above were run separately and overlap; no full-system benchmark results are implied |
+| `colcon build --symlink-install` | PASS — 10 packages (53.0 s) |
 | `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
@@ -1262,15 +1274,80 @@ five-case pilot only. Mandatory full-family live validation (>=30 container
 pick/place episodes covering cubes and cylinders, >=10 relative placement,
 >=10 two-block stacks, >=10 three-block stacks, >=10 marked-region pushes, and
 genuine physical slip detection) has not yet been completed; no live
-family-level success rates are claimed. Runtime qualification under CPU-only
-host scheduling contention is also incomplete; a monitor scheduling-pause guard
-discounts only the independent monitor's own detected descheduled intervals
-from stream-age timers without changing configured safety thresholds, and on
-hosts with >=8 logical CPUs simulator physics/state threads share one dedicated
-safety CPU with the independent monitor while rendering/llvmpipe threads use
-the remaining CPUs. High-rate state subscriptions run on dedicated lightweight
-single-threaded I/O executors; measured idle stack CPU dropped from ~430% to
-~175% of one CPU in local CPU-only runs.
+family-level success rates are claimed. Runtime reliability under CPU-only
+host contention is qualified separately from the sustained cohort run: the
+independent safety monitor treats monitor scheduling gaps as diagnostics only
+(never discounting timers or converting stale data into fresh data), enforces
+monotonic joint/safety/diagnostics timestamp and reset-counter ordering, guards
+`/safety/trigger_estop` against stale reset-counter baselines, and requires
+fresh `NOMINAL` safety status for motion execution. On hosts with >=8 logical
+CPUs simulator physics/state threads share one dedicated safety CPU with the
+independent monitor while rendering/llvmpipe threads use the remaining CPUs.
+High-rate state subscriptions run on dedicated lightweight single-threaded I/O
+executors; measured idle stack CPU dropped from ~430% to ~175% of one CPU in
+local CPU-only runs. The frozen full-family live manifest (80 development-seed
+episodes: 30 container pick/place covering cubes and cylinders selected for
+existing release-clearance compatibility, 10 relative `left_of`, 10 two-block
+stacks, 10 three-block stacks, 10 marked-region pushes, and 10 genuine
+low-effort slip experiments) and its resumable fresh-stack runner with
+independent evaluator-only ground-truth physical checks are implemented and
+software-fingerprinted; the full cohort has not been executed. A bounded
+runtime-qualification suite (preflight resources/thermal status, separate-
+process stream/TF/camera monitor, focused cancellation, deliberate e-stop/
+explicit-reset, and genuine stale-state monitor fault checks, and a bounded
+live pick/place episode with independent physical evaluation) is used to
+validate runtime behavior without weakening thresholds.
+
+**Bounded live runtime qualification (CPU-only, real pinned local models,
+one fresh privileged stack, development seed 1009, evaluator-only ground truth
+with `eval_mode=true`):** the nominal live pick/place episode completed in
+516.31 s with `pick` `SUCCESS` (38.17 s) and `place` `SUCCESS` (128.36 s). The
+initial scene update succeeded in 210.11 s (`STABLE_AGED`, 197.31 s model
+inference) and the targeted post-manipulation observation succeeded in
+106.63 s (53.76 s inference), resolving a red cube-like target, blue container,
+and the post-placement cube inside the container. Independent physical
+evaluation passed every check: observed lift 0.1622 m, horizontal transport
+0.1958 m, final target bottom 0.26799 m on the 0.26800 m container floor,
+container XY offset (2.84 mm, 0.48 mm), neighbor cylinder displacement
+3.2e-6 m, settled drift ~5e-13 m, consistent reset generation, and nominal
+final safety (zero contact faults). One startup-period host-pause monitor
+stale latch occurred before manipulation and was recovered only by explicit
+`safety/reset` in 0.377 s (logged recovery); the runtime ROS graph showed no
+privileged topics or autonomous privileged clients before/after, with only
+the explicitly requested evaluation-only service present in `eval_mode=true`.
+Focused live qualification tests also passed: synchronization cancellation
+ack/result latency 0.0215/0.0439 s with joint movement after stop 0.0037 rad;
+deliberate e-stop during motion at 0.0127 s trigger latency, 0.0349 s abort
+result, 8.6e-5 rad hold drift and 0.0131 s explicit-reset service recovery;
+genuine stale-state fault injection (stopping the synthetic joint stream)
+detected/latched by the independent monitor in 2.58 s with simulator stale
+estop message and explicit-reset recovery in 0.0202 s. Measured during the
+nominal episode: joint/clock/TF p95 gaps 18.0/18.2/20.5 ms and max gaps
+6.17/6.16/6.18 s from residual host scheduling pauses, joint simulation-stamp
+age p95 10 ms, 27 monitor scheduling-gap warnings (max 2.93 s, diagnostics
+only and never discounted into freshness or timer validity), all required
+robot/camera TF frames present, process-tree peak RSS 5335.64 MiB (minimum
+available memory 3415.09 MiB), mean 2.97 CPU cores (max 5.54), max 138 threads,
+peak 1-minute load 9.74; per-process peak CPU (cores) included motion service
+3.17, simulator 2.35, inference worker 2.25, skill server 1.55, scene 1.17,
+perception node 0.97 and safety monitor 0.90, with peak RSS 2.54 GiB inference
+worker, 1.01 GiB skill server and 0.56 GiB simulator. The rendering worker
+published 106 frames at 0.227 Hz (target 0.25 Hz) with zero failures/dropped
+frames. CPU thermal telemetry is unavailable in WSL2. Evidence is preserved
+under `artifacts/manipulation_skills/reliability_audit/qualification/`
+including earlier failed attempts.
+
+**Frozen full-family manifest (not executed):** the 80-episode development-seed
+live-validation manifest (30 container pick/place with 16 cubes and 14
+cylinders selected for existing release-clearance compatibility, 10 relative
+`left_of`, 10 two-block stacks, 10 three-block stacks, 10 marked-region pushes,
+10 genuine low-effort slip experiments; calibration/pilot cases excluded and
+held-out seeds untouched) is frozen at manifest hash
+`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`
+with config/runtime/script hashes verified; previous candidate manifests are
+archived with history. The resumable runner and evaluator-only physical
+checks are implemented, but this full cohort has **not** been executed; no
+full-family live success rates are claimed.
 
 **Controlled physical fixture (disclosed non-autonomous fixture with exact
 fixture geometry and real MuJoCo contact physics; frozen manifest
@@ -1544,9 +1621,12 @@ models are preserved under `docs/media/` and documented in
   no skill/executive layer selects motions yet.
 - **Safety-monitor scope:** the independent monitor observes legitimate ROS
   interfaces (joint states, clock, safety status, diagnostics), uses
-  sustained-violation timing and explicit-reset latching, and requests the
-  simulator's authoritative e-stop service. Fault injection in validation is
-  synthetic ROS input; contact thresholds remain simulation-specific.
+  sustained-violation timing, monotonic message/reset ordering and
+  explicit-reset latching, and requests the simulator's authoritative e-stop
+  service with an atomic reset-counter guard; schedule gaps are diagnostics
+  only and never extend freshness or timers. Unavailable safety status blocks
+  motion execution. Fault injection in validation is synthetic ROS input;
+  contact thresholds remain simulation-specific.
 - **Privileged boundary scope:** the evaluator boundary is an architectural
   data-access boundary (static AST checks plus runtime ROS graph/service and
   telemetry audits), not a complete security sandbox.

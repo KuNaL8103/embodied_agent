@@ -21,3 +21,7 @@ builtin_interfaces/Time stamp
 string frame_id
 uint32 reset_generation
 string message
+# Evaluation-only metadata aligned with object_ids (static/geometry/velocity) and
+# configured target-region geometry for independent physical evaluation.
+string[] object_metadata_json
+string[] target_regions_json

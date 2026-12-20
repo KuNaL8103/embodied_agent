@@ -7,24 +7,73 @@ All notable changes to `embodied_agent` are documented in this file.
 ### Added
 
 - **CPU-only runtime reliability improvements:** dedicated lightweight
-  single-threaded I/O nodes/executors now handle high-rate state subscriptions
-  in scene, perception, and motion nodes (avoiding rclpy
-  `MultiThreadedExecutor` dispatch/busy-spin overhead), ROS spin loops run as
-  background `executor.spin()` calls with ordered timeout-bounded shutdown, and
-  the independent safety monitor discounts only its own detected scheduling-pause
-  interval from wall stream-age and sustained-fault timers. Configured safety
-  thresholds are unchanged; genuine stale streams after resume still fault, and
-  immediate joint-limit/velocity/contact faults are unaffected. On hosts with
-  at least eight CPUs, simulator physics/state threads and the independent
-  monitor share a dedicated logical safety CPU while renderer/llvmpipe threads
-  use the remaining CPUs, so host scheduling pauses affect both together.
-  Simulator diagnostics also expose a monotonic explicit safety-reset counter
-  used to clear the monitor's own latch after an authoritative reset, including
-  reset/e-stop-request races; ordinary NOMINAL status never clears a latch.
-  Duplicate launch SIGINT delivery during cleanup is ignored safely, shutdown
-  paths are ordered and bounded, and per-CPU scheduling-pause diagnostics and
-  regression tests were added. Runtime qualification under sustained host
-  contention remains incomplete.
+  single-threaded I/O nodes/executors handle high-rate state subscriptions in
+  scene, perception, and motion nodes (avoiding rclpy `MultiThreadedExecutor`
+  dispatch/busy-spin overhead), ROS spin loops run as background
+  `executor.spin()` calls with ordered timeout-bounded shutdown, and the
+  independent safety monitor enforces monotonic message/reset ordering.
+  Scheduling gaps are diagnostic only and never discount wall stream-age or
+  sustained-fault timers or refresh stale data; duplicate/out-of-order joint
+  stamps are ignored for liveness, older safety/diagnostics stamps cannot
+  overwrite newer state, and decreasing reset counters are ignored. Monitor
+  latch clearing requires a strict post-latch explicit reset-counter increase
+  with generation consistency while the simulator reports `NOMINAL`.
+  `TriggerEstop` supports optional guarded reset-counter fields so delayed
+  e-stop requests cannot invalidate newer reset/state, and
+  `TrajectoryExecutor` requires fresh `NOMINAL` safety status before and during
+  execution (`STATE_STALE` otherwise). Configured safety thresholds are
+  unchanged; genuine stale streams still fault, and immediate limit/velocity/
+  contact faults are unaffected. On hosts with at least eight CPUs, simulator
+  physics/state threads and the independent monitor share a dedicated logical
+  safety CPU while renderer/llvmpipe threads use the remaining CPUs. Duplicate
+  launch SIGINT delivery during cleanup is ignored safely, shutdown paths are
+  ordered and bounded, and per-CPU scheduling-gap diagnostics and regression
+  tests were added.
+- **Frozen live-family validation tooling and independent physical evaluator:**
+  `skills_live_family_manifest.py` defines an 80-episode development-seed
+  validation manifest (30 container pick/place — 16 cubes and 14 cylinders
+  selected to fit the existing conservative container-release clearance policy —
+  10 relative `left_of`, 10 two-block stacks, 10 three-block stacks, 10
+  marked-region pushes, and 10 genuine low-effort slip experiments) disjoint
+  from calibration seeds, pilot cases, and held-out seeds, with deterministic
+  canonical hashing, config/runtime/script software fingerprints, and explicit
+  archive-on-refreeze history. `skills_live_family_runner.py` is a resumable
+  bounded runner with fresh stack per episode, perception-only scene selection,
+  placeholder substitution into catalog skill requests, independent
+  evaluator-only ground-truth client and trace sampling, targeted
+  post-manipulation observation with transient retries and strict gating,
+  per-episode attempt/case/summary accounting (first-attempt vs. retry vs. final
+  status), and manifest/software mismatch requalification.
+  `embodied_eval.manipulation_metrics` adds independent physical pass/fail
+  checks from evaluation-only snapshots: lift/transport and container
+  interior/floor/settling/neighbor displacement; footprint-separated `left_of`
+  relation; stack support gap, footprint overlap, upright tilt, order, and
+  settling; push displacement/containment/lateral deviation; and physical
+  non-lift vs. reported `GRASP_SLIP`. `GetGroundTruth` now supplies category/
+  color, per-object static/geometry/velocity metadata, and target-region
+  geometry in both masked and unmasked evaluation paths.
+- **Bounded runtime qualification tooling:** `skills_live_stream_monitor.py`
+  measures live `/joint_states`, `/clock`, dynamic/static `/tf`, camera frame,
+  safety/monitor transition, scheduling-gap, and control-jitter metrics in a
+  separate process; `skills_runtime_qualification.py` provides resource
+  preflight with thermal-telemetry status, bounded nominal episode
+  qualification with per-process CPU/RSS sampling and rendering-diagnostics
+  capture, and focused live cancellation, deliberate e-stop/explicit-reset,
+  and genuine stale-state monitor-fault tests.
+- **Bounded runtime-qualification result:** the one nominal privileged live
+  episode (seed 1009, real pinned models, fresh stack, evaluator-only physical
+  checks) succeeded in 516.31 s: `pick`/`place` both `SUCCESS`, targeted
+  post-observation `SUCCESS`, all independent physical checks true (lift
+  0.1622 m, transport 0.1958 m, floor contact, settling, no neighbor motion),
+  final `NOMINAL`, zero rendering failures/contact faults, runtime boundary
+  clean before/after; one pre-manipulation startup host-pause stale latch was
+  recovered only by explicit reset (0.377 s). Focused live cancellation,
+  deliberate e-stop/explicit-reset, and genuine stale-stream monitor fault
+  tests all passed; stream/monitor/CPU/RSS/render metrics are recorded under
+  `artifacts/manipulation_skills/reliability_audit/qualification/` and in
+  `docs/TESTING.md`. The frozen 80-episode full-family manifest
+  (`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`)
+  has not been executed; full live family validation remains outstanding.
 - **Validation scope clarification:** the controlled physical fixture (76/80)
   is disclosed non-autonomous evidence only, and the perception-driven live ROS
   evidence is a five-case pilot (5/5 cases); full live-perception family

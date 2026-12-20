@@ -404,3 +404,51 @@ def test_estop_latch_reset_scenario_and_stale_goal_policy(harness):
     }
     assert int(diag_by_name["simulation"]["reset_generation"]) >= 1
     assert diag_by_name["simulation"]["scenario"] == "basic_pick_place"
+
+
+def test_trigger_estop_guard_rejects_request_older_than_newer_safety_reset(harness):
+    from embodied_interfaces.srv import TriggerEstop
+
+    def safety_reset_count(messages: dict) -> int:
+        latest = messages["diag"][-1]
+        for status in latest.status:
+            if str(status.name) != "safety":
+                continue
+            values = {str(kv.key): str(kv.value) for kv in status.values}
+            assert "safety_reset_count" in values
+            return int(values["safety_reset_count"])
+        raise AssertionError("safety diagnostics missing")
+
+    harness.recover_nominal()
+    old_count = safety_reset_count(_collect_latest(harness, 3.0, required=("diag",)))
+    reset_response = harness.reset_safety("advance explicit reset counter")
+    assert reset_response.success
+    messages_after_reset = _collect_latest(harness, 3.0, required=("diag", "safety"))
+    new_count = safety_reset_count(messages_after_reset)
+    assert new_count > old_count
+    # A delayed monitor request carrying the older baseline is rejected and
+    # cannot invalidate the newer explicit NOMINAL safety state.
+    stale_request = TriggerEstop.Request()
+    stale_request.reason = "delayed qualification stale request"
+    stale_request.enforce_safety_reset_count = True
+    stale_request.expected_safety_reset_count = old_count
+    future = harness.estop_client.call_async(stale_request)
+    harness.wait_until(lambda: future.done(), 3.0, "stale trigger_estop response")
+    stale_response = future.result()
+    assert stale_response.success is False
+    assert "safety_reset_count changed" in stale_response.message
+    messages = _collect_latest(harness, 0.2)
+    assert messages["safety"][-1].state == "NOMINAL"
+    assert messages["safety"][-1].estop_engaged is False
+    # A request matching the current explicit reset counter is accepted.
+    current_request = TriggerEstop.Request()
+    current_request.reason = "current guarded estop"
+    current_request.enforce_safety_reset_count = True
+    current_request.expected_safety_reset_count = new_count
+    future = harness.estop_client.call_async(current_request)
+    harness.wait_until(lambda: future.done(), 3.0, "current trigger_estop response")
+    current_response = future.result()
+    assert current_response.success is True
+    messages = _collect_latest(harness, 0.2)
+    assert messages["safety"][-1].state == "ESTOP"
+    harness.recover_nominal()

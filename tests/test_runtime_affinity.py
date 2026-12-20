@@ -38,6 +38,7 @@ def test_placement_disabled_on_small_hosts_and_never_changes_affinity(monkeypatc
     history: list[set[int]] = []
 
     class _FakeOS:
+        environ = os.environ
         sched_getaffinity = staticmethod(lambda _pid: {0, 1, 2, 3})
         sched_setaffinity = staticmethod(lambda _pid, cpus: history.append(set(cpus)))
 

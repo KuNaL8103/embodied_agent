@@ -2,6 +2,98 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Local LLM symbolic planning and deterministic validation
+
+### Added
+
+- **Implemented `embodied_task_planning`:** ROS-independent planning core and
+  thin `task_planner_node` exposing `/planner/plan_task` (`PlanTask`) in
+  `PLAN`, `REPAIR`, and `EXTRACT_QUERIES` modes. Added deterministic
+  instruction/reference analysis and scene grounding for supported symbolic
+  patterns (category/color/size, spatial relations, quantifiers/exceptions,
+  protected objects, obstruction targets, containers, marked regions, relative
+  placement, support stacks, size-ordered stack/arrange sequences, preservation
+  constraints), authoritative pre-generation guards for ambiguity/clarification,
+  targeted perception queries, missing/uncertain observations, contradictory
+  constraints, impossible geometry, unsafe/unsupported requests, and holding
+  preconditions, plus bounded grounded scene/context views.
+- **Strict schemas and local model control:** Pydantic v2 models with
+  `extra="forbid"`, discriminated skill/destination/constraint unions, strict
+  finite pose validation, request-specific JSON-schema filtering over catalog
+  skills/destinations (removing raw poses/`reach`/`table_pose` from the LLM
+  schema), and schema-constrained local Ollama generation (`think:false`,
+  deterministic temperature/seed, bounded context/output/timeout/retries,
+  loopback-only endpoint enforcement, model digest verification, cancellable
+  socket-abort requests discarding late output, and explicit model unload).
+- **Deterministic symbolic validation and bounded repair:** independent
+  symbolic-state simulator checks gripper/holding preconditions, placement/
+  container/region/support/relative geometry, stacking/order/overlap, protected
+  objects, goals/constraints, and reach/capacity constraints; invalid output is
+  never accepted, raw attempts/errors are preserved, and up to two bounded
+  repairs use compact exact-grounded requirements and schema-valid step
+  patterns. Invalid/unsafe/code/shell/non-catalog/unknown-ID/raw-pose model
+  content is deterministically rejected.
+- **ROS integration:** `task_planner_node` worker-thread inference with
+  progress/status feedback, `/scene/graph` subscription and `GetSceneGraph`
+  fetch, scene freshness/version/reset/reference checks, single-active-request
+  `BUSY` handling, real cancellation and request deadlines, `SCENE_CHANGED`
+  rejection of late results when the scene changes during inference, and
+  non-executable structured result fields (outcome, validated plan JSON only
+  for `PLAN`, queries/clarification/validation reports, model/timing/trace
+  metadata). Extended `PlanTask.action`; added `planning.launch.py`,
+  `config/planning.yaml`, config validation, console entry point, and package
+  metadata.
+- **Independent evaluation and validation tooling:** independent
+  `embodied_eval.planning_metrics` outcome/goal/constraint/safety metrics;
+  `scripts/validation/planning_validation.py` frozen calibration/final manifest,
+  resumable per-case runner, preserved attempts/raw outputs/resource sampling
+  and summaries; `scripts/validation/planning_ros_validation.py` real-model ROS
+  action validation; `scripts/generate_planning_demos.py` evaluation figure;
+  unit/evaluator/architecture-boundary and mock ROS integration tests.
+- **Documentation:** updated README, architecture/interfaces/setup/testing/
+  benchmarks/roadmap/troubleshooting/changelog and media documentation with
+  feature-based descriptions and measured results.
+
+### Validated
+
+- Calibration (8 cases, separate split) passed 8/8 outcomes for both `qwen2.5:1.5b-instruct` and `qwen3:1.7b` (6/6 feasible each). Frozen 46-case/20-family development manifest `cabcfefe…` (`qwen2.5:1.5b-instruct` selected default): **43/46 (93.5%)** outcomes correct, feasible plans 25/28, first-attempt semantic valid 28.6%, post-repair semantic valid 89.3%, wall mean 31.3 s, peak Ollama RSS 2537 MiB; comparison `qwen3:1.7b` achieved 46/46 (100.0%) outcomes, feasible plans 28/28, wall mean 37.5 s, peak RSS 6138 MiB. Failed cases/attempts and `qwen3:4b` calibration evidence are preserved under `artifacts/task_planning/`; no invalid plan was accepted.
+- `task_planner_node` real-model ROS validation (local Ollama): schema-
+  constrained plan success with feedback/result validation; concurrent `BUSY`
+  rejection; `SCENE_CHANGED` rejection of a late real-model result when the
+  published scene changes; pre-generation stale-version/freshness `STALE_SCENE`
+  rejection; real-model cancellation and timeout late-response discarding with
+  node responsiveness; deterministic unsafe-instruction and ambiguity guards;
+  unavailable-server (`OLLAMA_UNAVAILABLE`) and missing-model
+  (`MODEL_UNAVAILABLE`) errors; runtime ROS graph audit with no
+  motion/skill/actuator/privileged interfaces.
+- Architecture boundary tests verify `embodied_task_planning` has no
+  privileged/evaluator imports or references, the core is ROS-independent
+  outside the thin node, the node has no execution/motion clients, and the
+  package has no shell/dynamic-code execution paths. GUI/CUDA/cloud APIs are not
+  used; selected/comparison models run locally on CPU with one model resident
+  at a time.
+
+### Known limitations
+
+- Deterministic instruction parsing covers supported symbolic patterns and
+  rejects unsupported/unsafe requests; it is not an open-ended natural-language
+  parser. Compact CPU models are schema-constrained and can require bounded
+  repair; generation latency is tens of seconds on CPU. `qwen3:4b` calibration
+  showed prohibitive latency/resource pressure and was not evaluated on the
+  frozen set.
+- Cancellation aborts the client socket and discards late responses; Ollama may
+  still finish aborted CPU generation internally. The planner node emits
+  symbolic plans only and does not sequence/execute skills; no executive or
+  live perception→planning ROS loop is implemented. Frozen evaluation is a
+  46-case/20-family development component validation (28 model-planned + 18
+  deterministic-guard cases) with two compact models, separate calibration
+  tuning, synthetic/recorded scene graphs, and preserved earlier attempts; it is
+  not full-system held-out benchmark evaluation, and all benchmark profiles
+  remain **NOT RUN**.
+- Full live-perception manipulation-family validation remains outstanding and
+  was not executed by this change set; existing manipulation-skill/live pilot
+  and bounded runtime-qualification evidence are unchanged.
+
 ## [Unreleased] — Autonomous geometric manipulation skills
 
 ### Added

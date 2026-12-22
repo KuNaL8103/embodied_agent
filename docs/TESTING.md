@@ -3,14 +3,15 @@
 The repository has verified simulation/ROS 2 integration, event-driven
 open-vocabulary visual perception, calibrated RGB-D 3D scene understanding and
 spatial reasoning, kinematics/collision-aware motion-planning and
-safety-supervision, and perception-driven geometric manipulation skills
-(controlled physical fixture plus live `/skills/execute` pilot) locally and in
-CPU-only CI. The local LLM planner, behavior-tree executive, and full benchmark
-execution remain **not yet implemented**; all full-system benchmark results
-remain **NOT RUN**. Perception, scene-understanding, motion-planning, and
-manipulation-skill studies below are component validation on frozen development
-scenes/recorded or live observations/controlled explicit fixtures, not
-autonomous or benchmark results.
+safety-supervision, perception-driven geometric manipulation skills (controlled
+physical fixture plus live `/skills/execute` pilot), and local symbolic task
+planning with deterministic grounding/validation and bounded repair locally and
+in CPU-only CI. The behavior-tree executive and full benchmark execution remain
+**not yet implemented**; all full-system benchmark results remain **NOT RUN**.
+Perception, scene-understanding, motion-planning, manipulation-skill, and local
+symbolic-planning studies below are component validation on frozen development
+scenes/recorded or synthetic observations/controlled explicit fixtures, not
+autonomous full-system benchmark results.
 
 ## 1. Test categories and pytest markers
 
@@ -18,12 +19,12 @@ Configured in `pyproject.toml` (`--strict-markers`):
 
 | Marker | Meaning | Current contents |
 | --- | --- | --- |
-| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, scene geometry/point-cloud/table-plane/object-estimation/obstacle/tracking/spatial-relation/graph/collision-conversion tests, evaluator scene localization/geometry/relation/unknown-obstacle metrics, isolated-live-state checks, plus architecture-marked tests |
-| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references); `embodied_scene` isolation checks (no privileged/evaluator imports, no simulator runtime imports/actuator writes, no `/sim_eval` references) |
-| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test; scene ROS integration tests with synthetic calibrated observations/mock perception (update action/graph/markers/get_graph, freshness `CURRENT`/`STABLE_AGED`/robot-camera-motion rejection, reset invalidation/new IDs, missing TF/joint/observation/perception failures, cancellation/timeout/busy/callback responsiveness, invalid depth/table failure/unknown obstacles, runtime no-privileged-interface audit) |
+| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, scene geometry/point-cloud/table-plane/object-estimation/obstacle/tracking/spatial-relation/graph/collision-conversion tests, evaluator scene localization/geometry/relation/unknown-obstacle metrics, isolated-live-state checks, symbolic-planning schema/catalog/grounding/ambiguity/feasibility/validation/repair/security/extraction tests and independent planning evaluator metrics, plus architecture-marked tests |
+| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references); `embodied_scene` isolation checks (no privileged/evaluator imports, no simulator runtime imports/actuator writes, no `/sim_eval` references); symbolic-planning isolation checks (no privileged/evaluator imports or references, ROS-independent core outside thin node, no execution/motion clients or shell/dynamic-code paths) |
+| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test; scene ROS integration tests with synthetic calibrated observations/mock perception (update action/graph/markers/get_graph, freshness `CURRENT`/`STABLE_AGED`/robot-camera-motion rejection, reset invalidation/new IDs, missing TF/joint/observation/perception failures, cancellation/timeout/busy/callback responsiveness, invalid depth/table failure/unknown obstacles, runtime no-privileged-interface audit); symbolic-planning ROS integration tests with deterministic local mock Ollama HTTP server (PLAN/EXTRACT_QUERIES/REPAIR results/feedback/fields, scene service/mismatch, cancellation/timeout/late-response suppression, busy/unavailable server/missing model, stale/scene-change rejection, runtime graph audit); real-model planning ROS validation is a local script separate from CI |
 | `sim` | Headless simulation tests | Simulation core (model, stability, motion, gripper, safety, reset/replay, TF), physics-validation fixture smoke, RGB-D calibration (also `render`) |
 | `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety, motion safety responsiveness during active rendering; requires headless EGL |
-| `models` | Real pretrained-model inference | `tests/test_perception_real_models.py` (real pinned pipeline and real ROS action with local weights); foundation smoke `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07 |
+| `models` | Real pretrained-model inference | `tests/test_perception_real_models.py` (real pinned pipeline and real ROS action with local weights); foundation smoke `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07; real-model local planning validation via `scripts/validation/planning_ros_validation.py` (not CI) |
 | `gpu` | Opt-in GPU tests | None implemented in the current baseline; opt-in only |
 | `slow` | Prolonged tests (opt-in) | None in the current baseline |
 | `mock` | Tests using mocks/fakes | Rendering-worker queue unit test uses a fake renderer |
@@ -128,6 +129,18 @@ python3 scripts/validation/skills_runtime_qualification.py faults
 python3 scripts/validation/skills_runtime_qualification.py nominal --eval-mode privileged --seed 1009
 python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
 python3 scripts/demo_skills.py --mode ros --demo pick_place_container --seed 1011 --recover-safety
+
+# Local symbolic-planning validation and demonstrations (artifacts/task_planning/)
+pytest -m unit tests/test_task_planning_core.py tests/test_task_planning_eval_metrics.py
+pytest -m architecture tests/architecture/test_task_planning_boundaries.py
+pytest -m "integration and not render" tests/test_ros_task_planning_integration.py
+python3 scripts/validation/planning_validation.py verify-manifest
+python3 scripts/validation/planning_validation.py run --split calibration --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py run --split final --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py run --split final --model qwen3:1.7b --expected-digest 8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7 --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py summarize --model qwen2.5:1.5b-instruct --split final
+python3 scripts/validation/planning_ros_validation.py
+python3 scripts/generate_planning_demos.py
 ```
 
 `scripts/validate_grasp_physics.py` in ROS mode launches `sim_node` with
@@ -216,6 +229,8 @@ deterministic synthetic tracking fixtures.
 | Open3D RGB-D reconstruction smoke (06) | No | Yes | Assets, EGL, Open3D |
 | Real HF models smoke (05) | No (no model weight downloads in CI) | Yes | Pinned HF snapshots, CPU PyTorch, ~2.5 GiB peak RSS |
 | Ollama local LLM smoke (07) | No | Yes | User-local Ollama server + `qwen3:1.7b` |
+| Symbolic-planning frozen evaluation/model comparison (calibration + final 46 cases, 2 compact models) | No (long-running local CPU inference) | Yes | User-local Ollama server, selected/comparison model digests, frozen manifest |
+| Symbolic-planning real-model ROS action validation | No | Yes | Local Ollama server, built workspace, isolated ROS domain; `scripts/validation/planning_ros_validation.py` |
 | Contact-physics validation fixture (direct and ROS) | Fixture smoke only via non-rendering sim tests | Full calibration/final runs locally | Assets, MuJoCo, Mink, `sim_node` |
 | GPU tests | No | NOT RUN (optional) | GPU + CUDA wheels + telemetry |
 
@@ -226,10 +241,11 @@ libraries (`libegl1`, `libgl1`, `libx11-6`, `libudev1`, `libusb-1.0-0`) and the
 standard ROS 2 Jazzy simulation interface packages (`control_msgs`,
 `diagnostic_msgs`, `tf2_ros`, `tf2_msgs`) needed by `sim_node`. It runs pinned
 asset fetch **before** unit tests, `scripts/setup_env.sh`, lint/format, unit and
-architecture tests (including motion/perception/scene unit/isolation tests),
-`colcon build`, `colcon test`, `colcon test-result`, non-rendering integration
-tests (including motion ROS integration and scene ROS mock integration),
-headless non-rendering simulation tests, and
+architecture tests (including motion/perception/scene/manipulation-skill/
+symbolic-planning unit/isolation tests), `colcon build`, `colcon test`,
+`colcon test-result`, non-rendering integration tests (including motion ROS
+integration, scene ROS mock integration and symbolic-planning mock action
+tests), headless non-rendering simulation tests, and
 lightweight Mink/OMPL/py_trees/TOPPRA smoke tests. Remote CI status for the
 current commit is verified on `main` before reporting completion.
 
@@ -237,21 +253,22 @@ current commit is verified on `main` before reporting completion.
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 229 files `ruff format --check` clean) |
+| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 251 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **350 passed** (58 deselected, 48.55 s; includes simulation, motion, perception, scene, skill, independent physical evaluator, validation infrastructure and runtime-affinity/scheduling-ordering tests) |
-| `pytest -m architecture tests/architecture` | PASS | **34 passed** (12.87 s; simulation/motion/perception/scene plus manipulation-skill privileged-interface, actuator-ownership and fixture isolation checks) |
-| `pytest -m "sim and not render" tests` | PASS | **16 passed** (84.27 s; includes skill physical fixture and cylinder hold stability regression) |
-| `pytest -m render tests` | HISTORICAL PASS | **8 passed** clean in 47.29 s (local EGL); not rerun in the bounded runtime-qualification change set (rendering logic unchanged; live qualification rendered 106 frames with zero failures) |
-| `pytest -m "integration and not render and not models" tests` | PASS | **32 passed** together in 237.48 s (ROS/integration suite including scene, skill, monitor and motion action tests; earlier runs in this change set under multi-second host scheduling pauses preserved failures that passed individually before the final clean full-suite rerun) |
-| `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the bounded runtime-qualification change set (real inference exercised in live qualification) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 53.0 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills config/launch/RViz data and console scripts installed |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** |
-| Scene/perception/skill-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill ROS mock integration) |
+| `pytest -m unit tests` | PASS | **379 passed** (64 deselected, 61.25 s; includes simulation, motion, perception, scene, skill, symbolic-planning core/evaluator/config validation, independent physical evaluator, validation infrastructure and runtime-affinity/scheduling-ordering tests) |
+| `pytest -m architecture tests/architecture` | PASS | **38 passed** (12.23 s; simulation/motion/perception/scene/manipulation-skill plus symbolic-planning privileged-interface, ROS-independence, execution-client and shell isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **16 passed** (71.43 s; includes skill physical fixture and cylinder hold stability regression) |
+| `pytest -m render tests` | HISTORICAL PASS | **8 passed** clean in 47.29 s (local EGL); not rerun in the symbolic-planning change set (rendering logic unchanged) |
+| `pytest -m "integration and not render and not models" tests` | PASS | **39 passed** together in 322.10 s (ROS/integration suite including scene, skill, monitor, motion and symbolic-planning mock action tests; historical host-pause failures from earlier components remain preserved in prior completion evidence) |
+| `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the symbolic-planning change set (planning real-model validation is exercised separately by `planning_validation.py` and `planning_ros_validation.py`) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 57.4 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills/planning config/launch/RViz data and console scripts installed |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 40.9 s) |
+| Scene/perception/skill/planning-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill/planning ROS mock integration, planning core/evaluator/boundary tests) |
 | Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
 | Controller-compatible grasp regression | PASS | Representative ROS episodes after controller change: cube seed 1021 lift `0.1503 m`, cylinder seed 1041 lift `0.1475 m`, both `SUCCESS` under `artifacts/simulation/grasp_validation/controller_compat/` |
 | `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
 | Environment audit | PASS | WSL2 Ubuntu 24.04.4, Python 3.12.3, ROS Jazzy, NumPy 1.26.4, EGL headless rendering, CPU thermal telemetry unavailable |
+| Local symbolic-planning validation (calibration + frozen 46-case/20-family comparison + real-model ROS) | PASS | calibration 8/8 both models; frozen manifest `cabcfefe…`: selected `qwen2.5:1.5b-instruct` 43/46 (93.5%), comparison `qwen3:1.7b` 46/46 (100.0%); real-model ROS validation 10/10 checks passed |
 
 Do not sum overlapping selections (architecture tests are also part of `unit`;
 `render` tests are also part of `sim` and `integration`) to produce a larger
@@ -268,10 +285,9 @@ continuing; the monitor-injection test stabilizes a synthetic stream that can
 be delayed past startup grace and still asserts its 1.5 s estop latency; and
 skill-server tests keep their motion-result assertions (a host-pause stale
 safety-stream cancellation passed on individual rerun and in the final full
-suite). The final full integration rerun passed all 32 tests together
-(237.48 s), with isolated reruns passing after each fix; all earlier failure
-logs and preserved attempt/recovery evidence remain recorded in the completion
-report and local artifacts.
+suite). The current change-set integration rerun passed all 39 tests together
+(322.10 s); earlier component failure logs and preserved attempt/recovery
+evidence remain recorded in prior completion reports and local artifacts.
 
 ## 5. Simulation, calibration, and validation results
 
@@ -780,6 +796,56 @@ rejected by boundary-only sampling. Final successful cases and preserved
 attempts all used the frozen manifest above (`manifest_hash` matches on every
 case JSON).
 
+### Local symbolic-planning validation
+
+`embodied_task_planning` was validated with a separate 8-case calibration split
+for prompt/schema and repair-policy tuning before freezing the final manifest.
+The frozen manifest (`planning_manifest.json`, content hash
+`cabcfefe5a89f52b082d2a7e6ab842b81850516da5f17ba67d015afedca9fb39`,
+config/catalog/scene hashes verified) contains 46 instruction-scene pairs across
+20 instruction families: 26 explicit synthetic fixtures and 20 recorded-
+observation scene graphs; 28 expect executable `PLAN` outcomes and 18 expect
+deterministic `INFEASIBLE` (8), `NEEDS_CLARIFICATION` (6), or
+`PERCEPTION_NEEDED` (4) outcomes. Deterministic grounding/guard checks match
+all 46 expected statuses before model generation; the 28 `PLAN` cases are the
+only cases that invoke the local model. Independent evaluator
+`embodied_eval.planning_metrics` re-simulates plan effects against expected
+goals/constraints/targets/protected objects and checks safety/non-catalog/
+unknown-ID/raw-pose content; it never imports the planner.
+
+| Model | Outcomes correct | Feasible plans | First-attempt semantic valid | Post-repair semantic valid | Wall mean / median / p95 / max (s) | Peak Ollama RSS (MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen2.5:1.5b-instruct` | 43/46 (93.5%) | 25/28 (89.3%) | 28.6% | 89.3% | 31.3 / 29.5 / 86.7 / 141.8 | 2537 |
+| `qwen3:1.7b` | 46/46 (100.0%) | 28/28 (100.0%) | 64.3% | 100.0% | 37.5 / 36.2 / 125.4 / 128.1 | 6138 |
+
+Independent invalid-plan acceptance count: selected 0, comparison 0; security guard cases (0 non-catalog, 0 unsafe content for selected).
+
+The calibration split (8 cases: 6 model-planned feasible cases plus 1
+clarification and 1 infeasible guard; 8 families) was used for tuning before
+final freezing. Both selected and comparison models passed 8/8 calibration
+outcomes after bounded repair; calibration evidence/latencies are preserved
+under `artifacts/task_planning/runs/<model>/calibration/`. A larger `qwen3:4b`
+calibration was attempted and abandoned as unsuitable: its completed cases took
+168.3 s (success, 0 repairs) and 448.2 s (failed after 2 repairs) with peak
+Ollama RSS ~3174 MiB and min available RAM ~3730 MiB on the 9.7 GiB CPU-only
+host, exceeding practical latency/resource budgets; its partial calibration
+evidence is preserved under `artifacts/task_planning/runs/qwen3_4b/` and it was
+not evaluated on the final frozen set.
+
+Final frozen-set per-model details (same manifest, two compact local CPU models):
+
+- **qwen2.5:1.5b-instruct:** **43/46 outcomes correct (93.5%)**; feasible executable plans 25/28 (89.3%); first-attempt semantic valid 28.6% of 28 model-planned cases; semantic valid after <=2 repairs 89.3%; repair frequency 71.4%; successful repair rate 85.0%; invalid plans accepted 0; non-catalog/unsafe cases 0/0; clarification 6/6; impossible rejection 8/8; perception-needed 4/4.
+  Wall latency across all cases mean 31.3 s, median 29.5 s, p95 86.7 s, max 141.8 s; peak Ollama RSS 2537 MiB; min system available 5148 MiB; peak load1 7.88; model-load max 3.6 s; token totals prompt 98319, output 14483.
+
+- **qwen3:1.7b:** **46/46 outcomes correct (100.0%)**; feasible executable plans 28/28 (100.0%); first-attempt semantic valid 64.3% of 28 model-planned cases; semantic valid after <=2 repairs 100.0%; repair frequency 35.7%; successful repair rate 100.0%; invalid plans accepted 0; non-catalog/unsafe cases 0/0; clarification 6/6; impossible rejection 8/8; perception-needed 4/4.
+  Wall latency across all cases mean 37.5 s, median 36.2 s, p95 125.4 s, max 128.1 s; peak Ollama RSS 6138 MiB; min system available 2038 MiB; peak load1 8.15; model-load max 28.7 s; token totals prompt 79842, output 11521.
+
+Per-family selected-model outcome-correct rates: adversarial input 1/1, ambiguous reference 3/3, arrange order 2/2, constraint protection 2/2, contradictory constraints 2/2, holding precondition 1/1, impossible geometry 3/3, missing object 2/2, multi object move 1/3, obstruction removal 1/1, pick place container 4/5, place region 2/2, preserve relation 1/1, push region 3/3, quantifier selection 3/3, relative placement 3/3, stack order 2/2, uncertain observation 2/2, underspecified destination 3/3, unsupported or unsafe 2/2.
+
+Real-model ROS validation (`task_planner_node`, `qwen2.5:1.5b-instruct`, digest verified, isolated ROS domain 93): **PASS** — `busy_and_scene_change_late_response`=pass, `missing_model`=pass, `model_preflight`=pass, `real_model_cancellation`=pass, `real_model_timeout_late_response`=pass, `real_schema_constrained_plan`=pass, `runtime_interface_boundary_audit`=pass, `stale_scene_precheck`=pass, `unavailable_server`=pass, `unsafe_instruction_boundary`=pass; real plan wall 94.7 s, timeout wall 1.6 s, cancel ack/result 0.07/0.10 s. Checks cover schema-constrained real generation/feedback/result fields, busy rejection, real `SCENE_CHANGED` late-result rejection, pre-generation stale version/freshness `STALE_SCENE`, request timeout and real cancellation with late-response discarding and immediate node responsiveness, deterministic unsafe/ambiguity guards, `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, and runtime graph absence of execution/privileged interfaces.
+
+Preserved attempts/failures: an initial frozen-run attempt after manifest freeze was stopped after exposing a constraint-field ordering ambiguity for recorded `scene_obj_*` IDs in the compact prompt; its three completed case records/log are preserved under `artifacts/task_planning/runs/qwen2.5_1.5b-instruct/final_attempt1/` and superseded case files are archived in the final `attempts/` directory. Generic constraint/goal field semantics were clarified in the prompt/repair feedback, and the full final run was rerun (all raw outputs/attempts preserved). Final failed cases remain recorded: selected F01_pick_place_container_seed_1011, F09_multi_red_designated_seed_1013, F10_multi_red_designated_seed_1018 and comparison none (see summaries/per-case records). `qwen3:4b` calibration evidence is preserved under `artifacts/task_planning/runs/qwen3_4b/calibration/`.
+
 ## 6. Known test limitations
 
 - Rendering/calibration and ROS RGB-D rendering integration tests require
@@ -853,6 +919,21 @@ case JSON).
   reset before motion. Offline artifact replay is non-authoritative for live
   planning. Scene validation uses development seeds only; held-out benchmark
   seeds remain untouched.
+- Local symbolic-planning validation uses compact CPU-only models, strict
+  schema-constrained structured output, and bounded repairs; generation latency
+  is tens of seconds per call and depends on host CPU contention/model load.
+  Deterministic instruction parsing covers supported symbolic patterns and
+  rejects unsupported/unsafe requests rather than doing free-form parsing. The
+  frozen development set has 46 cases/20 families (28 model-planned + 18
+  deterministic-guard outcomes) with two compact models and separate
+  calibration tuning; it uses synthetic/recorded scene graphs, not a live
+  perception→planning loop, and preserved earlier failed/partial attempts
+  (including the initial frozen-run attempt after exposing a constraint-field
+  ambiguity in the compact prompt and abandoned `qwen3:4b` calibration). Held-
+  out seeds remain untouched; no full-system benchmark claim is made. Planning
+  outputs symbolic JSON only, does not execute skills/motion, and cancellation
+  aborts the client socket while Ollama may still finish aborted CPU generation
+  internally. Real-model ROS validation is a local bounded script, not CI.
 - Optional GPU checks were not run: CUDA PyTorch is not installed; CPU-only
   profile validated. Interactive viewer failure is environment-specific (WSLg).
 - Real model tests require downloaded weights (gitignored) and were run

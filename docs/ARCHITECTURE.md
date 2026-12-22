@@ -4,10 +4,11 @@ This document defines the architecture baseline, its non-negotiable constraints,
 the implemented simulation/ROS 2 integration, the implemented event-driven
 open-vocabulary perception subsystem, the implemented RGB-D 3D scene-
 understanding and spatial-reasoning subsystem, the implemented kinematics/
-collision-aware motion-planning and safety-supervision subsystem, and the
-implemented autonomous geometric manipulation-skill subsystem. The broader
-autonomous stack (local LLM planning, behavior-tree executive, full benchmark
-runner) is planned and not yet implemented.
+collision-aware motion-planning and safety-supervision subsystem, the
+implemented autonomous geometric manipulation-skill subsystem, and the
+implemented local LLM symbolic-planning and deterministic-validation subsystem.
+The remaining autonomy layers (behavior-tree executive and full-system
+benchmark runner) are planned and not yet implemented.
 
 ## 1. System context
 
@@ -16,7 +17,7 @@ foundation models, MuJoCo simulation, ROS 2 Jazzy, and a Franka Panda arm:
 
 ```mermaid
 flowchart TB
-    U[Natural-language instruction] --> P[Local LLM symbolic planner\nQwen3 via Ollama]
+    U[Natural-language instruction] --> P[Local LLM symbolic planner\ncompact model via local Ollama]
     P --> V[Deterministic schema + semantic validator]
     V --> BT[Behavior-tree executive]
     BT --> SK[Reusable manipulation skills]
@@ -34,18 +35,21 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (perception, scene, skills, and motion implemented; remaining autonomy planned)
+## 2. End-to-end pipeline (perception, scene, planning, skills, and motion implemented; remaining autonomy planned)
 
-The target autonomy pipeline is shown below; LLM planning, executive, and full
-benchmark runner remain planned. Perception (pinned Grounding DINO Tiny +
+The target autonomy pipeline is shown below; the behavior-tree executive and
+full benchmark runner remain planned. Perception (pinned Grounding DINO Tiny +
 SAM 2.1 Hiera Tiny in an isolated worker process), RGB-D scene understanding
 (metric reconstruction, localization/geometry, tracking, spatial relations,
 validated scene graph, depth-derived unknown obstacles, and collision-payload
-conversion), geometric manipulation skills (grasp synthesis and parameterized
-reach/grasp/pick/place/push/stack/release/retreat/home/perception-pose skills),
-and the motion-planning/runtime portion (Mink IK, isolated planning scene,
-OMPL, TOPPRA, trajectory validation/execution, and safety monitor) are
-implemented and available as ROS-independent libraries and ROS nodes/services:
+conversion), local symbolic planning (deterministic grounding, schema-
+constrained compact local LLM generation, deterministic symbolic validation
+and bounded repair), geometric manipulation skills (grasp synthesis and
+parameterized reach/grasp/pick/place/push/stack/release/retreat/home/
+perception-pose skills), and the motion-planning/runtime portion (Mink IK,
+isolated planning scene, OMPL, TOPPRA, trajectory validation/execution, and
+safety monitor) are implemented and available as ROS-independent libraries and
+ROS nodes/actions:
 
 ```text
 Natural-language instruction
@@ -56,8 +60,8 @@ Natural-language instruction
   -> Open3D metric reconstruction
   -> localization and tracking
   -> structured spatial scene graph
-  -> local LLM symbolic planning (planned)
-  -> deterministic validation (planned)
+  -> local LLM symbolic planning (implemented, /planner/plan_task)
+  -> deterministic grounding and validation (implemented)
   -> behavior-tree execution (planned)
   -> /skills/execute geometric manipulation skill (implemented)
   -> geometric grasp synthesis
@@ -98,6 +102,9 @@ flowchart TB
     SKILL -->|/motion/* services, FollowJointTrajectory, GripperCommand| MOTION
     SKILL -->|/joint_states, /safety/status| ALL
     SKILL -->|/skills/execute| CLIENT
+    PLAN[task_planner_node\nimplemented] -->|local Ollama localhost| OLLAMA[Ollama server]
+    PLAN -->|/scene/graph subscription, /scene/get_graph| SCENE
+    CLIENT -->|/planner/plan_task| PLAN
     MON -->|/safety/trigger_estop| SIM
     MON -.->|/safety/monitor_status, diagnostics| ALL
     EVAL[planned eval_node\neval_mode only] -.->|/sim_eval/get_ground_truth| SIM
@@ -114,7 +121,7 @@ Node implementation status:
 | `perception_node` | **Implemented and verified** (`embodied_perception`); event-driven action, isolated inference worker process |
 | `scene_node` | **Implemented and verified** (`embodied_scene`); event-driven `/scene/update`, graph markers/query, freshness/reset checks, collision payload |
 | `skill_server_node` | **Implemented and verified** (`embodied_skills`); thin `/skills/execute` action over ROS-independent skill cores |
-| `task_planner_node` | Planned (`embodied_task_planning` scaffold) |
+| `task_planner_node` | **Implemented and verified** (`embodied_task_planning`); thin `PlanTask` action over ROS-independent deterministic grounding/validation/bounded-repair core and local Ollama loopback client |
 | `executive_node` | Planned (`embodied_executive` scaffold) |
 | `eval_node` | Planned; `embodied_eval` trace/hashing/client utilities implemented |
 
@@ -226,6 +233,43 @@ holding-state bookkeeping.
 | `scene_state.py` | Skill scene session: freshness/version/reset checks, freshness-bounded targeted/inventory refresh, relocation hints and identity-preserving merge, support-plane-aware spatial conversion, unexpected-motion rejection, carried-over uncertainty padding |
 | `skills_motion.py` / `skills_grasp.py` / `skills_place.py` | Parameterized `reach`, `move_to_perception_pose`, `move_home`, `grasp`, `pick`, `place`, `stack`, `release`, `retreat`, and `push` behaviors with pre/post verification, stale-scene rejection, structured effects, and safe failure outcomes |
 | `skill_node.py` / `trace.py` | Thin ROS 2 `/skills/execute` action server with typed payload validation, single-active-skill concurrency, busy/cancel/timeout/e-stop handling, shared state subscriptions, JSONL trace writer; no privileged interfaces |
+
+### `embodied_task_planning` subsystem
+
+`embodied_task_planning` is a ROS-independent instruction-grounding,
+schema-constrained local-LLM planning, deterministic validation, and bounded-
+repair library behind a thin `/planner/plan_task` action node. It consumes
+scene graphs and legitimate conversation/request state only; it never imports
+`embodied_sim.privileged` or `embodied_eval`, never references `/sim_eval` or
+`/eval/` interfaces, and never calls skills, motion, or actuator interfaces.
+Its output is symbolic JSON over the generated skill catalog; the local LLM
+never emits executable code, shell commands, actuator commands, joint
+trajectories, or raw poses/waypoints.
+
+| Module | Responsibility |
+| --- | --- |
+| `configuration.py` | Loads/validates `config/planning.yaml` (local loopback endpoint, selected model tag/digest, generation limits, prompt/catalog hashes, node action/scene topic/timeouts), canonical config hash, default project-root discovery |
+| `catalog.py` | Loads and verifies the deterministic generated skill catalog (`config/skill_catalog.yaml`), exposes compact catalog summaries, validates strict planner-exposed parameter subsets, computes content hashes |
+| `schemas.py` | Strict Pydantic v2 schemas with `extra="forbid"`: plan statuses, discriminated-union destinations (`container`, `marked_region`, `support_object`, `relative_object`; raw `table_pose` intentionally excluded from LLM schema), discriminated-union constraints, strict skill-specific step parameters, goal/task/validation/generation/trace models; JSON-schema postprocessing restricts per-request skills/destinations and requires exact fields |
+| `resolver.py` / `instruction.py` | Deterministic instruction analysis, category/color/size/spatial reference parsing and resolution over scene graphs, quantifier and exception handling, obstruction/protected handling, stack/arrange ordering, goal and constraint derivation, deterministic ambiguity/missing/uncertain/infeasible/unsafe guards, compact grounded context and bounded scene LLM view |
+| `symbolic_state.py` / `validator.py` | Independent symbolic state and plan simulator (empty-gripper/holding preconditions, pick/place/stack/push/release effects, container/marked-region/support/relative placement geometry and reach constraints, protected-object and goal/constraint checks, capacity/overlap checks); coarse feasibility guard and deterministic post-generation validation |
+| `llm_client.py` | Local loopback Ollama client with model/digest verification, schema-constrained `/api/chat` structured output (`format`, `think=false`, deterministic options), bounded retries/timeouts, cancellable socket-abort request worker that discards late responses, model unload; rejects non-loopback endpoints |
+| `prompts.py` | Versioned deterministic system/user prompts embedding catalog summary/rules and bounded scene/grounding context, untrusted-text sanitization, compact exact-grounded repair feedback, extraction prompts |
+| `planner.py` | `PlanningService`: authoritative deterministic short-circuit guards, model-identity check, strict response parsing, symbolic validation, bounded repair (`max_repair_attempts <= 2`), trace/attempt/raw-output recording, structured failures, extraction mode |
+| `planner_node.py` | Thin ROS 2 `PlanTask` action server with worker-thread inference, progress feedback, `/scene/graph` subscription + `GetSceneGraph` fetch, staleness/version/reset checks, single-active-request `BUSY`, cancellation/deadline handling, scene-change late-result rejection, non-executable output construction |
+
+Planning request safety is layered: deterministic instruction/scene guards
+resolve ambiguity, missing information, contradictory constraints, unsafe
+instructions, holding preconditions, and coarse geometric infeasibility before
+any LLM call; the LLM is asked only for grounded, coarsely feasible plans.
+Generated output is constrained by a request-specific strict JSON schema
+(allowed skills, catalog skill parameters, destination shapes, no raw poses or
+code paths), then parsed with strict Pydantic schemas and validated by the
+symbolic simulator and goal/constraint checker. Invalid plans never become
+executable; failures preserve raw attempts and structured errors. Bounded
+repair uses compact deterministically derived corrective requirements and is
+limited to two repair attempts. Trace files and evaluation case records are
+written atomically under gitignored artifact directories.
 
 ### `embodied_motion` subsystem
 
@@ -469,10 +513,10 @@ ordinary `NOMINAL` messages or older diagnostics.
 | `embodied_perception` | `ament_python` | Grounding DINO/SAM 2.1 integration, isolated inference worker, observation buffer, query/postprocessing/color/region logic, detection/segmentation outputs, ROS perception node | **Implemented & verified** |
 | `embodied_scene` | `ament_python` | Calibrated RGB-D reconstruction, 3D localization/geometry, semantic consistency, depth-derived unknown obstacles, tracking, deterministic spatial relations, validated scene graphs, markers, collision conversion, ROS scene node | **Implemented & verified** |
 | `embodied_skills` | `ament_python` | Deterministic grasp synthesis, holding/placement logic, reusable geometric manipulation skills, thin `/skills/execute` action server | **Implemented & verified** |
-| `embodied_task_planning` | `ament_python` | Local LLM client, structured schemas, referring-expression handling, deterministic validation, plan repair | Scaffold |
+| `embodied_task_planning` | `ament_python` | Deterministic instruction grounding/ambiguity guards, strict symbolic schemas, local Ollama schema-constrained client, symbolic validation, bounded repair, `PlanTask` ROS action node | **Implemented & verified** |
 | `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`, `skills.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
-| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, future full runner | **Utilities + perception/scene metrics implemented** |
+| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`, `skills.launch.py`, `planning.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
+| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, independent planning outcome/symbolic metrics, future full runner | **Utilities + perception/scene/planning metrics implemented** |
 
 ## 5. Architectural decisions
 
@@ -569,7 +613,16 @@ ordinary `NOMINAL` messages or older diagnostics.
 
 - **Decision:** Detect ambiguous referring expressions deterministically and
   request clarification or safely reject; do not trust the LLM alone.
-- **Status:** Planned for the local LLM planning integration.
+- **Status:** Implemented in `embodied_task_planning`: deterministic
+  resolution/guard logic decides multiple matches, missing or uncertain
+  observations, underspecified destinations, contradictory constraints,
+  unsupported/unsafe requests, holding preconditions, and coarse geometric
+  infeasibility before any LLM call. These guards are authoritative; the LLM is
+  only invoked for grounded, coarsely feasible `PLAN` requests and its output
+  is validated deterministically before acceptance. Ambiguity and rejection
+  outcomes contain no executable steps; frozen validation includes dedicated
+  ambiguity/missing/uncertain/contradictory/infeasible/unsafe cases and
+  independent evaluation checks them.
 
 ### D7 — Privileged-state isolation
 
@@ -641,7 +694,12 @@ ordinary `NOMINAL` messages or older diagnostics.
   worker process with bounded single-request queueing, cancellation/timeout
   termination, and worker restart; concurrent safety validation showed
   responsive clock/joint callbacks and motion/cancel/e-stop during real CPU
-  inference. LLM worker isolation remains planned. Software rendering in the
+  inference. The local symbolic planner runs in its own `task_planner_node`
+  process, performs inference in a worker thread outside ROS action callbacks,
+  uses single-active-request scheduling (`BUSY`), and aborts the in-flight
+  local HTTP socket on cancellation/deadline while discarding late responses;
+  it has no motion/actuator/safety clients, so inference cannot block physics,
+  control, safety, or e-stop in other nodes. Software rendering in the
   dedicated worker can increase CPU usage and occasional control jitter
   (measured mean <0.5 ms, max <5 ms at 1–2 Hz), while safety response remained
   ~13–20 ms in measured tests.
@@ -711,13 +769,17 @@ ordinary `NOMINAL` messages or older diagnostics.
     after `rclpy.init`, cancels active goals, stops physics/rendering threads
     while the ROS context is valid, and then destroys the node/context so clean
     shutdown exits with code 0 and no invalid-context publish errors.
-11. **Local LLM / perception foundation:** Ollama 0.40.22 + `qwen3:1.7b` and
-    pinned Grounding DINO Tiny / SAM 2.1 Hiera Tiny CPU inference were validated
-    in the foundation. Perception runtime integration now uses the pinned
-    models locally in an isolated worker; the SAM 2.1 checkpoint's `sam2_video`
-    model-type warning is recorded and the verified single-image API is used.
-    Local LLM planning remains planned. `py_trees_ros` requires admin apt
-    install.
+11. **Local LLM / perception foundation:** Ollama 0.40.22 + compact Qwen
+    models and pinned Grounding DINO Tiny / SAM 2.1 Hiera Tiny CPU inference
+    were validated in the foundation. Perception runtime integration uses the
+    pinned models locally in an isolated worker; the SAM 2.1 checkpoint's
+    `sam2_video` model-type warning is recorded and the verified single-image
+    API is used. Local symbolic planning now uses local loopback Ollama
+    structured generation with digest verification, request-specific strict
+    JSON schemas and deterministic validation; the selected default model,
+    prompt/config/catalog hashes and model-comparison evidence are documented
+    in [TESTING.md](TESTING.md) and [BENCHMARKS.md](BENCHMARKS.md).
+    `py_trees_ros` requires admin apt install.
 12. **No MoveIt 2 / ros2_control:** deliberately excluded per D12.
 13. **Controller compatibility:** the existing simulation arm controller's
     historical smoothstep interpolation was extended with optional velocity-aware cubic
@@ -751,6 +813,19 @@ ordinary `NOMINAL` messages or older diagnostics.
     monitor calls the authoritative simulator e-stop service and the actual
     trajectory terminates. This is simulation safety infrastructure, not
     hardware-certified safety.
+19. **Local symbolic-planning generation:** Ollama structured output with a
+    strict JSON schema works reliably for compact CPU models only with compact
+    prompts, request-specific skill/destination filtering, and no raw
+    pose/table-coordinate union branches; `think=false` is used for Qwen3.
+    Deterministic grounding/guards decide ambiguity/infeasibility/unsafety
+    before generation. Small CPU models can require bounded repair, so repair
+    feedback includes compact exact-grounded requirements and schema-valid
+    step patterns while preserving all attempts. Full frozen-set results,
+    model comparison, latency/RSS measurements and limitations are recorded in
+    [TESTING.md](TESTING.md) and [BENCHMARKS.md](BENCHMARKS.md). Cancellation
+    aborts the client request socket and discards late output; Ollama may still
+    finish aborted CPU generation internally. This subsystem is simulation-only
+    symbolic planning; it does not execute plans or establish hardware safety.
 
 ## 7. Safety architecture
 
@@ -800,15 +875,17 @@ ordinary `NOMINAL` messages or older diagnostics.
 Recovery remains planned for the executive integration: behavior-tree
 conditions detect failures, targeted re-perception refreshes scene state,
 motion replanning and alternative grasps run within retry budgets, and
-high-level replanning can request plan repair; all paths support cancellation
-and safe termination. The simulation action servers already support timeout,
-cancellation, and e-stop for skill/executive use.
+high-level replanning can request plan repair through the implemented
+`PlanTask` `REPAIR` mode and its deterministic validation; all paths support
+cancellation and safe termination. The simulation/planner action servers
+already support timeout, cancellation, busy rejection, and e-stop handling for
+future executive use; no executive node exists yet.
 
 ## 9. Verified vs planned summary
 
 | Area | Proposed | Implemented & verified |
 | --- | --- | --- |
-| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_bringup` / `embodied_eval` functional |
+| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_skills` / `embodied_task_planning` / `embodied_bringup` / `embodied_eval` functional |
 | Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, RGB-D, actions/services |
 | Cameras | Calibrated RGB-D | 640×480 calibrated EGL rendering, `rgb8`/`32FC1` ROS topics, ≤1.504 mm back-projection error |
 | Control | Joint trajectory + gripper actions | Feedback Hermite/smoothstep arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop, validation/execution client |
@@ -816,10 +893,11 @@ cancellation, and e-stop for skill/executive use.
 | Safety | Contact monitoring + independent monitor | Contact classes, degraded faults, latched e-stop, explicit reset; separate monitor limits/faults/workspace/stale-state policies with actual e-stop integration |
 | ROS motion interfaces | Services + bringup | `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene`, `motion.launch.py` with `eval_mode=false` default |
 | Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
-| Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client implemented; full evaluator/benchmark runner planned |
+| Evaluation | Traces/hashes + future runner | Hashing, JSONL trace recorder, evaluator client, perception/scene/planning metrics implemented; full evaluator/benchmark runner planned |
 | Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
 | Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
 | Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); bounded live runtime qualification 1/1 episode `SUCCESS` with all evaluator-only physical checks true; frozen 80-episode full-family cohort not executed; full-system benchmarks NOT RUN |
-| LLM / executive | Local symbolic planning and behavior-tree execution/recovery | Planned; task planner and executive not implemented |
+| Local symbolic planning | Deterministic grounding/ambiguity guards, local schema-constrained LLM planning, symbolic validation, bounded repair, `/planner/plan_task` | Implemented and validated: frozen 46-case/20-family development evaluation comparing two compact CPU models with independent evaluator metrics, calibration/tuning evidence, preserved failures/raw outputs, and real-model ROS action validation (success, busy, stale/scene-change rejection, cancellation, timeout, unavailable server/model, boundary audit); no plan execution in this subsystem; see README/TESTING/BENCHMARKS |
+| Executive | Behavior-tree execution and autonomous recovery | Planned; `embodied_executive` scaffold only |
 | Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

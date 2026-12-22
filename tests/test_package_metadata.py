@@ -79,6 +79,8 @@ def test_expected_console_entry_points_are_defined():
     assert "scene_node = embodied_scene.scene_node:main" in scene_setup
     skills_setup = (SRC / "embodied_skills" / "setup.py").read_text(encoding="utf-8")
     assert "skill_server_node = embodied_skills.skill_node:main" in skills_setup
+    planning_setup = (SRC / "embodied_task_planning" / "setup.py").read_text(encoding="utf-8")
+    assert "task_planner_node = embodied_task_planning.planner_node:main" in planning_setup
     implemented = (
         "embodied_bringup",
         "embodied_sim",
@@ -86,6 +88,7 @@ def test_expected_console_entry_points_are_defined():
         "embodied_perception",
         "embodied_scene",
         "embodied_skills",
+        "embodied_task_planning",
     )
     for package in PYTHON_PACKAGES:
         if package in implemented:

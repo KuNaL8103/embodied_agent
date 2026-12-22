@@ -126,8 +126,10 @@ dependency validation** from **potential issues** for future work.
   unloaded after test (`keep_alive=0`), server stopped. A standalone auto-start
   rerun (server spawned/terminated by the smoke script, concurrent CPU tests)
   took 162.08 s wall with load 133.30 s and eval 13.23 s (2.116 tok/s), still
-  CPU-only (`size_vram=0`). Qwen3-4B final choice and latency/memory tuning are
-  deferred to local LLM planning integration.
+  CPU-only (`size_vram=0`). Local symbolic planning subsequently selected the
+  compact `qwen2.5:1.5b-instruct` after frozen-set comparison with `qwen3:1.7b`;
+  a `qwen3:4b` calibration was abandoned as unsuitable due to CPU latency and
+  memory pressure (see Section 45 and [TESTING.md](TESTING.md)).
 
 ### 13. Model download bandwidth / large HF duplicates
 
@@ -540,8 +542,9 @@ dependency validation** from **potential issues** for future work.
   Python 3.12. If a future environment lacks it, evaluate `pyompl` wheel or a
   narrow C++ planning component before any fallback RRT-Connect implementation.
 - **Local LLM connectivity:** Ollama must listen on loopback; use explicit
-  timeouts, `think:false` for structured tasks, and unload models after use.
-  Keep `CUDA_VISIBLE_DEVICES=""`/`num_gpu:0` for CPU-only runs.
+  timeouts, `think:false` for structured tasks, verify the selected model tag
+  and digest against `config/planning.yaml`, and unload models after use. Keep
+  `CUDA_VISIBLE_DEVICES=""`/`num_gpu:0` for CPU-only runs.
 - **Model memory usage:** the perception worker keeps Grounding DINO + SAM 2.1
   resident and measured ~2.0 GiB RSS; total validation process trees peaked
   ~3.3 GiB with simulator/monitor/motion and worker restarts. Do not run
@@ -559,3 +562,112 @@ dependency validation** from **potential issues** for future work.
   installed and verified.
 - **Docker:** Windows Docker Desktop CLI was on PATH but not validated for Linux
   containers; CI uses official `ros:jazzy-ros-base` container instead.
+
+## F. Local symbolic-planning issues and resolutions
+
+### 41. Planner reports `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, or `MODEL_DIGEST_MISMATCH`
+
+- **Symptom:** `PlanTask` returns `success=false` with one of those error codes
+  and no `plan_json`.
+- **Root cause:** local Ollama is not running or not reachable on the configured
+  loopback endpoint, the selected model tag is not installed under the server's
+  `OLLAMA_MODELS` directory, or the installed model digest differs from
+  `task_planning.llm.expected_digest` in `config/planning.yaml`. The planner
+  deliberately rejects non-loopback endpoints and mismatched weights; there is
+  no cloud fallback.
+- **Resolution:** start the local server with `OLLAMA_MODELS="$PWD/models/ollama"`
+  and verify `OLLAMA_HOST=127.0.0.1:11434 "$HOME/.local/bin/ollama" list`; pull
+  the selected model or update the expected digest only from verified local
+  evidence. Confirm localhost networking and that the node received the intended
+  `model`/`expected_digest` parameters. Never silently bypass digest or
+  loopback checks.
+
+### 42. Model output fails schema/semantic validation or exhausts repair attempts
+
+- **Symptom:** `PLANNING_FAILED` with `MODEL_PLANNING_FAILED`, or repair attempts
+  recorded in the trace; raw model output may contain wrong step order,
+  self-supporting stacks, omitted constraints, extra fields, or truncated JSON.
+- **Root cause:** compact CPU models can drift from nested symbolic constraints
+  or repeat degenerate outputs; unbounded JSON-schema unions expose raw pose or
+  wrong destination shapes; deterministic grounding errors (for example
+  mismatched destination field names or missing empty arrays) confuse the model.
+  The node only accepts plans that pass strict Pydantic schema checks and
+  deterministic symbolic simulation/goal/constraint validation; invalid output
+  is never exposed as an executable plan.
+- **Resolution:** inspect the preserved trace/case attempts for the exact
+  validation error; verify `config/planning.yaml` prompt version and hashes,
+  schema-constrained `think:false`, compact prompt/scene bounds, and exact
+  grounded requirements. Repair uses compact schema-valid step patterns and
+  exact copy requirements, limited to `max_repair_attempts <= 2`; a failed case
+  remains a recorded failure rather than being silently replaced by
+  deterministic steps. Keep prompts/schema/destination field shapes consistent
+  when changing models; calibrate on the separate calibration split before
+  freezing a new final manifest.
+
+### 43. `STALE_SCENE`, `SCENE_NOT_USABLE`, `SCENE_REFERENCE_MISMATCH`, or `SCENE_CHANGED`
+
+- **Symptom:** planning fails before generation (`STALE_SCENE`,
+  `SCENE_NOT_USABLE` validation error, scene-reference mismatch) or after a late
+  result (`SCENE_CHANGED`) even though the model produced output.
+- **Root cause:** the supplied `scene_graph_json` is older than the latest
+  `/scene/graph` publication, differs in scene identity/reset generation, has
+  non-planning-usable freshness, or the published scene changed while a
+  single-active inference request was running. `task_planner_node` records the
+  latest scene snapshot at request start and rejects any late plan when the
+  scene identity/version/generation/freshness changed during inference.
+- **Resolution:** request planning with a fresh planning-usable scene from
+  `scene_node` (`scene_reference:="latest"` or an explicit `/scene/get_graph`
+  result), pass matching expected version/reset fields when required, and
+  re-observe/replan if the scene changes. Do not disable freshness or
+  reset-generation checks to hide a race.
+
+### 44. `BUSY`, cancellation, timeout, and residual Ollama CPU generation
+
+- **Symptom:** a second concurrent goal returns `BUSY`; a cancelled or expired
+  goal returns `CANCELLED` or `REQUEST_TIMEOUT`; Ollama may continue using CPU
+  briefly after cancellation.
+- **Root cause:** one active request is enforced per planner node. Cancellation
+  and deadlines abort the in-flight local HTTP request socket and discard any
+  late response, but Ollama may finish the aborted CPU generation internally
+  because HTTP client abort does not retroactively stop all server-side compute.
+  The node releases its lock immediately and stays responsive.
+- **Resolution:** wait for the active goal/result or send a cancel request and
+  inspect the `CANCELLED`/`REQUEST_TIMEOUT` result without expecting the late
+  model output to be accepted; avoid issuing another model-heavy request until
+  the local server is idle, or let deterministic guarded requests run since
+  they do not call the model. Use bounded request/node timeouts, keep one
+  compact model resident at a time, and unload with `keep_alive:0` when done.
+
+### 45. High CPU latency, memory pressure, or unsuitable `qwen3:4b` calibration
+
+- **Symptom:** planning calls take tens of seconds to minutes on CPU, host load
+  rises, or a larger compact model (`qwen3:4b`) exceeds practical latency
+  budgets and causes memory pressure.
+- **Root cause:** local CPU-only generation scales with model size and output
+  length; the 4B calibration showed much higher per-call latency and RSS than
+  the 1.5B/2B candidates, with failures under the bounded timeout. The selected
+  default `qwen2.5:1.5b-instruct` is compact and was evaluated on the same
+  frozen set as `qwen3:1.7b`; deterministic guards handle ambiguity and
+  infeasible cases without any model call.
+- **Resolution:** run one model at a time with `num_thread` matched to available
+  CPU, keep request/scene bounds compact, use keep-alive only during bounded
+  batches, unload after runs, and preserve timeouts/failures rather than
+  relaxing thresholds. Use the validation runner's resumable per-case records
+  and `--unload` support; do not run multiple model-heavy stacks concurrently on
+  a constrained host. See [TESTING.md](TESTING.md) and [BENCHMARKS.md](BENCHMARKS.md)
+  for measured latency/RSS and model-comparison results.
+
+### 46. Frozen planning manifest config hash mismatch
+
+- **Symptom:** `planning_validation.py verify-manifest` or a final run fails
+  with a configuration hash mismatch.
+- **Root cause:** `config/planning.yaml`, `skills.yaml`, `scene.yaml`,
+  `safety.yaml`, `skill_catalog.yaml`, scene files, or manifest contents changed
+  after the manifest was frozen; final records verify these hashes to prevent
+  post-hoc config drift.
+- **Resolution:** do not edit frozen configuration during final evaluation.
+  Make intentional pre-final config changes, run
+  `planning_validation.py write-manifest` to archive the prior manifest hash
+  and freeze the new one, then verify with `verify-manifest` before running
+  models. Preserve earlier manifest/run attempts under the gitignored artifacts
+  directory; never hand-edit the frozen manifest or case results.

@@ -1,14 +1,37 @@
-# Local LLM structured planning request (v0 provisional interface).
+# Local LLM structured symbolic planning request.
 string mode              # EXTRACT_QUERIES | PLAN | REPAIR
 string instruction
 string scene_graph_json
 string previous_plan_json
 string failure_context
+string holding_state_json  # optional skills holding-state JSON (explicit EMPTY if omitted)
+string scene_reference   # optional expected scene_id; "latest" or empty fetches /scene/get_graph
+string request_id
+uint64 expected_scene_version     # 0 = no explicit check; otherwise require exact match
+uint64 expected_reset_generation  # checked when require_reset_generation is true
+bool require_reset_generation
+bool allow_clarification_request
+float64 timeout_s        # 0 uses node/config default; bounded by node maximum
 ---
 bool success
 string mode
 string result_json       # Schema-validated JSON; never executable code or raw commands
 string error_message
+string outcome           # PLAN | NEEDS_CLARIFICATION | PERCEPTION_NEEDED | INFEASIBLE | PLANNING_FAILED
+string plan_json         # Validated plan JSON only when outcome == PLAN
+string queries_json      # Required targeted-perception queries JSON array
+string clarification_json
+string validation_report_json
+string error_code
+uint32 repair_count
+string model_id
+string timing_json
+string trace_id
+string request_id
 ---
 string phase
 float32 progress
+string instruction
+bool allow_clarification_request
+string request_id
+string status

@@ -29,6 +29,6 @@ llm:
   backend: ollama
   model_family: qwen3
   preferred_model_tag: qwen3:4b
-  smoke_model_tag: qwen3:1.7b  # compact verified smoke model; qwen3:4b preferred for local planning integration tuning
+  smoke_model_tag: qwen3:1.7b  # verified compact smoke model; task-planning model selection is in config/planning.yaml
   num_gpu: 0
   think: false

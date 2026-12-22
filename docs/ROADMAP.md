@@ -5,8 +5,10 @@ technical features. Planned capabilities are not yet implemented; validated
 motion-planning studies use controlled explicit fixtures or explicitly labeled
 recorded-observation scene graphs, manipulation-skill validation uses a
 disclosed controlled physical fixture plus a fresh live perception-driven ROS
-pilot, and live scene validation exercises development-seed
-perception-to-motion flows; none are full-system benchmark results.
+pilot, local symbolic-planning validation uses a frozen development-set
+component evaluation plus real-model ROS action checks, and live scene
+validation exercises development-seed perception-to-motion flows; none are
+full-system benchmark results.
 
 ## Status overview
 
@@ -19,7 +21,7 @@ perception-to-motion flows; none are full-system benchmark results.
 | Event-driven open-vocabulary perception | **Validated** |
 | RGB-D 3D scene understanding and spatial reasoning | **Validated** |
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
-| Local LLM symbolic planning and deterministic validation | Planned |
+| Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation; executive integration not yet implemented) |
 | Reactive behavior-tree executive and autonomous recovery | Planned |
 | Integrated evaluation and quantitative benchmarking | Planned |
 | Release hardening and final documentation | Planned |
@@ -290,12 +292,62 @@ and tests/build evidence were added; all full-system benchmark results remain
   and independent evaluator/runner are implemented but the full cohort has not
   been executed; full live family validation remains outstanding.
 
-## Planned capabilities
-
 ### Local LLM symbolic planning and deterministic validation
 
-- Local Ollama/Qwen3 structured planning with schema/semantic validation,
-  catalog-only skill requests, deterministic ambiguity handling, and plan repair.
+- `embodied_task_planning` implements a ROS-independent planning core and thin
+  `task_planner_node` exposing `/planner/plan_task` (`PlanTask`) in `PLAN`,
+  `REPAIR`, and `EXTRACT_QUERIES` modes.
+- Deterministic instruction analysis/reference resolution grounds supported
+  scene-graph referring expressions (category/color/size, spatial relations,
+  quantifiers/exceptions, protected objects, obstruction targets, containers,
+  marked regions, relative placement, support stacks, size-ordered stack/arrange
+  sequences, preservation constraints). Deterministic guards decide ambiguity/
+  clarification, targeted perception queries, missing/uncertain observations,
+  contradictory constraints, impossible geometry, unsafe/unsupported requests,
+  and holding preconditions before any LLM call; these outcomes are
+  authoritative and non-executable.
+- Strict Pydantic v2 schemas (`extra="forbid"`, discriminated unions) and
+  request-specific schema filtering restrict the local model to catalog skills,
+  strict symbolic parameters/destination kinds, exact scene IDs, and no raw
+  poses/coordinates/code/shell/joint commands (`reach` and `table_pose` are
+  excluded from the LLM schema). The local loopback Ollama client verifies the
+  model digest, uses schema-constrained JSON with `think:false`, bounded
+  retries/timeouts/context/output, cancellable socket-abort requests that
+  discard late output, and explicit model unload; remote endpoints are rejected.
+- Deterministic symbolic-state simulation and validation enforce gripper/
+  holding preconditions, placement/container/region/support/relative geometry,
+  stack ordering/overlap, protected objects, goals/constraints, and reach/
+  capacity limits. Invalid plans are rejected; up to two bounded repairs use
+  compact exact-grounded requirements and schema-valid step patterns while
+  preserving attempts/errors/traces. Independent evaluator metrics in
+  `embodied_eval.planning_metrics` score frozen cases without importing the
+  planner.
+- Frozen development evaluation (46 cases, 20 families: 28 feasible/PLAN and 18
+  deterministic clarification/perception/infeasibility/unsafe cases) compares
+  two compact CPU models on the same frozen manifest with separate calibration
+  tuning. Selected `qwen2.5:1.5b-instruct` achieved 43/46 (93.5%) frozen
+  outcomes and 25/28 feasible plans, versus comparison `qwen3:1.7b` at 46/46
+  (100.0%) and 28/28 feasible plans; `qwen3:1.7b` had higher mean latency
+  (37.5 s vs 31.3 s) and peak RSS (6138 MiB vs 2537 MiB), so the lower-resource
+  model remains the default while both comfortably exceed the 70% threshold.
+  Real-model ROS validation passed all 10 checks; failures/attempts and
+  independently validated deterministic guards (18 cases, no LLM call) are
+  preserved.
+- `task_planner_node` supports feedback phases, scene subscription/service
+  fetch, staleness/version/reset checks, `BUSY`, real cancellation, deadlines,
+  and `SCENE_CHANGED` rejection of late results when the scene changes during
+  inference. Real-model ROS validation verifies schema-constrained planning,
+  busy/stale/scene-change handling, cancellation/timeout late-response
+  discarding, unavailable server/model handling, deterministic safety guards,
+  and runtime interface boundaries (no skills/motion/actuator/privileged
+  interfaces).
+- Deterministic guarded outcomes do not require model inference; planning
+  outputs are symbolic and are not executed by the planner node. Full live
+  perception→planning→executive integration and full-family live manipulation
+  validation remain future work; all held-out benchmark profiles remain
+  **NOT RUN**.
+
+## Planned capabilities
 
 ### Reactive behavior-tree executive and autonomous recovery
 

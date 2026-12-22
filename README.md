@@ -16,28 +16,38 @@ Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.**
 [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 > **Project status:** validated simulation and ROS 2 integration, implemented
-> event-driven open-vocabulary visual perception, and an implemented kinematics,
-> collision-aware motion-planning, trajectory-control, and independent
-> safety-supervision subsystem. The repository implements a MuJoCo Franka Panda
-> tabletop simulation owned by `sim_node`, deterministic seeded scenario
-> generation, calibrated RGB-D camera publishing, TF2, feedback-based
-> joint-trajectory and gripper action servers, contact monitoring, safety
-> latching/reset, an isolated evaluation boundary, `embodied_perception`
-> (pinned local Grounding DINO Tiny + SAM 2.1 Hiera Tiny inference in a
-> dedicated worker process, `/perception/detect`, synchronized RGB-D
-> observation buffering, deterministic color classification, classical marked-
-> region detection, duplicate/ambiguity handling, RLE instance masks, and
-> on-demand debug images), `embodied_scene` (calibrated RGB-D reconstruction,
-> instance point clouds, table/support plane and object geometry estimation,
-> semantic consistency filtering, depth-derived unknown obstacles, persistent
-> 3D tracking, deterministic robot-base spatial reasoning, validated scene
-> graphs, collision-scene conversion, and `/scene/*` ROS interfaces), and
-> `embodied_motion` (FK/Jacobians, Mink IK, isolated planning scene, collision
-> checking, OMPL RRT-Connect, direct-interpolation baseline, TOPPRA timing,
-> trajectory validation/execution client, independent safety monitor, and ROS
-> motion services). Autonomous grasp synthesis, local-LLM task planning,
-> behavior-tree execution, and the full-system benchmark runner remain **not
-> yet implemented**; full-system benchmark results remain **NOT RUN**.
+> event-driven open-vocabulary visual perception, implemented RGB-D 3D scene
+> understanding and spatial reasoning, implemented kinematics,
+> collision-aware motion planning, trajectory control, and independent safety
+> supervision, implemented reusable geometric manipulation skills, and
+> implemented local LLM symbolic task planning with deterministic grounding,
+> ambiguity guards, strict schema/semantic validation, and bounded repair. The
+> repository implements a MuJoCo Franka Panda tabletop simulation owned by
+> `sim_node` with deterministic seeded scenarios, calibrated RGB-D/TF, feedback
+> joint-trajectory and gripper controllers, contact monitoring, safety
+> latching/reset, and an isolated evaluation boundary; `embodied_perception`
+> (pinned local Grounding DINO Tiny + SAM 2.1 Hiera Tiny inference worker,
+> `/perception/detect`, synchronized observation buffer, color/region logic,
+> RLE masks, ambiguity handling, debug images), `embodied_scene` (calibrated
+> reconstruction, geometry/unknown-obstacle estimation, persistent tracking,
+> deterministic spatial relations, scene graphs, collision payloads,
+> `/scene/*`), `embodied_motion` (FK/Jacobians, Mink IK, isolated planning
+> scene, collision checking, OMPL RRT-Connect, direct baseline, TOPPRA timing,
+> trajectory validation/execution, independent safety monitor, `/motion/*`),
+> `embodied_skills` (deterministic grasp/placement synthesis, holding/contact/
+> verification state, catalog skill cores, `/skills/execute`), and
+> `embodied_task_planning` (deterministic instruction/reference grounding,
+> ambiguity/missing/infeasible/unsafe guards before generation, strict Pydantic
+> schemas over catalog skills, schema-constrained local Ollama generation,
+> symbolic validation, bounded repair, and `/planner/plan_task`). Frozen
+> development-set symbolic-planning evaluation compares two compact CPU models
+> with independent metrics, calibrated/tuned on a separate split, and validates
+> real-model ROS behavior including busy/stale/scene-change/cancellation/timeout
+> handling; the selected model achieved 43/46 (93.5%) frozen outcomes and the
+> comparison model 46/46 (100.0%) with higher latency/memory cost. The
+> behavior-tree executive and full-system benchmark runner remain **not yet
+> implemented**; full live-perception manipulation-family validation remains
+> outstanding, and full-system benchmark results remain **NOT RUN**.
 
 ## Project overview
 
@@ -75,8 +85,8 @@ collection is part of the design.
 ## System architecture
 
 The target architecture separates simulation, perception, scene understanding,
-planning, skill execution, the behavior-tree executive, local LLM planning, and
-independent evaluation into dedicated ROS 2 packages and nodes:
+local symbolic planning/validation, skill execution, the behavior-tree
+executive, and independent evaluation into dedicated ROS 2 packages and nodes:
 
 ```mermaid
 flowchart TB
@@ -467,6 +477,73 @@ deterministic synthetic tracking passed 10/10 scenarios.
   reliability details are recorded below and in
   [docs/TESTING.md](docs/TESTING.md).
 
+### Local LLM symbolic task planning and deterministic validation
+
+- **`task_planner_node` and `/planner/plan_task` (`embodied_task_planning`):**
+  a thin ROS 2 action server over a ROS-independent planning core supporting
+  `PLAN`, `REPAIR`, and `EXTRACT_QUERIES` modes. Results carry an explicit
+  outcome (`PLAN`, `NEEDS_CLARIFICATION`, `PERCEPTION_NEEDED`, `INFEASIBLE`,
+  `PLANNING_FAILED`, `CANCELLED`, or `ERROR` for busy rejection), schema-
+  validated JSON, typed validation report, model identity/digest, timing,
+  trace ID, and non-executable symbolic plan steps only. The node has no
+  skills/motion/actuator clients and no privileged interfaces.
+- **Deterministic grounding and ambiguity guards:** instruction analysis parses
+  supported referring expressions (category/color/size, spatial relations,
+  quantifiers, exceptions, protected objects, obstruction targets, containers,
+  marked regions, relative placement, support stacks, size-ordered stack/arrange
+  sequences, preservation constraints) and resolves them against exact observed
+  scene-graph identities. Deterministic guards decide clarification, targeted
+  perception queries, impossible geometry, contradictory constraints, unsafe or
+  unsupported requests (including prompt-injection/shell/joint commands), and
+  holding preconditions before any model call; these outcomes are authoritative
+  and contain no executable steps. The model is consulted only for grounded,
+  coarsely feasible `PLAN` requests.
+- **Strict schema-constrained local generation:** strict Pydantic v2 schemas
+  (`extra="forbid"`, discriminated step/destination/constraint unions, finite
+  pose validation) expose only catalog skill names and a strict planner subset
+  of catalog parameters to the local model; raw poses/coordinates, `reach`, and
+  `table_pose` are excluded from the model schema, and per-request schemas
+  restrict allowed skills/destination kinds. The local loopback Ollama client
+  (`config/planning.yaml`, selected `qwen2.5:1.5b-instruct` with digest
+  verification, `think:false`, deterministic seed/temperature, bounded tokens/
+  timeout/retries) emits JSON only; non-loopback endpoints and digest
+  mismatches are rejected. Any executable code, shell text, raw command,
+  non-catalog skill, unknown object ID, precondition violation, wrong goal/
+  constraint, or geometric infeasibility is rejected deterministically.
+- **Symbolic validation and bounded repair:** a deterministic symbolic state/
+  simulator checks gripper preconditions, holding/placement effects, container/
+  region/support/relative geometry, stacking order/footprint overlap, protected
+  objects, exact goals/constraints, and reach/capacity limits. Invalid output is
+  never accepted; up to two bounded repairs use compact exact-grounded
+  requirements and schema-valid step patterns while preserving every raw attempt
+  and validation error in traces/evaluation artifacts.
+- **ROS integration and lifecycle:** the node subscribes to `/scene/graph` and
+  can fetch `/scene/get_graph`; prechecks reject stale/unusable/mismatched
+  scenes before generation, and published scene changes during inference cause
+  a late plan to be rejected with `SCENE_CHANGED`. One active request is allowed
+  (`BUSY`); cancellation aborts the in-flight local HTTP socket and discards
+  late responses; deadlines return `REQUEST_TIMEOUT`; `model`/`expected_digest`/
+  endpoint/timeout parameters are configurable via `planning.launch.py`.
+  `scripts/validation/planning_validation.py` freezes and runs the calibration
+  and final 46-case/20-family development evaluation sets with resumable case
+  records and preserved attempts; `scripts/validation/planning_ros_validation.py`
+  exercises real-model success, busy, stale/scene-change rejection, cancellation,
+  timeout, unavailable server/model, and runtime interface boundaries; an
+  independent evaluator (`embodied_eval.planning_metrics`) scores outcomes
+  independently of the planner and never feeds autonomous planning.
+- **Frozen results and limits:** the selected `qwen2.5:1.5b-instruct` achieved
+  **43/46 (93.5%)** semantically appropriate frozen outcomes (feasible plans
+  25/28; first-attempt semantic valid 28.6%; after <=2 repairs 89.3%);
+  comparison `qwen3:1.7b` achieved 46/46 (100.0%) on the same frozen manifest.
+  `qwen3:1.7b` achieved higher outcome accuracy but higher mean wall latency
+  (37.5 s vs 31.3 s) and much higher peak Ollama RSS (6138 MiB vs 2537 MiB;
+  min system available 2038 MiB vs 5148 MiB); the selected default remains the
+  lower-resource-footprint model that comfortably exceeds the 70% threshold.
+  Failed cases/attempts and `qwen3:4b` calibration evidence are preserved. The
+  real-model ROS validation suite passed all checks (plan success, busy,
+  stale/scene-change, cancellation, timeout, unavailable server/model,
+  deterministic guards, runtime boundary).
+
 ### MuJoCo simulation and ROS 2 integration
 
 - **`sim_node` single live actuator owner:** the pinned MuJoCo Menagerie Franka
@@ -582,22 +659,25 @@ deterministic synthetic tracking passed 10/10 scenarios.
 - **Dependency and functional validation:** genuine CPU-only checks for ROS 2
   integration, MuJoCo + Franka Panda simulation and offscreen RGB-D rendering,
   Mink IK, OMPL RRT-Connect, Grounding DINO Tiny + SAM 2.1 Hiera Tiny inference,
-  Open3D RGB-D reconstruction, local Ollama/Qwen3 structured output, py_trees
+  Open3D RGB-D reconstruction, local Ollama structured output, py_trees
   behavior trees, and TOPPRA time parameterization.
 
-**Not yet implemented:** local LLM planner node (`embodied_task_planning`),
-behavior-tree executive (`embodied_executive`), full evaluation runner/node, and
-full-system benchmark execution. Perception, scene understanding, motion
-planning, and geometric manipulation skills are implemented and validated as
-subsystems (including live perception → scene graph → collision payload →
-motion execution and fresh perception-driven skill execution through
-`/skills/execute`). Full live-perception manipulation validation across the
+**Not yet implemented:** behavior-tree executive (`embodied_executive`), full
+evaluation runner/node, full-system benchmark execution, and autonomous
+executive-led skill sequencing. Perception, scene understanding, local symbolic
+planning (`embodied_task_planning`), motion planning, and geometric manipulation
+skills are implemented and validated as subsystems (including live perception →
+scene graph → collision payload → motion execution, fresh perception-driven
+skill execution through `/skills/execute`, and deterministic-grounding +
+schema-constrained local planning with independent evaluation through
+`/planner/plan_task`). Full live-perception manipulation validation across the
 required 80-episode family manifest remains outstanding; the bounded live
 runtime-qualification workload (including evaluator-only physical checks,
 focused cancellation/e-stop/stale-fault tests) has passed locally and the
-resumable full-family runner is ready. The system cannot yet autonomously
-interpret a natural-language instruction, synthesize a symbolic plan, or
-choose/sequence skills end-to-end without an external client. Motion planning
+resumable full-family runner is ready. The system can now convert supported
+natural-language instructions over scene graphs into validated symbolic plans,
+but still cannot autonomously choose/sequence/execute skills end-to-end through
+an executive without an external client. Motion planning
 consumes explicit collision payloads from live scene updates or controlled
 fixtures.
 
@@ -616,7 +696,7 @@ fixtures.
 | Instance segmentation | SAM 2.1 Hiera Tiny via Transformers | revision `de431c4043854a71d8101e17995dfe596bf101a5` |
 | ML runtime | PyTorch CPU + TorchVision CPU | 2.6.0+cpu / 0.21.0+cpu |
 | 3D geometry | Open3D CPU (headless) | 0.20.0 |
-| Local LLM | Ollama + Qwen3 compact model | Ollama 0.40.22; `qwen3:1.7b` (Qwen3-4B tags verified) |
+| Local LLM | Ollama + compact Qwen model (local loopback) | Ollama 0.40.22; selected `qwen2.5:1.5b-instruct` Q4_K_M (`65ec0654…`), compared with `qwen3:1.7b` Q4_K_M (`8f68893c…`); `qwen3:4b` calibration only |
 | Schemas | Pydantic v2 | 2.14.4 |
 | Behavior trees | py_trees (`py_trees_ros` requires admin apt install) | 2.6.0 |
 | Numerics / imaging | NumPy (apt ABI baseline), SciPy, OpenCV headless, Pillow | 1.26.4 / 1.12.0 / 4.11.0.86 / 10.2.0 |
@@ -642,6 +722,7 @@ embodied_agent/
 │   ├── scene.yaml                  # RGB-D geometry, freshness, unknown obstacles, tracking, spatial relations, collision config
 │   ├── skills.yaml                 # manipulation-skill frames, poses, grasp/place/push/holding/verification/trace config
 │   ├── skill_catalog.yaml          # deterministic catalog generated from implemented skills
+│   ├── planning.yaml               # local LLM endpoint/model/digest, prompt/schema limits, repair/trace/node config
 │   ├── profiles/{cpu_only,gpu_split,gpu_full}.yaml
 │   └── scenarios/                  # development, showcase, calibration, validation scenes
 ├── scripts/
@@ -654,7 +735,8 @@ embodied_agent/
 │   ├── generate_scene_demos.py     # scene-understanding public media from genuine saved evidence
 │   ├── export_skill_catalog.py     # deterministic skill catalog exporter/check
 │   ├── demo_skills.py              # developer harness (controlled fixture or full ROS stack)
-│   ├── validation/                 # perception/scene/motion/skill validation runners, controlled fixtures
+│   ├── generate_planning_demos.py  # planning evaluation figure from saved frozen-set summaries
+│   ├── validation/                 # perception/scene/motion/skill/planning validation runners, controlled fixtures
 │   ├── measure_sim_performance.py  # simulation/rendering/controller measurements
 │   ├── generate_simulation_demos.py
 │   └── smoke/                      # dependency validation scripts + scene fixture
@@ -665,10 +747,10 @@ embodied_agent/
 │   ├── embodied_perception/        # implemented perception pipeline, inference worker, ROS perception_node
 │   ├── embodied_scene/             # implemented RGB-D scene pipeline, tracking, spatial relations, scene_node
 │   ├── embodied_skills/            # implemented grasp/placement synthesis, reusable skills, /skills/execute server
-│   ├── embodied_task_planning/     # scaffold: local LLM planning planned
+│   ├── embodied_task_planning/     # implemented symbolic grounding, local LLM client, schemas, validator, repair, task_planner_node
 │   ├── embodied_executive/         # scaffold: behavior-tree executive planned
-│   ├── embodied_bringup/           # sim/motion/perception/scene/skills launch files, RViz config, env_probe
-│   └── embodied_eval/              # hashing, trace recorder, evaluator client, perception/scene metrics
+│   ├── embodied_bringup/           # sim/motion/perception/scene/skills/planning launch files, RViz config, env_probe
+│   └── embodied_eval/              # hashing, trace recorder, evaluator client, perception/scene/planning metrics
 ├── tests/                          # unit, architecture, integration, sim, render, models suites
 ├── benchmarks/                     # splits, profiles, instruction families (NOT RUN)
 ├── docs/                           # architecture, setup, interfaces, testing, etc.
@@ -704,8 +786,9 @@ source scripts/env.sh
   validated. It never installs packages globally or requires `sudo pip`.
 - If `ensurepip` is unavailable, `setup_env.sh` bootstraps pip inside `.venv`
   using the official `get-pip.py` script.
-- Local Ollama installation without sudo, model retrieval, and Qwen3-4B tag
-  verification are documented in [docs/SETUP.md](docs/SETUP.md).
+- Local Ollama installation without sudo, compact model retrieval/digest checks,
+  and local symbolic-planning model selection are documented in
+  [docs/SETUP.md](docs/SETUP.md).
 
 ## Build and simulation usage
 
@@ -913,6 +996,14 @@ python3 scripts/validation/scene_motion_study.py
 python3 scripts/validation/scene_live_validation.py --max-cases 4
 python3 scripts/validation/scene_live_validation.py --tracking-sequence
 python3 scripts/generate_scene_demos.py
+
+# Local symbolic-planning validation and demonstration
+python3 scripts/validation/planning_validation.py verify-manifest
+python3 scripts/validation/planning_validation.py run --split calibration --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py run --split final --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py summarize --model qwen2.5:1.5b-instruct --split final
+python3 scripts/validation/planning_ros_validation.py
+python3 scripts/generate_planning_demos.py
 ```
 
 Launch the complete simulation, perception, scene, motion, safety, and
@@ -963,6 +1054,40 @@ the public action. The validation runners preserve per-episode cases/attempts an
 frozen config/source hashes, use development seeds only, and never touch
 held-out seeds 9001–9100.
 
+Local symbolic-planning launch and validation (evidence under gitignored
+`artifacts/task_planning/`):
+
+```bash
+source scripts/env.sh
+colcon build --symlink-install
+# Start local Ollama with the selected model installed (docs/SETUP.md Section 3.5).
+ros2 launch embodied_bringup planning.launch.py \
+    config_dir:="$PWD/config" model:=qwen2.5:1.5b-instruct keep_alive:=5m num_thread:=6
+
+python3 scripts/validation/planning_validation.py verify-manifest
+python3 scripts/validation/planning_validation.py run --split calibration \
+    --model qwen2.5:1.5b-instruct \
+    --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b \
+    --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py run --split final \
+    --model qwen2.5:1.5b-instruct \
+    --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b \
+    --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py summarize \
+    --model qwen2.5:1.5b-instruct --split final
+python3 scripts/validation/planning_ros_validation.py
+python3 scripts/generate_planning_demos.py
+```
+
+`planning_validation.py` freezes instruction-scene pairs, independent expected
+outcomes/goals/constraints and configuration/scene hashes; completed cases are
+skipped on resume unless `--rerun` is supplied (superseded results are archived
+under `attempts/`). `planning_ros_validation.py` requires a running local Ollama
+server and selected model, launches `task_planner_node` in an isolated ROS
+domain, and writes real-model ROS evidence; `scripts/generate_planning_demos.py`
+renders a comparison figure from saved summary JSON only. The planner emits
+symbolic JSON and never executes motion or skills.
+
 ## Testing and validation
 
 ```bash
@@ -997,6 +1122,14 @@ python3 scripts/validation/scene_motion_study.py
 python3 scripts/validation/scene_live_validation.py --max-cases 4
 python3 scripts/validation/scene_live_validation.py --tracking-sequence
 python3 scripts/generate_scene_demos.py
+
+# Local symbolic-planning validation and demonstration
+python3 scripts/validation/planning_validation.py verify-manifest
+python3 scripts/validation/planning_validation.py run --split calibration --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py run --split final --model qwen2.5:1.5b-instruct --expected-digest 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b --keep-alive 10m --unload
+python3 scripts/validation/planning_validation.py summarize --model qwen2.5:1.5b-instruct --split final
+python3 scripts/validation/planning_ros_validation.py
+python3 scripts/generate_planning_demos.py
 ```
 
 Test markers include `unit`, `integration`, `sim`, `render`, `models`, `gpu`,
@@ -1013,7 +1146,9 @@ including `artifacts/simulation/measurements/`,
 resource results, per-case execution records, and demonstration media/JSON),
 and `artifacts/scene_understanding/` (frozen manifests, recorded-observation
 and live ROS scene results, tracking/motion-study evidence, demos, and
-preserved attempts).
+preserved attempts), and `artifacts/task_planning/` (frozen calibration/final
+planning manifests and scenes, per-case raw model attempts/traces/latencies,
+model summaries/resources, and real-model ROS validation evidence).
 Detailed test categories, commands, CI coverage, and measured results are in
 [docs/TESTING.md](docs/TESTING.md).
 
@@ -1021,18 +1156,18 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS (229 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **350 passed** (58 deselected, 48.55 s) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **34 passed** (12.87 s; including scene and manipulation-skill privileged/actuator isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (84.27 s) |
+| `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 251 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **379 passed** (64 deselected, 61.25 s) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **38 passed** (12.23 s; including scene/manipulation-skill/symbolic-planning privileged/actuator isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (71.43 s) |
 | RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** clean historically (47.29 s); not rerun in the bounded runtime-qualification change set (rendering path unchanged; qualification exercised 106 live render frames with zero failures) |
-| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **32 passed** together (237.48 s; non-render ROS/integration suite including scene, skill, monitor and motion action tests; earlier runs under multi-second host scheduling pauses had preserved failures that passed individually before the final clean full-suite rerun) |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean historically (181.59 s; local pinned weights); not rerun in the bounded runtime-qualification change set (real model inference was exercised live in the qualification episode and preserved pilot evidence) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **39 passed** together (322.10 s; non-render ROS/integration suite including scene, skill, monitor, motion and symbolic-planning mock action tests; historical host-pause failures from earlier components remain preserved in prior completion evidence) |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** clean historically (181.59 s; local pinned weights); not rerun in the symbolic-planning change set (planning real-model validation is exercised separately by `planning_validation.py` and `planning_ros_validation.py`) |
 | Bounded live runtime qualification (`skills_runtime_qualification.py`) | **PASS** — nominal seed-1009 privileged pick/place episode `SUCCESS` in 516.31 s (both skills `SUCCESS`, targeted post-observation `SUCCESS`, all independent physical checks true, final `NOMINAL`, zero contact faults, runtime boundary clean, 106 render frames/zero failures, one pre-manipulation startup host-pause explicit reset recovery 0.377 s); focused cancellation, deliberate e-stop/explicit-reset, and genuine stale-stream monitor-fault tests `all_passed=true` |
 | Scene/perception-focused tests | Included in unit/architecture totals above (scene geometry/tracking/eligibility/collision plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation**; selected suites above were run separately and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages (53.0 s) |
-| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors |
+| `colcon build --symlink-install` | PASS — 10 packages (57.4 s; planning node/launch/config installed) |
+| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors (10 packages, 40.9 s) |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
 | Perception targeted validation (6 predefined requests) | **6/6 requests SUCCESS**; 84-query long batch split into 3 model batches; honest misses/ambiguity preserved |
@@ -1042,6 +1177,7 @@ Detailed test categories, commands, CI coverage, and measured results are in
 | Scene live ROS validation (20 fresh development scenes, real pinned models, `eval_mode=false`) | **20/20 success** perception→scene→motion; **zero unintended contacts**; `NOMINAL` safety 20/20; stale/post-update `SCENE_CHANGED` 20/20; runtime no privileged interfaces 20/20; scene update wall mean 94.24 s, planning mean 5.12 s, execution mean 0.788 s |
 | Scene tracking validation | Synthetic 10/10 scenarios passed; genuine live 3-update sequence 3/3 success, ID stability 1.0, 0 duplicate tracks |
 | Scene demonstrations | 5 genuine PNG figures 63–315 KB each (<2 MB), generated from saved graphs/recorded observations/live case |
+| Local symbolic-planning frozen evaluation + real-model ROS validation | selected `qwen2.5:1.5b-instruct` **43/46 (93.5%)** outcomes correct, feasible plans 25/28, post-repair semantic valid 89.3%, wall mean 31.3 s, peak Ollama RSS 2537 MiB; comparison `qwen3:1.7b` 46/46 (100.0%) outcomes; real-model ROS validation passed 10/10 checks |
 
 Exact counts for the final validation run are recorded in
 [docs/TESTING.md](docs/TESTING.md); test suites overlap (for example,
@@ -1396,6 +1532,31 @@ support geometry when the stacked cube occluded its supporter
 midpoint-sampled footprint overlap (vertical gap 5.31 mm, footprint overlap
 1.0, center offset 1.67 mm). Safety thresholds were not altered or bypassed.
 
+### Local LLM symbolic-planning component validation
+
+Frozen development manifest `cabcfefe5a89f52b082d2a7e6ab842b81850516da5f17ba67d015afedca9fb39` (46 cases, 20 families: 28 feasible `PLAN`, 8 infeasible, 6 clarification, 4 perception-needed; 26 synthetic + 20 recorded-observation scene graphs):
+
+| Model | Outcomes correct | Feasible plans | First-attempt semantic valid | Post-repair semantic valid | Wall mean / median / p95 / max (s) | Peak Ollama RSS (MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen2.5:1.5b-instruct` | 43/46 (93.5%) | 25/28 (89.3%) | 28.6% | 89.3% | 31.3 / 29.5 / 86.7 / 141.8 | 2537 |
+| `qwen3:1.7b` | 46/46 (100.0%) | 28/28 (100.0%) | 64.3% | 100.0% | 37.5 / 36.2 / 125.4 / 128.1 | 6138 |
+
+Independent invalid-plan acceptance count: selected 0, comparison 0; security guard cases (0 non-catalog, 0 unsafe content for selected).
+
+Failed cases preserved: selected F01_pick_place_container_seed_1011, F09_multi_red_designated_seed_1013, F10_multi_red_designated_seed_1018; comparison none.
+
+Calibration (8-case separate split tuned before freezing: 6 feasible + 1 clarification + 1 infeasible): `qwen2.5:1.5b-instruct` 8/8 correct, feasible 6/6, wall mean 49.3 s, peak RSS 1444 MiB; `qwen3:1.7b` 8/8 correct, feasible 6/6, wall mean 60.1 s, peak RSS 2633 MiB. `qwen3:4b` calibration took 168.3 s (success) and 448.2 s (failed after 2 repairs), peak RSS ~3174 MiB, min available ~3730 MiB and was unsuitable; its partial evidence is preserved and it was not run on the frozen set.
+
+Real-model ROS validation (`task_planner_node`, `qwen2.5:1.5b-instruct`, digest verified, isolated ROS domain 93): **PASS** — `busy_and_scene_change_late_response`=pass, `missing_model`=pass, `model_preflight`=pass, `real_model_cancellation`=pass, `real_model_timeout_late_response`=pass, `real_schema_constrained_plan`=pass, `runtime_interface_boundary_audit`=pass, `stale_scene_precheck`=pass, `unavailable_server`=pass, `unsafe_instruction_boundary`=pass; real plan wall 94.7 s, timeout wall 1.6 s, cancel ack/result 0.07/0.10 s. Checks cover schema-constrained real generation/feedback/result fields, busy rejection, real `SCENE_CHANGED` late-result rejection, pre-generation stale version/freshness `STALE_SCENE`, request timeout and real cancellation with late-response discarding and immediate node responsiveness, deterministic unsafe/ambiguity guards, `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, and runtime graph absence of execution/privileged interfaces.
+
+These are component validations on frozen development data/synthetic fixtures,
+not full-system benchmark episodes; held-out benchmark seeds 9001–9100 remain
+untouched and all benchmark profiles/ablations remain **NOT RUN**. Planning
+outputs are symbolic and are not executed by `task_planner_node`. Model weights
+are local and gitignored; raw model outputs, failed attempts, calibration
+evidence for unsuitable candidates, and evidently invalid accepted-plan checks
+are preserved under gitignored `artifacts/task_planning/`.
+
 ## Demonstrations
 
 ### Open-vocabulary perception
@@ -1447,6 +1608,15 @@ obstacles for seed 1018.*
 *Live perception-derived collision scene and executed collision-aware motion
 with sampled clearance, zero unintended contacts, and safety result from a
 genuine live ROS validation case.*
+
+### Local symbolic planning
+
+![Frozen local symbolic-planning evaluation](docs/media/planning_evaluation.png)
+*Genuine frozen development-set comparison rendered from saved summary JSON:
+overall outcome/plan/semantic-validity rates, per-family outcome-correct rates,
+and expected-status categories for the two compact local CPU models, with
+manifest/hash and latency/RSS annotations. These are component validation
+measurements, not full-system benchmarks.*
 
 ### Simulation scenes and calibration
 
@@ -1519,14 +1689,15 @@ models are preserved under `docs/media/` and documented in
 
 ## Current limitations
 
-- **Autonomous pipeline not implemented:** local LLM planning, behavior-tree
-  execution/recovery, and full evaluation/benchmark runner nodes are planned,
-  not implemented. Perception, RGB-D scene understanding, motion planning, and
-  geometric manipulation skills are implemented and validated as subsystems
-  (including live perception → scene graph → collision-payload → motion
-  execution and fresh perception-driven skill execution), but the repository
-  cannot yet autonomously interpret a natural-language instruction, synthesize
-  a symbolic plan, or choose/sequence skills end-to-end without an external
+- **Autonomous pipeline not complete:** local symbolic planning is implemented
+  and validated as a subsystem, while behavior-tree execution/recovery and the
+  full evaluation/benchmark runner remain planned. Perception, RGB-D scene
+  understanding, local symbolic planning, motion planning, and geometric
+  manipulation skills are implemented and validated as subsystems (including
+  live perception → scene graph → collision-payload → motion execution, fresh
+  perception-driven skill execution, and schema-validated local planning with
+  independent evaluation), but the repository cannot yet autonomously choose
+  and sequence skills end-to-end through an executive without an external
   client.
 - **Perception accuracy and scope:** final 40-scene ROS validation achieved
   strong core-category recall (block family 98.6%, cube 100%, rectangular block
@@ -1595,6 +1766,23 @@ models are preserved under `docs/media/` and documented in
   thresholds (the final frozen live pilot passed 5/5 after preserving 7
   host-contention `ESTOPPED` attempts under that manifest). Thresholds and
   observations remain simulation-specific and are not hardware validation.
+- **Local symbolic-planning scope and performance:** deterministic instruction
+  parsing/grounding supports the documented symbolic patterns and scene
+  entities; unsupported or unsafe instructions are rejected rather than
+  interpreted freely. Compact CPU models are schema-constrained and require a
+  strict prompt/grounding path; generation latency is tens of seconds on CPU,
+  and a larger calibrated model (`qwen3:4b`) was unsuitable due to latency/
+  memory pressure. Cancellation aborts the client request socket and discards
+  late responses, but Ollama may finish an aborted CPU generation internally.
+  The frozen development evaluation covers 46 cases across 20 families and two
+  compact models, including 18 deterministic-guard outcomes and 28
+  model-planned cases; it is component validation, not a held-out full-system
+  benchmark, and uses synthetic or recorded scene graphs rather than a live
+  perception→planning ROS loop. Independent evaluation checks semantic outcome
+  correctness/goals/constraints/safety; schema-constrained invalid plans are
+  never accepted as executable. The planning node does not execute plans or
+  sequence skills, and frozen full-family live manipulation validation remains
+  outstanding.
 - **Privileged-fixture physics validation:** grasp validation uses
   privileged object poses and test-only IK for a controlled cube/cylinder
   fixture; it is not autonomous perception-guided manipulation. Only a single
@@ -1645,9 +1833,6 @@ models are preserved under `docs/media/` and documented in
 The feature-based technical roadmap is maintained in
 [docs/ROADMAP.md](docs/ROADMAP.md). Planned capabilities, none yet implemented:
 
-- **Local LLM symbolic planning and validation:** structured planning, query
-  extraction, deterministic schema/semantic validation, ambiguity handling,
-  plan repair, and model selection tuning.
 - **Reactive behavior-tree executive and recovery:** cancellation, verification,
   bounded retries, targeted re-perception, alternative grasps, motion
   replanning, and safe termination.
@@ -1674,8 +1859,9 @@ details. Key attributions:
   `a2bb814dd30d776dcf7e30523b00659f4f141c71`), Apache-2.0.
 - **SAM 2.1 Hiera Tiny** (`facebook/sam2.1-hiera-tiny`, revision
   `de431c4043854a71d8101e17995dfe596bf101a5`), Apache-2.0.
-- **Qwen3** models (Apache-2.0) served locally via **Ollama** (MIT). Model
-  weights are never committed to this repository.
+- **Qwen2.5 / Qwen3** models (Apache-2.0) served locally via **Ollama** (MIT).
+  The selected planning model is `qwen2.5:1.5b-instruct`, compared with
+  `qwen3:1.7b`; model weights are never committed to this repository.
 - Other major dependencies include MuJoCo (Apache-2.0), Mink (Apache-2.0), OMPL
   (BSD-3-Clause), TOPPRA (MIT), Open3D CPU (MIT), PyTorch/TorchVision
   (BSD-3-Clause), Transformers (Apache-2.0), and ROS 2 Jazzy (Apache-2.0).

@@ -1,15 +1,16 @@
 # ROS 2 Interfaces — embodied_agent
 
 **Status:** `embodied_sim`, `embodied_perception`, `embodied_scene`,
-`embodied_motion`, and `embodied_skills` expose the implemented simulation,
-perception, scene-understanding, motion, and manipulation-skill interfaces
-described in this document. Custom `embodied_interfaces` messages/services/
-actions remain provisional v0 definitions. Local LLM planning, behavior-tree
-execution, and full evaluation nodes are not yet implemented; their rows are
-marked planned. Motion services require explicit collision-object inputs and
-do not query privileged simulator state. Perception, scene understanding, and
-manipulation skills use camera-derived observations, TF/joint state, and
-perception outputs only and contain no privileged-service clients.
+`embodied_motion`, `embodied_skills`, and `embodied_task_planning` expose the
+implemented simulation, perception, scene-understanding, motion,
+manipulation-skill, and local symbolic-planning interfaces described in this
+document. Custom `embodied_interfaces` messages/services/actions remain
+provisional v0 definitions. Behavior-tree execution and the full evaluation
+node are not yet implemented; their rows are marked planned. Motion services
+require explicit collision-object inputs and do not query privileged simulator
+state. Perception, scene understanding, manipulation skills, and local
+symbolic planning use camera-derived observations, TF/joint state, scene
+graphs, and perception outputs only and contain no privileged-service clients.
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -34,7 +35,7 @@ build` and `colcon test`.
 | `DetectObjects` | `mode` (`INVENTORY`/`TARGETED`), `queries[]`, `instruction`, `return_debug_image`, `observation_id` (empty selects latest eligible committed bundle), `timeout_sec` (0 uses configured default), `box_threshold_override`, `text_threshold_override`, `resource_profile` | `success`, `completion_status` (`SUCCESS`/`EMPTY`/`PARTIAL`/`FAILED`/`TIMEOUT`/`CANCELLED`/`STALE_OBSERVATION`), `stamp`, `frame_id`, `source_observation_id`, `image_width`, `image_height`, `reset_generation`, `requested_queries[]`, `processed_queries[]`, detector/segmenter model IDs and revisions, `resource_profile`, `device`, `ObjectDetection[] detections`, `warnings[]`, `errors[]`, `failure_code`, `failure_message`, `stage_timings_json`, `ambiguity_json`, `metadata_json`, `error_message` | `phase` (`WAITING_FOR_OBSERVATION`, `LOADING_DETECTOR`, `LOADING_SEGMENTER`, `DETECTING`, `SEGMENTING`, `FILTERING`, `CLASSIFYING_COLOR`, `FINALIZING`), `progress` (reserved 0.0) |
 | `UpdateScene` | `reason`, `force_refresh`, `mode` (`INVENTORY`/`TARGETED`; empty uses configured default), `queries[]`, `manipulation_hint_json` | `success`, `SceneGraph graph`, `error_message`, `completion_status` (`SUCCESS`/`FAILED`/`CANCELLED`/`STALE_OBSERVATION`), `failure_code`, `graph_json` (schema-validated full JSON), `collision_scene_json` (motion `UpdatePlanningScene`-compatible payload), `metadata_json`, `llm_view_json` | `phase` (`CAPTURING_OBSERVATION`, `REQUESTING_PERCEPTION`, qualitative labels; `progress` 0.0) |
 | `ExecuteSkill` | `skill_name` (catalog only: `reach`, `grasp`, `pick`, `place`, `push`, `stack`, `release`, `retreat`, `move_to_perception_pose`, `move_home`), `target_object_id`, `reference_object_id`, `placement_relation`, `target_pose`, `use_target_pose`, `parameters_json` (Pydantic-validated parameters), `expected_scene_version`, `expected_reset_generation`, `require_reset_generation`, `timeout_s`, `grasp_candidate_index`, `allow_scene_refresh` | `success`, `skill_name`, `message`, `outcome` (typed outcome code), `details_json`, `holding_state_json`, `scene_version`, `reset_generation`, `effects_json`, `trace_id`, `trace_path`, `stage_timings_json`, `final_observation_id` | `phase`, `progress`, `target_object_id`, `status`, `failure_information` |
-| `PlanTask` | `mode` (`EXTRACT_QUERIES`/`PLAN`/`REPAIR`), `instruction`, `scene_graph_json`, `previous_plan_json`, `failure_context` | `success`, `mode`, `result_json` (schema-validated JSON; never executable code/commands), `error_message` | `phase`, `progress` |
+| `PlanTask` | `mode` (`EXTRACT_QUERIES`/`PLAN`/`REPAIR`), `instruction`, `scene_graph_json`, `previous_plan_json`, `failure_context`, `holding_state_json`, `scene_reference`, `request_id`, `expected_scene_version`, `expected_reset_generation`, `require_reset_generation`, `allow_clarification_request`, `timeout_s` | `success`, `mode`, `result_json` (schema-validated JSON; never executable code/commands), `error_message`, `outcome` (`PLAN`/`NEEDS_CLARIFICATION`/`PERCEPTION_NEEDED`/`INFEASIBLE`/`PLANNING_FAILED`/`CANCELLED`/`ERROR`), `plan_json` (validated plan only when `outcome == PLAN`), `queries_json`, `clarification_json`, `validation_report_json`, `error_code`, `repair_count`, `model_id`, `timing_json`, `trace_id`, `request_id` | `phase`, `progress`, `instruction`, `allow_clarification_request`, `request_id`, `status` |
 | `ExecuteInstruction` | `instruction`, `allow_clarification_request` | `success`, `task_id`, `message`, `clarification_question` | `state`, `current_skill`, `progress` |
 
 ### Services
@@ -414,6 +415,65 @@ is generated from the implemented skill registry by
   `enable_trace`, and `rviz`. With `eval_mode=false` the privileged
   `/sim_eval/get_ground_truth` service is absent.
 
+
+### Implemented local symbolic-planning interfaces
+
+`task_planner_node` (`embodied_task_planning`) runs as a separate process and
+exposes `/planner/plan_task` (`PlanTask`). The node converts a structured scene
+graph and natural-language instruction into a deterministic grounding context,
+schema-constrained local Ollama symbolic generation, deterministic validation
+and bounded repair with no execution or motion clients.
+
+- **Action modes:** `PLAN` generates and validates a new symbolic plan;
+  `REPAIR` validates a supplied `previous_plan_json` and requests bounded
+  repair only when needed; `EXTRACT_QUERIES` returns schema-validated referring
+  expressions and targeted perception queries without executable steps.
+- **Result semantics:** `result_json` is always the validated structured
+  result. `plan_json` is populated only when `outcome == "PLAN"` and success is
+  true. `queries_json` carries targeted perception queries;
+  `clarification_json` carries deterministic ambiguity metadata/questions;
+  `validation_report_json` carries deterministic schema/semantic checks and
+  errors; `model_id` records the model tag and digest; `timing_json` records
+  node/generation/repair/validation latency; `trace_id` identifies the
+  preserved trace/attempt record. Raw model outputs never include executable
+  code, shell commands, actuator commands, joint trajectories, or raw poses.
+- **Outcomes and error codes:** outcomes are `PLAN`, `NEEDS_CLARIFICATION`,
+  `PERCEPTION_NEEDED`, `INFEASIBLE`, `PLANNING_FAILED`, `CANCELLED`, or `ERROR`
+  (concurrent `BUSY` rejection). Operational error codes include
+  `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, `MODEL_DIGEST_MISMATCH`,
+  `REQUEST_TIMEOUT`, `CANCELLED`, `BUSY`, `STALE_SCENE`,
+  `SCENE_NOT_USABLE`, `SCENE_NOT_LIVE`, `SCENE_REFERENCE_MISMATCH`,
+  `SCENE_CHANGED`, `SCENE_SERVICE_UNAVAILABLE`, `SCENE_SERVICE_TIMEOUT`,
+  `INVALID_SCENE_GRAPH`, `INVALID_MODE`, `INVALID_REQUEST`,
+  `HOLDING_STATE_INVALID`, and `MODEL_PLANNING_FAILED`.
+- **Scene input and freshness:** requests may carry `scene_graph_json`
+  directly or leave it empty with `scene_reference="latest"` to fetch the
+  latest graph from `GetSceneGraph`. The node subscribes to `/scene/graph`
+  (reliable transient-local) to track the newest published scene identity,
+  version, reset generation, freshness, and planning usability. It rejects
+  stale/unusable scenes, mismatched expected versions/reset generations,
+  recorded-scene input when `reject_recorded_scene` is enabled, and returns
+  `SCENE_CHANGED` if the published scene changes while inference is active so
+  a late plan is never accepted.
+- **Concurrency, cancellation, and deadlines:** one active request is allowed;
+  concurrent goals immediately return `BUSY`. Cancellation sets the worker
+  cancel event, aborts the in-flight local HTTP socket, discards late output,
+  returns `CANCELLED` (with canceled action status), and leaves the node
+  responsive. Request timeouts are bounded by node/LLM limits and return
+  `REQUEST_TIMEOUT` without accepting late output. `EXTRACT_QUERIES` and
+  `PLAN` progress feedback reports phases such as `RESOLVING_OBJECTS`,
+  `GENERATING_PLAN`, `VALIDATING_PLAN`, `REPAIRING_PLAN`, `COMPLETED`,
+  `CANCELLED`, and `FAILED`.
+- **Boundary:** the node consumes scene graphs and local Ollama only; it has no
+  `/skills/execute`, motion, actuator, `/sim_eval`, or `/eval/` clients, no
+  shell/dynamic-code paths, and never emits executable robot commands.
+- **Launch:** `planning.launch.py` launches `task_planner_node` with arguments
+  `config_dir`, `planning_config`, `action_name`, `scene_graph_topic`,
+  `get_graph_service`, `ollama_endpoint`, `model`, `expected_digest`,
+  `timeout_s`, `num_thread`, `keep_alive`, `reject_recorded_scene`, and
+  `trace_enabled`. Defaults come from `config/planning.yaml` (local loopback
+  Ollama endpoint, selected model digest, and prompt/catalog hashes).
+
 ### `motion.launch.py`
 
 `ros2 launch embodied_bringup motion.launch.py` launches `sim_node`,
@@ -426,10 +486,8 @@ existing arguments and adds `config_dir` for explicit configuration roots.
 
 ### Planned nodes and interfaces
 
-Planned nodes: `task_planner_node` (`embodied_task_planning`), `executive_node`
-(`embodied_executive`), and `eval_node` (`embodied_eval`).
-
-Planned topics/actions/services not listed above include `/planner/plan_task`,
+Planned nodes: `executive_node` (`embodied_executive`) and `eval_node`
+(`embodied_eval`). Planned topics/actions/services not listed above include
 `/executive/execute_instruction`, `/executive/status`, and `/bt/snapshot`.
 Scene graphs and perception-derived object geometry are implemented in
 `scene_node` and must never be populated from privileged simulator ground truth

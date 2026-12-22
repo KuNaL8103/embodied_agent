@@ -3,12 +3,18 @@
 <package format="3">
   <name>embodied_task_planning</name>
   <version>0.1.0</version>
-  <description>Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold; functionality planned).</description>
+  <description>Local Ollama LLM structured symbolic planning with deterministic scene grounding, catalog validation, ambiguity handling, bounded repair and ROS 2 PlanTask action.</description>
   <maintainer email="maintainer@embodied-agent.local">embodied_agent maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>embodied_interfaces</exec_depend>
+  <exec_depend>embodied_scene</exec_depend>
+  <exec_depend>embodied_skills</exec_depend>
+  <exec_depend>python3-pydantic</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

@@ -376,6 +376,50 @@ def validate_scene_config(config: dict[str, Any]) -> None:
         raise ConfigError("unsupported scene collision_conversion.collision_frame_id")
 
 
+def validate_planning_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("task_planning",), "planning config")
+    block = config["task_planning"]
+    _require_keys(
+        block,
+        ("schema_version", "files", "prompt", "llm", "planning", "node"),
+        "task_planning",
+    )
+    if block["schema_version"] != 1:
+        raise ConfigError("task_planning.schema_version must be 1")
+    llm = block["llm"]
+    if not isinstance(llm, dict):
+        raise ConfigError("task_planning.llm must be a mapping")
+    _require_keys(
+        llm,
+        ("backend", "endpoint", "model", "expected_digest", "think", "num_ctx", "num_predict"),
+        "task_planning.llm",
+    )
+    if llm["backend"] != "ollama":
+        raise ConfigError("task_planning.llm.backend must be ollama")
+    if llm["think"] is not False:
+        raise ConfigError("task_planning.llm.think must be false")
+    endpoint = str(llm.get("endpoint", ""))
+    if not endpoint.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+        raise ConfigError("task_planning.llm.endpoint must be a local loopback endpoint")
+    if not str(llm.get("model", "")).strip():
+        raise ConfigError("task_planning.llm.model must be non-empty")
+    plan = block["planning"]
+    if not isinstance(plan, dict):
+        raise ConfigError("task_planning.planning must be a mapping")
+    attempts = plan.get("max_repair_attempts")
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or not 0 <= attempts <= 2:
+        raise ConfigError("task_planning.planning.max_repair_attempts must be in [0, 2]")
+    steps = plan.get("max_plan_steps")
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+        raise ConfigError("task_planning.planning.max_plan_steps must be >= 1")
+    prompt = block["prompt"]
+    if not isinstance(prompt, dict) or not str(prompt.get("version", "")).strip():
+        raise ConfigError("task_planning.prompt.version must be non-empty")
+    node = block["node"]
+    if not isinstance(node, dict) or not str(node.get("action_name", "")).strip():
+        raise ConfigError("task_planning.node.action_name must be non-empty")
+
+
 def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     """Validate all repository configs and profiles; return a summary mapping."""
     root = Path(config_dir)
@@ -388,6 +432,8 @@ def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     summary["perception.yaml"] = "valid"
     validate_scene_config(load_yaml(root / "scene.yaml"))
     summary["scene.yaml"] = "valid"
+    validate_planning_config(load_yaml(root / "planning.yaml"))
+    summary["planning.yaml"] = "valid"
     profiles_dir = root / "profiles"
     for profile_name in PROFILES:
         path = profiles_dir / f"{profile_name}.yaml"

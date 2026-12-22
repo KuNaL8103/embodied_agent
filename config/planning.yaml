@@ -1,0 +1,68 @@
+# Local LLM symbolic task-planning configuration.
+# CPU-only local Ollama structured generation plus deterministic scene grounding,
+# symbolic validation, ambiguity handling and bounded repair. No cloud APIs,
+# no executable code generation and no direct actuator/motion commands.
+task_planning:
+  schema_version: 1
+
+  files:
+    catalog_file: skill_catalog.yaml
+    skills_config_file: skills.yaml
+    scene_config_file: scene.yaml
+    safety_config_file: safety.yaml
+
+  prompt:
+    version: task_planning_prompt_v1
+    max_examples: 2
+    max_catalog_description_chars: 160
+    max_scene_relations: 24
+
+  llm:
+    backend: ollama
+    endpoint: http://127.0.0.1:11434
+    # Model identity is recorded and digest-checked. The selected model is
+    # updated only from measured frozen-set evidence (see docs/BENCHMARKS.md).
+    model: qwen2.5:1.5b-instruct
+    expected_digest: 65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b
+    temperature: 0.0
+    seed: 7
+    num_ctx: 4096
+    num_predict: 1024
+    num_thread: 6
+    timeout_s: 180.0
+    keep_alive: "0"
+    think: false
+    max_retries: 1
+    retry_backoff_s: 0.5
+    max_output_chars: 65536
+    http_connect_timeout_s: 5.0
+
+  planning:
+    max_plan_steps: 16
+    max_repair_attempts: 2
+    max_instruction_chars: 1000
+    max_scene_objects: 64
+    max_referring_expressions: 12
+    max_perception_queries: 12
+    max_query_chars: 120
+    container_capacity_fill_fraction: 0.60
+    container_capacity_max_objects: 8
+    max_reach_m: 0.85
+    min_reach_m: 0.08
+    size_tie_tolerance_m3: 1.0e-9
+    allowed_scene_freshness: [CURRENT, STABLE_AGED]
+    require_planning_usable: true
+    max_scene_age_sim_s: 600.0
+    max_scene_age_wall_s: 900.0
+    trace_dir: artifacts/task_planning/traces
+    trace_enabled: true
+
+  node:
+    action_name: /planner/plan_task
+    scene_graph_topic: /scene/graph
+    get_graph_service: /scene/get_graph
+    max_concurrent_requests: 1
+    default_timeout_s: 180.0
+    max_timeout_s: 300.0
+    service_call_timeout_s: 5.0
+    reject_recorded_scene: false

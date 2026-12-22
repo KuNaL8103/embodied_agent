@@ -30,6 +30,7 @@ def test_all_repository_configs_are_valid():
         "simulation.yaml": "valid",
         "perception.yaml": "valid",
         "scene.yaml": "valid",
+        "planning.yaml": "valid",
         "profiles/cpu_only.yaml": "valid",
         "profiles/gpu_split.yaml": "valid",
         "profiles/gpu_full.yaml": "valid",
@@ -151,3 +152,30 @@ def test_load_yaml_missing_and_invalid_files(tmp_path):
     not_mapping.write_text("- a\n- b\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="top-level YAML mapping"):
         load_yaml(not_mapping)
+
+
+def test_planning_config_rejects_remote_endpoint_and_invalid_limits():
+    from embodied_bringup.config_validation import validate_planning_config
+
+    config = load_yaml(CONFIG_DIR / "planning.yaml")
+    validate_planning_config(config)
+
+    bad = copy.deepcopy(config)
+    bad["task_planning"]["llm"]["endpoint"] = "https://api.example.com"
+    with pytest.raises(ConfigError, match="local loopback"):
+        validate_planning_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["task_planning"]["llm"]["think"] = True
+    with pytest.raises(ConfigError, match="think"):
+        validate_planning_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["task_planning"]["planning"]["max_repair_attempts"] = 3
+    with pytest.raises(ConfigError, match="max_repair_attempts"):
+        validate_planning_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["task_planning"]["node"]["action_name"] = ""
+    with pytest.raises(ConfigError, match="action_name"):
+        validate_planning_config(bad)

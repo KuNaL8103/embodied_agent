@@ -12,7 +12,9 @@ fixtures and frozen development seeds, not perception-driven tasks. Perception
 component validation uses frozen development scenes and independent evaluator
 masks; manipulation-skill validation uses a disclosed controlled physical
 fixture plus a fresh perception-driven live ROS pilot on development seeds;
-none are full-system benchmark or held-out evaluations.
+local symbolic-planning validation uses a frozen 46-case/20-family development
+set with independent symbolic metrics and real-model ROS action checks; none
+are full-system benchmark or held-out evaluations.
 
 Configuration files:
 
@@ -133,13 +135,14 @@ are documented in [TESTING.md](TESTING.md) Section 5, with per-case evidence
 under gitignored `artifacts/motion_planning/`.
 
 These are component validations on controlled explicit fixtures, not
-autonomous task benchmark results: LLM planning, skills, executive, and the full
-benchmark runner remain planned, and all benchmark profiles/metrics and
-full-system ablations above remain **NOT RUN**. The motion-planning
-success/latency metric definitions in Section 4 will be applied to held-out
-perception-driven tasks only after those components exist; development-seed
-controlled or recorded-observation results must not be reported as held-out
-benchmark performance.
+autonomous task benchmark results: the executive and full benchmark runner
+remain planned, local symbolic planning is validated as a component (Section
+11), and all benchmark profiles/metrics and full-system ablations above remain
+**NOT RUN**. The motion-planning success/latency metric definitions in Section
+4 will be applied to held-out perception-driven tasks only after the executive
+and integrated evaluation runner exist; development-seed controlled or
+recorded-observation results must not be reported as held-out benchmark
+performance.
 
 Independent evaluation tooling added alongside simulation includes canonical
 scenario/configuration/physical-state hashing, scenario/episode identities,
@@ -262,3 +265,40 @@ including 7 `ESTOPPED` failures retried with fresh stacks) and 17 superseded
 case/manifest snapshots. Safety thresholds were not bypassed. Detailed tables
 are in [TESTING.md](TESTING.md) Section 5 and the README. All full-system
 benchmark profiles and ablations remain **NOT RUN**.
+
+## 11. Local symbolic-planning component validation (not benchmark results)
+
+`embodied_task_planning` was validated on a frozen development manifest of 46
+instruction-scene pairs across 20 instruction families (26 explicit synthetic
+fixtures plus 20 recorded-observation scene graphs; 28 expected executable
+`PLAN` cases and 18 deterministic clarification/perception/infeasibility/unsafe
+cases). Calibration used a separate 8-case split before the final manifest was
+frozen with configuration, catalog, prompt-version, scene, and content hashes.
+Two compact local CPU models were evaluated on the identical frozen manifest
+with schema-constrained generation and at most two bounded repairs; the
+independent evaluator in `embodied_eval.planning_metrics` re-simulates symbolic
+effects and checks status/outcomes, goals, constraints, reference resolution,
+safety content, invalid-plan acceptance, latency, and resources without
+importing the planner.
+
+| Model | Outcomes correct | Feasible plans | First-attempt semantic valid | Post-repair semantic valid | Wall mean / median / p95 / max (s) | Peak Ollama RSS (MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen2.5:1.5b-instruct` | 43/46 (93.5%) | 25/28 (89.3%) | 28.6% | 89.3% | 31.3 / 29.5 / 86.7 / 141.8 | 2537 |
+| `qwen3:1.7b` | 46/46 (100.0%) | 28/28 (100.0%) | 64.3% | 100.0% | 37.5 / 36.2 / 125.4 / 128.1 | 6138 |
+
+Independent invalid-plan acceptance count: selected 0, comparison 0; security guard cases (0 non-catalog, 0 unsafe content for selected).
+
+Calibration (8-case separate split tuned before freezing: 6 feasible + 1 clarification + 1 infeasible): `qwen2.5:1.5b-instruct` 8/8 correct, feasible 6/6, wall mean 49.3 s, peak RSS 1444 MiB; `qwen3:1.7b` 8/8 correct, feasible 6/6, wall mean 60.1 s, peak RSS 2633 MiB. `qwen3:4b` calibration took 168.3 s (success) and 448.2 s (failed after 2 repairs), peak RSS ~3174 MiB, min available ~3730 MiB and was unsuitable; its partial evidence is preserved and it was not run on the frozen set.
+
+Real-model ROS validation (`task_planner_node`, `qwen2.5:1.5b-instruct`, digest verified, isolated ROS domain 93): **PASS** — `busy_and_scene_change_late_response`=pass, `missing_model`=pass, `model_preflight`=pass, `real_model_cancellation`=pass, `real_model_timeout_late_response`=pass, `real_schema_constrained_plan`=pass, `runtime_interface_boundary_audit`=pass, `stale_scene_precheck`=pass, `unavailable_server`=pass, `unsafe_instruction_boundary`=pass; real plan wall 94.7 s, timeout wall 1.6 s, cancel ack/result 0.07/0.10 s. Checks cover schema-constrained real generation/feedback/result fields, busy rejection, real `SCENE_CHANGED` late-result rejection, pre-generation stale version/freshness `STALE_SCENE`, request timeout and real cancellation with late-response discarding and immediate node responsiveness, deterministic unsafe/ambiguity guards, `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, and runtime graph absence of execution/privileged interfaces.
+
+Failed cases are preserved with raw model attempts; no accepted plan failed independent validation/safety checks.
+
+Model/task-planning component results are not full-system benchmark episodes:
+the planning node does not execute plans or sequence skills, the frozen set is
+development data (held-out seeds 9001–9100 untouched), and all benchmark
+profiles/ablations above remain **NOT RUN**. Preserved evidence includes
+calibration runs, raw outputs/attempts (including failures and earlier
+attempts), resource samples, summary JSON, and real-model ROS validation
+results under gitignored `artifacts/task_planning/`. Detailed tables are in
+[TESTING.md](TESTING.md) and the README.

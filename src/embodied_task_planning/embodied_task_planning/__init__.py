@@ -1,3 +1,5 @@
-"""Local LLM client, structured plan schemas, referring-expression handling, semantic validation, and plan repair (scaffold; functionality planned)."""
+"""Local LLM symbolic task planning with deterministic validation."""
 
 __version__ = "0.1.0"
+
+__all__ = ["__version__"]

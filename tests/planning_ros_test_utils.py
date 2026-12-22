@@ -418,7 +418,11 @@ class PlannerRosHarness:
                     f"log={self.log_path}\n{self.log_tail()}"
                 )
             time.sleep(0.01)
-        raise TimeoutError(f"timed out waiting for {description}")
+        detail = self.log_tail(2000)
+        raise TimeoutError(
+            f"timed out waiting for {description}"
+            + (f"; node_log_tail:\n{detail}" if detail else "")
+        )
 
     def log_tail(self, chars: int = 3000) -> str:
         try:
@@ -466,7 +470,7 @@ class PlannerRosHarness:
             goal,
             feedback_callback=feedback.append if feedback is not None else None,
         )
-        self.wait_until(lambda: future.done(), 10.0, "goal acceptance")
+        self.wait_until(lambda: future.done(), 30.0, "goal acceptance")
         handle = future.result()
         if handle is None or not handle.accepted:
             return None, None

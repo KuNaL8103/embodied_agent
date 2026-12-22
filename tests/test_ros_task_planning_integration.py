@@ -331,7 +331,19 @@ def test_planner_ros_runtime_graph_audit_no_execution_or_privileged_interfaces(
     )
     services = {name for name, _ in harness.client.get_service_names_and_types()}
     topics = {name for name, _ in harness.client.get_topic_names_and_types()}
-    assert any(harness.action_name in name for name in services | topics)
+    # Integration tests share a ROS domain in one pytest process, so unrelated
+    # components from other harnesses may be visible in the global graph. Audit
+    # the planner harness's unique namespace here; isolated-domain real-model
+    # validation performs the global graph audit.
+    planner_interfaces = {
+        name
+        for name in services | topics
+        if harness.action_name in name
+        or harness.scene_topic in name
+        or harness.get_graph_service in name
+    }
+    assert any(harness.action_name in name for name in services)
+    assert any(harness.scene_topic in name for name in topics)
     forbidden_markers = (
         "/sim_eval",
         "/eval/",
@@ -341,7 +353,11 @@ def test_planner_ros_runtime_graph_audit_no_execution_or_privileged_interfaces(
         "/motion/",
     )
     for marker in forbidden_markers:
-        assert not any(marker in name for name in services), (marker, services)
-        assert not any(marker in name for name in topics), (marker, topics)
-    # No skill/motion names appear in the planner node log.
-    assert "ExecuteSkill" not in harness.log_tail(5000)
+        assert not any(marker in name for name in planner_interfaces), (
+            marker,
+            planner_interfaces,
+        )
+    # No skill/motion/privileged interface names appear in the planner node log.
+    log = harness.log_tail(5000)
+    for marker in ("ExecuteSkill", "/sim_eval", "/eval/", "/skills/execute", "/arm_controller"):
+        assert marker not in log

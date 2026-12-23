@@ -274,7 +274,8 @@ def test_planned_trajectory_execution_feedback_stale_and_scene_change(motion_sta
     from embodied_motion.trajectory_executor import TrajectoryExecutor
     from embodied_sim.configuration import load_robot_config
 
-    motion_stack.reset_scenario()
+    reset_response = motion_stack.reset_scenario()
+    assert reset_response.success, reset_response.message
     motion_stack.wait_nominal_home()
     motion_stack.wait_fresh_state()
     clear = _clear_scene(motion_stack)
@@ -283,6 +284,7 @@ def test_planned_trajectory_execution_feedback_stale_and_scene_change(motion_sta
     goal = start + np.array([0.1, -0.05, 0.02, 0.05, 0.0, -0.03, 0.02])
     plan_response = motion_stack.call_service("plan", _plan_request(start, goal, timeout=5.0))
     assert plan_response.success, plan_response.message
+    assert int(plan_response.reset_generation) == motion_stack.last_reset_generation
     timed = timed_trajectory_from_ros_message(
         plan_response.trajectory, load_robot_config(ROOT / "config")
     )

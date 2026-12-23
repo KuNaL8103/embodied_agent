@@ -101,6 +101,7 @@ class MotionStackHarness:
         self.initialized_rclpy = False
         self.node: Node | None = None
         self.clients: dict[str, Any] = {}
+        self.last_reset_generation: int | None = None
         self._executor: Any = None
         self._spin_thread: threading.Thread | None = None
         self._spin_stop = threading.Event()
@@ -301,8 +302,12 @@ class MotionStackHarness:
             if match:
                 expected = match.group(2)
                 # Wait for the diagnostics reset generation to propagate to
-                # this client and allow the motion service's own diagnostics
-                # subscription to observe it before the next planning request.
+                # this client, then synchronously confirm that the motion
+                # service's planning scene has observed the same generation.
+                # A fixed sleep races under host scheduling stalls: the motion
+                # service can still stamp the next plan with the previous
+                # generation, which the executor then reject as RESET instead
+                # of evaluating the intended precondition (e.g. STALE_START).
                 self.wait_until(
                     lambda exp=expected: (
                         str(
@@ -315,8 +320,40 @@ class MotionStackHarness:
                     5.0,
                     "diagnostics reset generation",
                 )
-                time.sleep(0.05)
+                self.sync_motion_service_reset_generation(int(expected))
+                self.last_reset_generation = int(expected)
         return response
+
+    def sync_motion_service_reset_generation(self, expected: int, timeout_s: float = 5.0) -> None:
+        """Wait until motion_service_node's planning scene observes ``expected``."""
+        from embodied_interfaces.srv import PlanJointPath
+
+        robot_cfg = self._robot_cfg()
+        home = [float(v) for v in robot_cfg.home_arm_qpos]
+        deadline = time.monotonic() + float(timeout_s)
+        last_generation: int | None = None
+        last_message = ""
+        while time.monotonic() < deadline:
+            request = PlanJointPath.Request()
+            request.start_joint_positions = home
+            request.goal_joint_positions = home
+            request.timeout_sec = 2.0
+            request.planning_backend = "direct_interpolation"
+            try:
+                response = self.call_service("plan", request, timeout_s=3.0)
+            except TimeoutError as exc:
+                last_message = str(exc)
+                time.sleep(0.05)
+                continue
+            last_generation = int(response.reset_generation)
+            last_message = str(response.message)
+            if last_generation == int(expected):
+                return
+            time.sleep(0.05)
+        raise TimeoutError(
+            "motion service reset generation did not reach "
+            f"{expected}: last_generation={last_generation} last_message={last_message!r}"
+        )
 
     def trigger_estop(self, reason: str = "test") -> Any:
         from embodied_interfaces.srv import TriggerEstop

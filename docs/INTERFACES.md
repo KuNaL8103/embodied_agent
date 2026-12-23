@@ -6,13 +6,15 @@
 scene-understanding, motion, manipulation-skill, local symbolic-planning, and
 behavior-tree executive interfaces described in this document. Custom
 `embodied_interfaces` messages/services/actions remain provisional v0
-definitions. The full evaluation node/runner is not yet implemented. Motion
-services require explicit collision-object inputs and do not query privileged
-simulator state. Perception, scene understanding, manipulation skills, local
-symbolic planning, and the executive use camera-derived observations,
-TF/joint state, scene graphs, and perception outputs only and contain no
-privileged-service clients (`eval_mode`-only evaluation interfaces are
-documented separately).
+definitions. The unified `embodied_bringup/system.launch.py` bringup and
+readiness probe compose these nodes; `scripts/instruction_cli.py` is the
+user-facing client and benchmark manifests/runner/independent system evaluator
+live in isolated evaluator tooling (see Section 7). Motion services require
+explicit collision-object inputs and do not query privileged simulator state.
+Perception, scene understanding, manipulation skills, local symbolic planning,
+and the executive use camera-derived observations, TF/joint state, scene
+graphs, and perception outputs only and contain no privileged-service clients
+(`eval_mode`-only evaluation interfaces are documented separately).
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -570,3 +572,91 @@ only when `eval_mode=true`; it is never used by autonomous decision-making.
   are published.
 - **Inference outputs:** JSON schema-validated by Pydantic; no executable code,
   shell commands, raw actuator commands, or joint trajectories from the LLM.
+
+## 7. Unified system bringup, CLI and benchmark tooling interfaces
+
+### `embodied_bringup` launch and readiness topics
+
+`ros2 launch embodied_bringup system.launch.py` exposes launch arguments:
+`scenario` (default `basic_pick_place`), `seed` (default `1001`), `headless`
+(default `true`), `viewer` (default `false`), `eval_mode` (default `false`),
+`rtf` (`1.0`), `camera_rate` (`0.25`), `camera_width` (`640`),
+`camera_height` (`480`), `config_dir` (installed package share config by
+default), `model_root` (empty resolves via `EMBODIED_MODEL_DIR`/config),
+`resource_profile` (`cpu_only`), `planner_model` (`qwen2.5:1.5b-instruct`),
+`planner_expected_digest` (empty uses committed digest),
+`planner_timeout_s` (`300.0`), `planner_keep_alive` (`0`), `planner_num_thread`
+(`-1`), `perception_timeout` (`420.0`), `scene_timeout` (`420.0`),
+`observation_wait_timeout` (`60.0`), `action_result_timeout_margin_s` (`10.0`),
+`enable_trace` (`true`), `executive_tick_period_s` (`0.02`),
+`held_grasp_visual_verification` (`config` meaning committed config value
+`false`), `auxiliary_nice` (`10`), `readiness_timeout_s` (`120.0`),
+`readiness_settle_s` (`1.5`), optional interface-name overrides
+`planner_node_action_name`/`scene_detect_action`/`scene_get_graph_service`
+(empty uses configured defaults), and `rviz` (default `false`). Existing
+`sim.launch.py`, `motion.launch.py`, `perception.launch.py`,
+`scene.launch.py`, `skills.launch.py`, `planning.launch.py` and
+`executive.launch.py` remain compatible and unchanged in interface.
+
+`system_readiness_probe` (node `system_readiness_node`) publishes
+standard `std_msgs` topics only:
+
+| Topic | Type | QoS | Payload |
+| --- | --- | --- | --- |
+| `/system/ready` | `std_msgs/msg/Bool` | Reliable, transient-local, depth 1 | `true` after all required action servers/services are ready, safety/monitor status fresh and nominal (monitor may be `WARNING`), joint states are received, and the settle interval elapsed; returns `false` if a required interface/stream degrades |
+| `/system/readiness_status` | `std_msgs/msg/String` | Reliable, transient-local, depth 1 | JSON check breakdown: action/service readiness maps, safety/monitor states, joint-state count, elapsed/readiness timeout and evaluation-boundary note |
+
+### Instruction CLI exit codes (`scripts/instruction_cli.py`)
+
+The CLI is a public-interface client only: it waits for required upstream
+actions/services and safety streams (readiness timeout default 120 s), submits
+one `ExecuteInstruction` goal, and prints structured result fields including
+status, error code, message, clarification, plan/step counts, recovery attempts,
+goal verification, final safety, wall time and trace ID/path. It supports
+positional instruction or `--instruction`, optional `--instruction-id` (generated
+when omitted), `--timeout` (default/max 1500 s, bounded by executive config),
+`--readiness-timeout`, `--json`, `--save-result PATH`, `--quiet`; SIGINT/SIGTERM
+requests goal cancellation and waits boundedly for the structured result. No
+flags expose validator/recovery/safety/collision disabling or arbitrary
+execution-option JSON; the goal sends `execution_options_json=""` and
+`resource_profile=""` so committed configuration defaults apply.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | `SUCCESS` |
+| 2 | `NEEDS_CLARIFICATION` |
+| 3 | `INFEASIBLE` |
+| 4 | `PERCEPTION_NEEDED` |
+| 5 | `FAILED` |
+| 6 | `TIMEOUT` |
+| 7 | `CANCELLED` |
+| 8 | `ESTOPPED` |
+| 9 | `SCENE_CHANGED` |
+| 10 | readiness/connection/internal CLI error or unknown status |
+| 64 | command-line usage error |
+
+### Benchmark manifests, runner and evaluator
+
+`benchmarks/manifests/*.json` are validated by
+`embodied_eval.benchmark_manifest` (JSON schema version 2; deterministic
+canonical SHA-256 `manifest_hash`; hash-bound software/config maps; episode
+fields covering identifier/suite/profile/family/split/seed/scenario/
+configuration/instruction-or-target/experimental conditions/evaluation
+criteria/deadline/retry policy/artifact location/case kind). The runner CLI
+`scripts/validation/system_benchmark_runner.py` exposes `list`, `run`, and
+`summary` subcommands with `--manifest`, `--run-root`, `--execution-mode`,
+`--profile`, `--suite`, `--family`, `--episode-id`, `--max-episodes`/`--batch-size`
+(1–3, default 1), `--dry-run`, `--list-pending`, `--resume`/`--no-resume`,
+`--retry-failed`, `--force`, `--skip-live-hash-check`, `--ros-domain-id` and
+`--startup-timeout-s`. It writes JSON attempt records under
+`<run-root>/attempts/<episode_id>__attempt_NN.json`, latest case copies under
+`<run-root>/cases/<episode_id>.json`, unique per-attempt run directories
+`<run-root>/attempt_runs/<episode_id>/attempt_NN_<timestamp>_<suffix>/` and
+`summary.json`; aggregate records include independent evaluator fields
+(`embodied_eval.system_metrics`) with explicit denominators, separate
+first-attempt/retry/final accounting, explicit operator-reset records and
+evaluation-only fault-injection metadata. Held-out episodes require
+`--execution-mode held_out_evaluation`; conflicting/incompatible records become
+`requalification_required`. `scripts/validation/system_qualification.py` adds
+`startup-audit`, `run-qualification` and `summarize` helpers. These tools are
+separate from normal runtime launch and never run inside autonomous nodes.

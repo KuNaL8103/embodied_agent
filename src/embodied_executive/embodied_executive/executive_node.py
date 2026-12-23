@@ -61,6 +61,7 @@ class ExecutiveNode:
             ("tick_period_s", -1.0),
             ("status_publish_period_s", -1.0),
             ("trace_enabled", True),
+            ("held_grasp_visual_verification", ""),
         ):
             self.node.declare_parameter(name, default)
         config_dir_raw = str(self.node.get_parameter("config_dir").value or "")
@@ -96,9 +97,24 @@ class ExecutiveNode:
         if status_period_override > 0.0:
             node_updates["status_publish_period_s"] = status_period_override
         trace_enabled = bool(self.node.get_parameter("trace_enabled").value)
+        held_grasp_param = (
+            str(self.node.get_parameter("held_grasp_visual_verification").value or "")
+            .strip()
+            .lower()
+        )
+        options_updates: dict[str, Any] = {}
+        if held_grasp_param and held_grasp_param != "config":
+            if held_grasp_param not in ("true", "false"):
+                raise ExecutiveConfigError(
+                    "held_grasp_visual_verification parameter must be 'true', 'false' or 'config'"
+                )
+            options_updates["held_grasp_visual_verification"] = held_grasp_param == "true"
         config = replace(
             config,
             interfaces=replace(config.interfaces, **interface_updates),
+            options=(
+                replace(config.options, **options_updates) if options_updates else config.options
+            ),
             node=replace(config.node, **node_updates) if node_updates else config.node,
             tracing=(config.tracing if trace_enabled else replace(config.tracing, enabled=False)),
         )

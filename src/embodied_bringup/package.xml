@@ -17,6 +17,9 @@
   <exec_depend>embodied_perception</exec_depend>
   <exec_depend>embodied_scene</exec_depend>
   <exec_depend>embodied_skills</exec_depend>
+  <exec_depend>embodied_task_planning</exec_depend>
+  <exec_depend>embodied_executive</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
   <test_depend>python3-pytest</test_depend>
 

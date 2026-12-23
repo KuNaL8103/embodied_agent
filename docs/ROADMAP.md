@@ -25,7 +25,7 @@ genuine live qualification evidence (exact outcomes documented in
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
 | Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
-| Integrated evaluation and quantitative benchmarking | Planned |
+| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit passed; all benchmark profiles/cohorts/held-out NOT RUN; bounded end-to-end live instruction qualification blocked during startup by external WSL2 host scheduling stalls with preserved attempts) |
 | Release hardening and final documentation | Planned |
 
 ## Validated capabilities
@@ -411,13 +411,73 @@ and tests/build evidence were added; all full-system benchmark results remain
   the frozen full-family manipulation cohort remain deferred/NOT RUN; bounded
   live evidence and limitations are recorded in [TESTING.md](TESTING.md).
 
+### Unified system integration and benchmark infrastructure
+
+- **Unified bringup and readiness:** `embodied_bringup/system.launch.py`
+  composes `sim_node`, independent `safety_monitor_node`,
+  `motion_service_node`, `perception_node`, `scene_node`, `skill_server_node`,
+  `task_planner_node`, `executive_node` and `system_readiness_probe` with safe
+  CPU-only defaults (`eval_mode=false`, 0.25 Hz camera, resource profile,
+  bounded planner/perception/scene timeouts, model unload, optional
+  proprioceptive held-grasp verification, auxiliary nice priority, optional
+  RViz) and installed package-share configuration (profiles/scenarios
+  included). `system_readiness_probe` publishes latched `/system/ready` and
+  `/system/readiness_status` only after all required interfaces, joint-state
+  liveness and nominal safety are observed, preventing pre-ready submissions.
+  Existing subsystem launch files remain intact.
+- **Instruction CLI:** `scripts/instruction_cli.py` waits for readiness, submits
+  one natural-language instruction through `/executive/execute_instruction`,
+  streams progress and prints structured/JSON results with trace ID/path,
+  bounded timeout, result saving, SIGINT cancellation and distinct exit codes
+  for success/clarification/infeasible/perception-needed/failure/timeout/
+  cancellation/e-stop/scene-change/readiness error. It exposes no unsafe
+  overrides and never executes model-generated code/commands.
+- **Versioned benchmark protocol and manifests:** strict schema/hash validation
+  (`embodied_eval.benchmark_manifest`) and frozen manifests under
+  `benchmarks/manifests/` for the consolidated 80-episode physical manipulation
+  successor (earlier frozen manifest/hash `a306bdac…` preserved untouched),
+  full-system instruction Smoke (12 development), Standard (50 held-out) and
+  Extended (100 held-out, ≥10 families), deferred 20 nominal instructions, 33
+  repeated evaluation-only fault scenarios and validated ablation
+  configurations (recovery, closed-loop verification, non-executing plan
+  validation boundary, evaluator-only privileged oracle localization,
+  motion-planning backend, development vs held-out arrangements). Held-out
+  seeds 9001–9100 remain reserved and rejected in development execution mode;
+  duplicate IDs/missing fields/split overlaps/incompatible hashes are rejected.
+- **Resumable bounded runner and independent system evaluator:**
+  `scripts/validation/system_benchmark_runner.py` supports suite/profile/family/
+  episode selection, bounded batches (1–3, default 1), pending listing,
+  dry-run, resume, explicit retry, unique preserved attempts, compatibility
+  checks on resume and first-attempt/retry/final aggregate accounting with
+  operator resets and fault-injection metadata disclosed separately.
+  `embodied_eval.system_metrics` independently evaluates physical/task outcomes
+  from evaluator-only ground truth, separates autonomous self-report from
+  independent task success, treats safe rejection/failure as valid safe
+  handling but not task success, and aggregates explicit-denominator metrics
+  for manipulation, planning/repair, skills/recovery, safety/contacts,
+  constraints, latencies and resources without fabricating results.
+- **Verified boundary and bounded audit evidence:** architecture checks enforce
+  privileged/evaluator/fault-injection isolation and held-out gating for new
+  bringup/CLI/runner/manifest/evaluator components. The default `eval_mode=false`
+  unified startup audit passed (all nine nodes, readiness, nominal safety, zero
+  privileged services/topics/autonomous clients, clean shutdown, no orphan
+  processes). Two bounded end-to-end live instruction qualification attempts
+  were blocked during startup by external WSL2 host scheduling stalls that
+  conservatively latched the independent monitor e-stop before any instruction
+  submission; attempts/logs are preserved, no operator reset or threshold
+  weakening occurred, and all full-system benchmarks remain **NOT RUN**.
+
 ## Planned capabilities
 
-### Integrated evaluation and quantitative benchmarking
+### Benchmark execution and held-out evaluation
 
-- Evaluation node, experiment runner, metrics computation, and execution of the
-  defined smoke/standard/extended benchmark profiles with preserved failure
-  evidence.
+- Execute the frozen consolidated manipulation cohort, deferred nominal and
+  repeated fault populations, full-system Smoke/Standard/Extended instruction
+  profiles and configured ablations with preserved failure evidence.
+- Complete held-out evaluation on reserved seeds 9001–9100 only in explicit
+  held-out evaluation mode, and complete bounded end-to-end unified-system
+  qualification when host scheduling/resource conditions permit with unchanged
+  safety thresholds.
 
 ### Release hardening and documentation
 

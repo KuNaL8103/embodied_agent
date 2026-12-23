@@ -16,11 +16,32 @@ local symbolic-planning validation uses a frozen 46-case/20-family development
 set with independent symbolic metrics and real-model ROS action checks; none
 are full-system benchmark or held-out evaluations.
 
-Configuration files:
+Configuration files and benchmark infrastructure:
 
 - `benchmarks/splits.yaml`: deterministic disjoint development/held-out seeds.
 - `benchmarks/profiles/{smoke,standard,extended}.yaml`: episode profiles.
 - `benchmarks/families/instruction_families.yaml`: 11 instruction families.
+- `benchmarks/manifests/*.json`: versioned, deterministic, hash-bound frozen
+  manifests validated by `embodied_eval.benchmark_manifest` (all NOT RUN).
+  Earlier frozen manifests are preserved under
+  `benchmarks/manifests/archive/` and `manifest_history.jsonl` when explicitly
+  refrozen with `scripts/validation/benchmark_manifests.py write --replace`.
+- `scripts/validation/benchmark_manifests.py`: manifest builder/freeze/verify.
+- `scripts/validation/system_benchmark_runner.py`: resumable bounded runner.
+- `embodied_eval.system_metrics`: independent system-level evaluation and
+  explicit-denominator metric aggregation.
+- `scripts/validation/system_qualification.py`: unified startup audit and
+  bounded qualification invocation wrapper.
+
+The preserved earlier frozen live-family manipulation manifest
+(`artifacts/manipulation_skills/live_validation/manifest/frozen_manifest.json`,
+80 development-seed episodes, hash
+`a306bdac0d08fdebb79133daf2a5497a68ae17c20101850bbd4076836e901c80`) is
+untouched. Its successor `benchmarks/manifests/physical_manipulation_consolidated_v2.json`
+keeps the identical episode IDs, family counts (30 container with 16 cube/14
+cylinder, 10 relative, 10 two-block stack, 10 three-block stack, 10 push, 10
+low-effort slip stress) and development seeds, records the legacy reference and
+requalification reason, and binds current software/config hashes.
 
 ## 1. Deterministic splits
 
@@ -346,3 +367,163 @@ Detailed per-case behavior, harness overrides and preserved attempts are in
   manipulation-family cohort remains deferred/NOT RUN, held-out seeds
   9001–9100 remain untouched, and all full-system benchmark profiles and
   ablations remain **NOT RUN**.
+
+## 13. Versioned frozen benchmark manifests (prepared; all NOT RUN)
+
+Each manifest declares manifest ID/version/schema version, suite/profile,
+declared families/minimum counts, episode count, software/config hash maps and
+required hash bindings, split seed reservations, artifact locations, default
+retry policy, and per-episode stable ID, suite/profile/family, development or
+held-out split, seed, scenario/configuration, natural-language instruction or
+structured target specification, experimental conditions (including
+evaluation-only fault-injection protocol where applicable), independent
+evaluation criteria, deadline, retry policy, expected artifact location and
+case kind (`benchmark`, `qualification` or `calibration`). Manifest hash is the
+SHA-256 of canonical JSON excluding `manifest_hash`; validation rejects missing
+fields, duplicate IDs, split/seed overlap or out-of-range seeds, invalid
+family/profile relationships, tampered hashes, incompatible hash bindings and
+held-out episodes in development execution mode. Freezing archives any prior
+manifest before writing a replacement; it is never silently overwritten.
+
+| Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
+| --- | --- | --- | --- |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `2df031e38b2ec8707aa066e94693950047e514d8702d0e4d16e4a6b0f120eb3d` |
+| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `229cb48e611650cb41b970d249099623fa66ada2939174fc569ac2afb1cee089` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (9001–9050), 11 families | `c2223f0f93b5575a1e74bbd0146c1e8796bbba161b6afac90f135c8443320f67` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (9001–9100), 11 families | `8d20f58fb1a032ae07ecf980fea0dbe6283d8a078442d566c346d25f66dd0a19` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `c85eaabf81a8183301b4752977c20a3ecd5c5cfa403ab40823b4ce309f37c86f` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `64c24a0a0b1e1730cd01416601f708202444a6ea119db819f6e3063a17bb318c` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `81af0bc245f361c059d6bbf98c06725d26a04b9ecacb692efe1469fb5c27d03a` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, max 1 attempt) | `04d7489ecd74b7adabdd0ebf368383ff4e5f980a910cb661ef811095a3ba5a4c` |
+
+Earlier hashes from the pre-formatting refreeze are preserved in
+`benchmarks/manifests/archive/` and `manifest_history.jsonl`. Held-out seeds
+9001–9100 remain untouched/reserved; `full_system_instruction_standard_v1` and
+`extended_v1` are rejected in development execution mode and require explicit
+`--execution-mode held_out_evaluation`.
+
+## 14. Resumable runner and accounting rules (runner verified; episodes NOT RUN)
+
+`scripts/validation/system_benchmark_runner.py` extends the existing
+live-validation/qualification tooling and supports suite/profile/family/episode
+selection, bounded batches (hard maximum 3, default 1), `--dry-run`,
+`--list-pending`, `--resume`/`--no-resume`, explicit `--retry-failed` and
+`--force`, config/software hash verification and compatibility checks on resume,
+unique attempt records/run directories under
+`artifacts/benchmarks/runs/<manifest_hash>/`, immediate checkpointing, and
+`list`/`summary`/`run` commands.
+
+Accounting is explicit:
+
+- Scheduled denominator = every episode in the frozen manifest; missed/failed/
+  timed-out/interrupted/cancelled/safety-stopped/error episodes remain in
+  denominators.
+- First-attempt outcomes count once per episode and are reported separately
+  from retry outcomes and final outcomes; failed attempts are preserved and
+  never overwritten or replaced with easier cases.
+- Attempt records are compatible only when recorded `manifest_hash`,
+  `required_software_hash`, `required_config_hash` and
+  `required_software_version` match the current manifest; otherwise the episode
+  is marked `requalification_required` and skipped rather than silently mixed.
+- Operator reset events are recorded explicitly; the executive and runner never
+  auto-clear e-stops or perform operator resets, and operator resets never
+  silently improve the first-attempt success rate.
+- Evaluation-only fault-injection metadata is recorded separately from task
+  success; safe rejection or explicit safe failure after fault injection is
+  valid fault-handling behavior but is not counted as a successful
+  manipulation/task outcome.
+- A partial run is never reported as a complete benchmark; the aggregate
+  summary is `NOT_RUN` with zero evaluated episodes, `PARTIAL` while scheduled
+  episodes remain unrun, and `COMPLETE` only when all scheduled episodes have
+  terminal compatible records.
+
+Commands: `python3 scripts/validation/system_benchmark_runner.py list --manifest
+<path> --pending --json`, `... run --manifest <path> --dry-run --max-episodes 1`,
+`... run --manifest <path> --max-episodes 1` (bounded batch), `... run ...
+--resume --retry-failed --max-episodes 1`, `... summary --manifest <path>`.
+
+## 15. Independent system-level evaluator and metric denominators
+
+`embodied_eval.system_metrics.evaluate_system_episode` consumes
+evaluator-only `GetGroundTruth` snapshots, optional sampled ground-truth trace,
+public executive results/traces, skill outcomes, safety status, resource
+samples and fault-injection metadata; it never supplies data to autonomous
+nodes. It records separately:
+
+- autonomous self-report: claimed success, terminal status/error code, goal
+  verification status/verified flag, skill claimed success, trace ID/path;
+- independent physical/task outcome: `evaluate_episode` results from
+  `embodied_eval.manipulation_metrics` over evaluator ground truth
+  (container pick/place, relative `left_of`, two/three-block stacks, marked
+  region push, held-slip stress), protected-object constraint checks and
+  required independent checks; `independent_task_success` is authoritative for
+  task success and is never overridden by self-reported success;
+- expected-outcome satisfaction separately: ambiguous/impossible instructions
+  may be validly clarified/safely rejected (`safe_termination=true`) but remain
+  `task_success=false`; evaluation-only fault handling may be valid safe
+  handling without task success unless independent physical success occurred.
+
+`aggregate_system_metrics(records, manifest=..., scheduled_episode_ids=...)`
+computes explicit numerator/denominator pairs:
+
+- End-to-end rates over all scheduled episodes: final task success, first-attempt
+  task success, final/first expected-outcome satisfied, safe termination,
+  not-run, timeout, interrupted, cancelled, safety-stopped, failed and success
+  counts, broken down by split and family with scheduled and evaluated
+  denominators. Missing episodes are not dropped.
+- Conditional rates over episodes where applicable: grasp/lift success
+  (independent `physically_lifted`), transport success (`transported`),
+  placement success (placement checks), stacking success (stack checks), push
+  success (displacement/containment/lateral checks), valid-plan rate (valid
+  plans / plan attempts including repairs), plan-repair episode/attempt rates,
+  skill execution success, constraint-violation frequency, recovery attempts
+  and recovery success rate (`successful recoveries / recovery attempts`),
+  motion-planning success (when skill outcomes expose planning fields),
+  contact/collision fault frequency per scheduled and evaluated episode, and
+  latency statistics (mean/median/p95/max) for total task, perception, planning/
+  LLM, plan validation, scene refresh and skill execution. Resources report
+  peak CPU/tree CPU, tree RSS, minimum available RAM, load1 and GPU memory only
+  where supplied (otherwise `NOT_MEASURED`; CPU thermal telemetry is unavailable
+  in WSL2). Integrated perception/segmentation/localization metrics are reported
+  only when supplied/measured; otherwise `NOT_MEASURED`.
+
+Every rate contains `numerator`, `denominator`, `value`; no metric value is
+fabricated when the denominator is zero (null) and unexecuted benchmarks remain
+`NOT_RUN`.
+
+## 16. Ablation configurations (defined in `ablations_v1.json`; all NOT RUN)
+
+| Ablation configuration | Arms | Enforcement |
+| --- | --- | --- |
+| `recovery_enabled_vs_disabled` | `recovery_disabled`, `recovery_enabled` | Safety/safe termination always intact |
+| `closed_loop_verification_enabled_vs_disabled` | `verification_disabled`, `verification_enabled` | Mandatory safety/preconditions never disabled; unverified results labeled `SKIPPED_UNVERIFIED` |
+| `validated_plan_boundary` | `validated_plan`, `unvalidated_plan_rejected_analysis` | Non-executing symbolic boundary only; unvalidated plan execution forbidden |
+| `localization_source` | `perception_derived_localization`, `privileged_oracle_evaluator_only` | Privileged oracle is evaluator-only and cannot reach robot execution or ordinary autonomy |
+| `motion_planning_backend` | `direct_collision_checked_interpolation`, `sampling_based_ompl` | Collision checking required in both arms |
+| `arrangement_split` | `development_arrangements`, `held_out_arrangements` | Held-out arrangements gated behind explicit held-out evaluation mode |
+
+Manifest validation rejects ablation definitions that disable safety, execute
+unvalidated plans or exempt the privileged oracle from evaluator-only isolation.
+
+## 17. Bounded integration audit and qualification status (not benchmark results)
+
+- Unified startup audit (`scripts/validation/system_qualification.py
+  startup-audit --ros-domain-id 91`): **PASS** with default `eval_mode=false`.
+  All nine nodes present (`sim_node`, `safety_monitor_node`,
+  `motion_service_node`, `perception_node`, `scene_node`, `skill_server_node`,
+  `task_planner_node`, `executive_node`, `system_readiness_node`);
+  `/system/ready` latched (18.3 s to readiness; 26.3 s total audit wall);
+  safety/monitor `NOMINAL`; zero privileged services or topics and zero
+  autonomous privileged clients; clean shutdown and zero remaining autonomy
+  processes.
+- Bounded end-to-end instruction qualification using the unified launch and
+  instruction CLI: **BLOCKED during startup by external WSL2 host scheduling
+  stalls** (two preserved attempts, development seed 1012, real local model
+  preflight/digest verified). Simulator state publication stalled 1.7–4.0 s
+  during startup, the independent monitor conservatively latched `ESTOP`, and
+  readiness was not achieved within the bounded startup timeout; no instruction
+  was submitted, no operator reset was performed and no safety threshold was
+  weakened. Attempt records/logs are preserved under gitignored
+  `artifacts/system_integration/qualification/`. These are **not** benchmark
+  episodes/results; all benchmark profiles, cohorts, deferred populations,
+  ablations and held-out evaluations remain **NOT RUN**.

@@ -436,7 +436,81 @@ stacks concurrently on a memory-constrained CPU host; verify available RAM and
 thermal/load conditions before live runs, and remember that CPU temperature
 telemetry is unavailable in WSL2.
 
-### 3.13 Configuration files
+### 3.13 Unified full-system bringup, instruction CLI and benchmark tools
+
+```bash
+source scripts/env.sh
+colcon build --symlink-install
+
+# Complete CPU-only stack, default eval_mode=false (no /sim_eval services or
+# fault-injection proxies); starts all nine nodes including readiness probe:
+ros2 launch embodied_bringup system.launch.py \
+    scenario:=basic_pick_place seed:=1012 \
+    headless:=true viewer:=false eval_mode:=false rtf:=1.0 \
+    camera_rate:=0.25 camera_width:=640 camera_height:=480 \
+    resource_profile:=cpu_only \
+    planner_model:=qwen2.5:1.5b-instruct planner_timeout_s:=300.0 \
+    planner_keep_alive:=0 enable_trace:=true rviz:=false
+
+# In a second shell, wait for readiness and submit an instruction:
+python3 scripts/instruction_cli.py \
+    "Pick up the red cube and place it inside the blue container." \
+    --instruction-id demo-1 --timeout 1500 --json \
+    --save-result artifacts/system_integration/cli_result.json
+# Human status/progress + trace id/path instead of --json:
+python3 scripts/instruction_cli.py \
+    "Pick up the red cube and place it inside the blue container."
+# Ctrl-C in the launch terminal cleanly stops nodes/workers; confirm with
+# `ros2 node list` (or `ps`) that no autonomy processes remain.
+
+# Default eval_mode=false startup audit (read-only readiness/boundary check,
+# no instruction):
+python3 scripts/validation/system_qualification.py startup-audit \
+    --ros-domain-id 91 --timeout-s 120
+
+# Benchmark manifest verification, bounded dry-run/list, resumable run, summary:
+python3 scripts/validation/benchmark_manifests.py verify
+python3 scripts/validation/benchmark_manifests.py write --replace   # archive prior manifest on refreeze
+python3 scripts/validation/system_benchmark_runner.py list \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --pending --json
+python3 scripts/validation/system_benchmark_runner.py run \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --family single_object_pick_place --max-episodes 1 --dry-run
+# Bounded live qualification (single qualification episode; evidence under
+# artifacts/system_integration/qualification/):
+python3 scripts/validation/system_benchmark_runner.py run \
+    --manifest benchmarks/manifests/system_integration_qualification_v1.json \
+    --max-episodes 1 --qualification-mode --ros-domain-id 89
+```
+
+Notes and resource assumptions:
+
+- `system.launch.py` defaults to `eval_mode=false`; privileged evaluation
+  services/fault injection are absent unless evaluator tooling explicitly
+  requests evaluation mode. The CLI exposes no unsafe overrides; the timeout is
+  bounded by committed executive configuration (default/max 1500 s).
+- Configuration and launch/RViz resources resolve from the installed
+  `share/embodied_bringup` package (complete `config/` tree including
+  profiles/scenarios); `EMBODIED_AGENT_ROOT` remains used for local assets/models
+  and remains the documented setup for the pinned Menagerie/Panda assets and
+  local model snapshots. `model_root`/`EMBODIED_MODEL_DIR` can point at the local
+  model snapshot directory.
+- Resource-friendly defaults: `camera_rate=0.25`, `resource_profile=cpu_only`,
+  simulator/safety core share a dedicated logical CPU on hosts with ≥8 CPUs
+  while auxiliary nodes run with `nice 10` (`auxiliary_nice`), planner timeout
+  `300 s`, immediate model unload (`planner_keep_alive=0`), proprioceptive
+  `held_grasp_visual_verification=config` (committed default `false`) while
+  fresh post-placement/final verification remains mandatory.
+- On WSL2, external host scheduling stalls of 1–4 s can trigger the
+  conservative independent-monitor wall-stale e-stop during startup or long
+  inference. Stop, verify the robot is stationary, use the existing explicit
+  `/safety/reset` workflow for a new run (never auto-clear), and preserve failed
+  attempts/evidence. The bounded end-to-end unified-system qualification was
+  blocked this way during startup (no instruction submitted); the
+  `eval_mode=false` startup audit passed and benchmark results remain NOT RUN.
+
+### 3.14 Configuration files
 
 | File | Purpose |
 | --- | --- |

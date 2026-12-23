@@ -779,3 +779,98 @@ dependency validation** from **potential issues** for future work.
   into `scene_node`), and inspect the separate evaluator JSONL injection
   records. Never route autonomous packages through `/sim_eval` or import
   `embodied_eval` from autonomous code.
+
+## H. Unified full-system bringup, CLI and benchmark infrastructure issues
+
+### 53. `system.launch.py` fails with missing scenario/config file
+
+- **Symptom:** `sim_node` or another node fails with `configuration file not
+  found: .../share/embodied_bringup/config/scenarios/...yaml` or missing
+  `profiles/cpu_only.yaml`.
+- **Root cause:** installed package data was incomplete or flattened by an
+  older build (for example profiles/scenarios not installed into their
+  subdirectories), or a manually supplied `config_dir` points to a directory
+  without the complete config tree.
+- **Resolution:** rebuild the workspace with `colcon build --symlink-install`;
+  `embodied_bringup` now installs `config/*.yaml`, `config/profiles/*.yaml`
+  and `config/scenarios/*.yaml` from its package share and `system.launch.py`
+  defaults `config_dir` to that installed tree. If overriding `config_dir`,
+  pass a complete config directory (all node YAML files + profiles + scenarios).
+  Do not hardcode a source checkout path in launch files.
+
+### 54. `system_readiness_node` never publishes `/system/ready` even though nodes start
+
+- **Symptom:** readiness stays false, `system_benchmark_runner` waits until
+  startup timeout, or CLI reports `SYSTEM_NOT_READY`.
+- **Root cause:** readiness requires all action servers, services, best-effort
+  joint states, latched simulator/monitor safety streams and a settle window.
+  Common causes: wrong `ROS_DOMAIN_ID` between the launch shell and the client,
+  a required node died (e.g., missing installed config), incompatible QoS
+  (joint states are best-effort), or the independent safety monitor latched
+  e-stop due a host scheduling stall.
+- **Resolution:** use the same `ROS_DOMAIN_ID`/localhost discovery environment
+  for launch and client (source `scripts/env.sh` in both shells; runner/audit
+  scripts propagate the explicit domain internally). Inspect launch logs for
+  node failures, `/safety/status` and `/safety/monitor_status`, and
+  `/system/readiness_status`. On a latched e-stop verify the robot is stationary
+  and use the explicit `/safety/reset` workflow for a new run; never auto-clear
+  or raise stale thresholds. Under WSL2 host stalls (simulator state publication
+  delayed 1–4 s), the independent monitor conservatively latches e-stop during
+  startup; preserve the failed attempt/logs, cool down, and retry as a fresh
+  bounded attempt rather than bypassing safety.
+
+### 55. Instruction CLI exits with 10 or 64, or JSON/trace fields are empty
+
+- **Symptom:** CLI returns exit 10 with `SYSTEM_NOT_READY`/`CLI_ERROR` or exit
+  64 with usage error; clarification/plan/trace fields absent.
+- **Root cause:** exit 10 indicates readiness/connection/internal failure
+  before/while submitting; exit 64 indicates invalid arguments (missing/too-long
+  instruction >1000 chars, timeout ≤0 or >1500 s, both positional and
+  `--instruction`, both not provided). Exit 2/3/4/5/6/7/8/9 correspond to
+  executive outcomes `NEEDS_CLARIFICATION`/`INFEASIBLE`/`PERCEPTION_NEEDED`/
+  `FAILED`/`TIMEOUT`/`CANCELLED`/`ESTOPPED`/`SCENE_CHANGED` and are not CLI
+  crashes. No trace/plan exists when an instruction is clarified/rejected
+  before execution or when a goal never reaches the executive.
+- **Resolution:** source `scripts/env.sh`, ensure the unified stack is running
+  in the same ROS domain and wait for `/system/ready`; use `--json` or
+  `--save-result PATH` to capture full structured fields including trace
+  id/path when produced. The CLI deliberately exposes no flags to disable
+  validation/safety/collision checks or inject arbitrary execution options; do
+  not attempt to add them as a workaround.
+
+### 56. Benchmark manifest verification/resume fails with hash or requalification errors
+
+- **Symptom:** `benchmark_manifests.py verify` reports live hash mismatches;
+  runner reports `manifest_hash mismatch`, `requalification_required`, or
+  rejects a held-out manifest.
+- **Root cause:** manifests bind required software/config hashes and a content
+  hash. Editing source/config/scripts after freezing invalidates live hashes;
+  previous attempt records referencing a different manifest/hash become
+  `requalification_required` and are skipped rather than silently mixed.
+  Standard/Extended/held-out manifests contain reserved seeds 9001–9100 and
+  are rejected by default development execution mode.
+- **Resolution:** freeze manifests after code/config edits with
+  `python3 scripts/validation/benchmark_manifests.py write --replace` (archives
+  the previous manifest under `benchmarks/manifests/archive/` and appends
+  `manifest_history.jsonl`); verify with `verify`. Preserve earlier attempts and
+  legacy artifacts; never hand-edit manifests or delete failed attempts. Use
+  `--execution-mode held_out_evaluation` only for explicit held-out evaluation,
+  and never use held-out seeds for development/tuning. `--skip-live-hash-check`
+  is diagnostic only and should not be used to mix incompatible runs.
+
+### 57. Runner reports `PARTIAL` or `COMPLETE` unexpectedly / partial run confusion
+
+- **Symptom:** summary `complete=false` with `aggregation_status=PARTIAL`, or
+  first-attempt success differs from final success.
+- **Root cause:** aggregate status is `NOT_RUN` with zero evaluated episodes,
+  `PARTIAL` while any scheduled episode lacks a compatible terminal record, and
+  `COMPLETE` only when all scheduled episodes have terminal compatible records.
+  First-attempt and retry/final outcomes are deliberately separate; missed,
+  failed, interrupted, timed-out, cancelled and safety-stopped episodes remain
+  in denominators. Incompatible old-manifest records are excluded from current
+  aggregation and shown as `requalification_required`.
+- **Resolution:** resume with compatible manifest/config and bounded
+  `--max-episodes` (1–3, default 1), using `--retry-failed`/`--force`
+  explicitly for retries; inspect `attempts/`, `cases/`, `attempt_runs/` logs
+  and `summary.json`. Do not report a partial run as a complete benchmark or
+  replace difficult cases/seeds.

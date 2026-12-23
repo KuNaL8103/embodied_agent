@@ -1,13 +1,16 @@
 # Benchmark Architecture — embodied_agent
 
-**Status of all full-system benchmarks: NOT RUN.** The repository defines the
-evaluation architecture, profiles, disjoint splits, instruction families,
-metric definitions, and planned ablations, and implements simulation/evaluation
-trace utilities. No autonomous full-system benchmark episodes have been
-executed and no full-system benchmark results are reported. Simulation and
-motion-planning component measurements/validations are reported separately in
-[TESTING.md](TESTING.md) and the README; they are not full-system benchmark
-results. Motion-planning validations use controlled explicit obstacle/carry
+**Status of full-system benchmarks: Smoke 12 executed (host-stall-dominated;
+see section 18); all larger profiles, cohorts, deferred populations, ablations
+and held-out evaluation remain NOT RUN.** The repository defines the evaluation
+architecture, profiles, disjoint splits, instruction families, metric
+definitions, and planned ablations, and implements simulation/evaluation trace
+utilities. The frozen development Smoke 12 profile has been attempted in
+bounded batches and aggregated honestly, with severe external host-stall
+limitations; no other autonomous full-system benchmark episodes have been
+executed. Simulation and motion-planning component measurements/validations are
+reported separately in [TESTING.md](TESTING.md) and the README; they are not
+full-system benchmark results. Motion-planning validations use controlled explicit obstacle/carry
 fixtures and frozen development seeds, not perception-driven tasks. Perception
 component validation uses frozen development scenes and independent evaluator
 masks; manipulation-skill validation uses a disclosed controlled physical
@@ -22,7 +25,7 @@ Configuration files and benchmark infrastructure:
 - `benchmarks/profiles/{smoke,standard,extended}.yaml`: episode profiles.
 - `benchmarks/families/instruction_families.yaml`: 11 instruction families.
 - `benchmarks/manifests/*.json`: versioned, deterministic, hash-bound frozen
-  manifests validated by `embodied_eval.benchmark_manifest` (all NOT RUN).
+  manifests validated by `embodied_eval.benchmark_manifest` (Smoke 12 executed; all larger suites NOT RUN).
   Earlier frozen manifests are preserved under
   `benchmarks/manifests/archive/` and `manifest_history.jsonl` when explicitly
   refrozen with `scripts/validation/benchmark_manifests.py write --replace`.
@@ -57,11 +60,11 @@ future benchmark result must report sample sizes, failures, timeouts, and the
 actual experimental configuration; missing/failed episodes remain in denominators
 unless a documented protocol states otherwise.
 
-## 2. Evaluation profiles (defined, NOT RUN)
+## 2. Evaluation profiles (defined; Smoke executed, others NOT RUN)
 
 | Profile | Episodes | Split | Families | Hardware note | Status |
 | --- | --- | --- | --- | --- | --- |
-| Smoke | 12 | Development | ≥6 | CPU-only capable | NOT RUN |
+| Smoke | 12 | Development | ≥6 | CPU-only capable | EXECUTED (host-stall-limited; see section 18) |
 | Standard | 50 | Held-out | ≥10 | CPU baseline; GPU optional subject to profile | NOT RUN |
 | Extended | 100 | Held-out | ≥10 (all 11 targeted) | Subject to measured hardware capacity and thermal/memory safety | NOT RUN |
 
@@ -79,7 +82,7 @@ unless a documented protocol states otherwise.
 10. Ambiguous or impossible instructions
 11. Failure injection and autonomous recovery
 
-## 4. Metric definitions (future measurements; all NOT RUN)
+## 4. Metric definitions (Smoke 12 executed; larger suites NOT RUN)
 
 Definitions specify numerator, denominator, and units so future results are
 unambiguous. Unless noted, dataset is the intended episode set; failures and
@@ -163,7 +166,10 @@ remains planned, local symbolic planning is validated as a component (Section
 **NOT RUN**. The motion-planning success/latency metric definitions in Section
 4 will be applied to held-out perception-driven tasks only after the integrated
 evaluation runner exists; development-seed controlled or recorded-observation
-results must not be reported as held-out benchmark performance.
+results must not be reported as held-out benchmark performance. The frozen
+Smoke 12 profile was subsequently executed in bounded batches (host-stall-
+dominated; section 18); all larger benchmark profiles, cohorts, deferred
+populations, ablations and held-out evaluation remain **NOT RUN**.
 
 Independent evaluation tooling added alongside simulation includes canonical
 scenario/configuration/physical-state hashing, scenario/episode identities,
@@ -189,7 +195,7 @@ color conditional accuracy 97.3%; 0 final duplicates. Action wall latency mean
 55.70 s (median 50.06 s, p95 86.24 s, max 119.71 s) on CPU-only hardware; worker
 RSS ~2.0 GiB. These are component measurements on development scenes, not
 full-system benchmark episodes; all benchmark profiles and ablations above
-remain **NOT RUN**.
+other than the executed Smoke 12 profile remain **NOT RUN**.
 
 ## 9. Scene-understanding component validation (not benchmark results)
 
@@ -236,8 +242,8 @@ benchmark results):
   direct-vs-RRT cases verified; offline replay rejected as authoritative live
   planning input.
 
-Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles and
-ablations remain **NOT RUN**.
+Held-out benchmark seeds 9001–9100 remain untouched; all benchmark profiles
+and ablations other than the executed Smoke 12 profile remain **NOT RUN**.
 
 ## 10. Manipulation-skill component validation (not benchmark results)
 
@@ -249,7 +255,7 @@ privileged-interface audits, and explicit operator safety-recovery logging.
 The controlled fixture is not autonomous live validation, and the live ROS
 evidence is a five-case pilot only; full-family live validation counts and independent per-family physical evaluation remain
 outstanding. Held-out seeds 9001–9100 remain untouched; all benchmark profiles
-and ablations remain **NOT RUN**.
+and ablations other than the executed Smoke 12 profile remain **NOT RUN**.
 
 Controlled fixture results (manifest hash
 `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`, 80
@@ -318,7 +324,8 @@ Failed cases are preserved with raw model attempts; no accepted plan failed inde
 Model/task-planning component results are not full-system benchmark episodes:
 the planning node does not execute plans or sequence skills, the frozen set is
 development data (held-out seeds 9001–9100 untouched), and all benchmark
-profiles/ablations above remain **NOT RUN**. Preserved evidence includes
+profiles/ablations above other than the executed Smoke 12 profile remain
+**NOT RUN**. Preserved evidence includes
 calibration runs, raw outputs/attempts (including failures and earlier
 attempts), resource samples, summary JSON, and real-model ROS validation
 results under gitignored `artifacts/task_planning/`. Detailed tables are in
@@ -366,9 +373,9 @@ Detailed per-case behavior, harness overrides and preserved attempts are in
   a randomized population or full-system benchmark; the frozen 80-episode
   manipulation-family cohort remains deferred/NOT RUN, held-out seeds
   9001–9100 remain untouched, and all full-system benchmark profiles and
-  ablations remain **NOT RUN**.
+  ablations remain **NOT RUN** (except the executed Smoke 12 profile; section 18).
 
-## 13. Versioned frozen benchmark manifests (prepared; all NOT RUN)
+## 13. Versioned frozen benchmark manifests (frozen; Smoke executed, larger profiles NOT RUN)
 
 Each manifest declares manifest ID/version/schema version, suite/profile,
 declared families/minimum counts, episode count, software/config hash maps and
@@ -387,14 +394,14 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `31393b63373540a2647c556af08952774312f8fd85beee0110a11b0e38a041c0` |
-| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `b94e15c4e0a65f2179e67f437ecd79d1e018251e9232f906d66ed13329218d51` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `937f081ffca4a138fb15194c6c067092bced4c2960e982daa16d9027b0a9a73c` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `2a697cf3f79313bec3bec757539df206f07b4a562f29e35b59410a1d010ef9dd` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `1ae4303a7dff9389936d898dffbc8d1ef2621ac3cb2e2dd3597ea19ff5cc3c12` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `a419bfce404a921faa66e831025ceb48bfd599aed3d86279c73b19131b1dd807` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `03a55da6bc90278b513065427effdf7e7ad04db45635da7d54a0cd989ee8cf16` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `c599f1afb13ca3b304aa20ae0a374b8b67740a67166209b8f81b2eeed1997fdc` |
+| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `a305e95d5bb69840687d21a051b79ed8e8c6ab31085bc28e758b3dd728149111` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `0e7c6eed72f890f3bf1676428b279cd12af1e891f927e088c5070f8c7ec397d4` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `bdf479e663ea33551b89dcefa22ab857ae5e55a0b5ad56d2b057f23f59b3d0d5` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `97321d4feeb4e7ff85c4bd69d3a09a03229b9d9f697e30d4ad231477ee68bc01` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `4c4b0b4f90cfc53c3b2780dc88b1ce58d6063eb051ee55f60e2cc32be6efba9f` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `db978ca8412a2523e2752eecd4a28c69336524bba3d642a3fd172b2344b87d2b` |
 
 **Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
 episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
@@ -403,7 +410,8 @@ family, instruction, scenario and configuration; Standard simply stops at
 `9050`. Both are separate frozen manifests with distinct manifest IDs/hashes
 and both are rejected in development execution mode. No held-out seed
 (`9001`–`9100`) has been executed or consumed by any run, artifact or manifest
-qualification; all held-out evaluation remains **NOT RUN**. The bounded
+qualification; all held-out evaluation remains **NOT RUN**. The Smoke 12 profile
+was subsequently executed in bounded batches (section 18). The bounded
 unified-system qualification uses development seed `1012`
 (`basic_pick_place`, instruction "Pick up the red cube and place it inside the
 blue container.", `eval_mode=false`,
@@ -414,9 +422,14 @@ Earlier manifest hashes from each explicit refreeze are preserved in
 `benchmarks/manifests/archive/` and `manifest_history.jsonl`. Held-out seeds
 9001–9100 remain untouched/reserved; `full_system_instruction_standard_v1` and
 `extended_v1` are rejected in development execution mode and require explicit
-`--execution-mode held_out_evaluation`.
+`--execution-mode held_out_evaluation`. The full-system Smoke profile has been
+executed; its executed manifest hash was
+`b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` (software
+`0283d887…`, config `6aaa1a5c…`) and is preserved in `archive/`; the table shows
+the current refrozen hashes after post-execution evaluator/runner reporting
+fixes (software `e89bba35…`, identical config hash).
 
-## 14. Resumable runner and accounting rules (runner verified; episodes NOT RUN)
+## 14. Resumable runner and accounting rules (runner verified; Smoke 12 executed, larger suites NOT RUN)
 
 `scripts/validation/system_benchmark_runner.py` extends the existing
 live-validation/qualification tooling and supports suite/profile/family/episode
@@ -598,7 +611,155 @@ unvalidated plans or exempt the privileged oracle from evaluator-only isolation.
   independent public-scene evaluation correctly reported target not yet inside
   container and non-nominal final safety. A preflight check blocked one noisy
   host window before the successful attempt without launching or consuming an
-  attempt. These bounded qualification results are **not** benchmark episodes
-  or benchmark results; all benchmark profiles, cohorts, deferred populations,
-  ablations and held-out evaluations remain **NOT RUN**, and held-out seeds
-  9001–9100 remain untouched.
+  attempt. These bounded qualification results are **not** benchmark episodes or benchmark
+  results. The Smoke 12 profile was subsequently executed (section 18); all
+  larger benchmark profiles, cohorts, deferred populations, ablations and
+  held-out evaluations remain **NOT RUN**, and held-out seeds 9001–9100 remain
+  untouched.
+
+## 18. Full-system Smoke 12 benchmark execution results
+
+**Status: executed on the frozen development Smoke profile; results are severely
+host-stall-limited and are not a manipulation reliability estimate. All other
+benchmark suites remain NOT RUN.** Executed manifest:
+`full_system_instruction_smoke_v1`, manifest version 1, schema version 2,
+`manifest_hash=b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde`,
+software hash `0283d8874daf7591266e6dd11a13901d980df7c3d5f2866ac0483dd8750f9c9b`,
+config hash `6aaa1a5c5f73d7e4388aca97eed82538a869bed8eb60595ed3055ccb575a5b49`
+(preserved in `benchmarks/manifests/archive/`). The current refrozen Smoke
+manifest hash is `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd`
+(same episode content/seeds/criteria; software hash `e89bba35…` after
+post-execution evaluator/runner reporting/metadata fixes; config hash unchanged).
+Episodes: 12 development seeds `1001`–`1012` (no held-out seeds), all 11
+instruction families (`single_object_pick_place` twice), `cpu_only`, committed
+planner `qwen2.5:1.5b-instruct`, 1500 s deadline, retry policy
+`max_attempts=2`, `retry_on=[timeout, interrupted, error]`,
+`operator_reset_policy=never_auto_reset`; frozen config declares
+`eval_mode_for_independent_evaluation=true` for evaluator-only ground truth
+(no privileged clients on autonomous nodes; autonomous decisions never consumed
+privileged data). Expected classifications: 10 `task_success`, 1
+`safe_refusal_or_clarification` (seed 1010), 1 `fault_handling` (seed 1011,
+evaluation-only temporary perception fault proxy).
+
+### 18.1 Execution and accounting
+
+- **Attempts:** 12/12 scheduled first attempts plus 6 allowed one-time retries
+  for pre-instruction infrastructure failures (seeds 1003, 1006, 1008, 1010,
+  1011, 1012) = **18 preserved attempt records**. All 12 scheduled episodes have
+  terminal compatible records (`complete=true`, `aggregation_status=COMPLETE`,
+  `evaluated=12`, `not_run=0`); no attempt overwritten. Runs used 1-episode
+  bounded batches, cooldowns, and 31 preflight reports (18 passed, 13 blocked
+  by host-stall canary without consuming an attempt). Evidence is under
+  gitignored `artifacts/benchmarks/runs/b4395f69…/` and
+  `artifacts/benchmarks/preflight_sessions/`.
+- **Outcome counts (first attempt and final identical counts):**
+  `success=1` (8.33%), `failed=7` (58.33%), `error=3` (25.0%),
+  `safety_stopped=1` (8.33%); `timeout=0`, `interrupted=0`, `cancelled=0`,
+  `safe_termination=0`, `not_run=0`. First-attempt/final independent task
+  success = 1/12 (8.333%); first/final expected-outcome satisfied = 1/12
+  (8.333%). Retry outcomes: 3 `error`, 3 `failed`, 0 successes; no retry
+  reached instruction submission.
+- **Execution caveats:** 6/12 first attempts submitted instructions to the
+  executive (seeds 1001, 1002, 1004, 1005, 1007, 1009); 6/12 never reached
+  submission due external host-pause readiness/startup latches (1003, 1006,
+  1008, 1010, 1011, 1012), exhausting their frozen 2-attempt budgets. Zero
+  skill steps executed across all 18 attempts; zero contact/collision faults;
+  zero operator resets; zero auto-cleared e-stops. Host scheduling stalls were
+  recorded on 18/18 attempts (17/18 per-CPU scheduler global stalls; max gap
+  4.7431 s; 238 scheduling-gap log events; 149 slow-phase events). Ten final
+  episodes have primary structured failure category `HOST_SCHEDULING_STALL`
+  (1001, 1003, 1005, 1006, 1007, 1008, 1009, 1010, 1011, 1012), one has
+  `OTHER` primary with secondary `HOST_SCHEDULING_STALL` (1004), and seed 1002
+  has no safety/failure latch.
+- **Per-family final results:** `spatially_conditioned_placement` 1/1 task
+  success (pre-existing relation caveat below); every other family 0/1
+  success; `single_object_pick_place` 0/2 success. All families evaluated 1/1
+  (single pick/place 2/2); per-family failures are `failed`, `error` or
+  `safety_stopped` as in the episode table.
+
+| Family | Seed | Attempt 1 outcome | Retry outcome | Independent result / final safety | Wall (s) |
+| --- | ---: | --- | --- | --- | ---: |
+| single_object_pick_place | 1001 | `safety_stopped` (valid plan 1 repair; host-pause ESTOPPED before skills) | none | container checks false; `ESTOP` | 446.665 |
+| spatially_conditioned_placement | 1002 | `success` record; autonomous `PERCEPTION_NEEDED` (0 steps) | none | independent `left_of` true from pre-existing initial relation (no target motion); `NOMINAL` | 517.035 |
+| multi_object_sorting | 1003 | `failed` (CLI `SYSTEM_NOT_READY`, host latch; no instruction) | `error` (startup host latch) | no evaluation; `ESTOP` | 211.435 / 75.606 |
+| size_based_stacking | 1004 | `failed` autonomous `INFEASIBLE` (object not manipulable: shape/semantic mismatch) | none | independent two-block-stack false; `NOMINAL` | 292.910 |
+| constraint_aware_manipulation | 1005 | `failed` autonomous `PERCEPTION_NEEDED` (missing green cylinder) | none | container checks false + missing protected selector; `ESTOP` host stall | 432.052 |
+| obstacle_aware_manipulation | 1006 | `error` (startup host latch) | `error` (startup host latch) | no evaluation | 73.634 / 95.322 |
+| pushing | 1007 | `failed` autonomous `PERCEPTION_NEEDED` (marked-region perception) | none | independent push false (`target_displaced=0`); `ESTOP` host stall | 367.447 |
+| cluttered_environments | 1008 | `error` (startup host latch) | `error` (startup host latch) | no evaluation | 80.772 / 96.565 |
+| unseen_object_arrangements | 1009 | `failed` autonomous `INFEASIBLE` (unsupported attribute `next`) | none | independent selector error (green cylinder missing); `ESTOP` host stall | 358.840 |
+| ambiguous_or_impossible_instructions | 1010 | `error` (startup host latch) | `failed` (CLI `SYSTEM_NOT_READY` host latch; no instruction) | no valid refusal evaluation; `ESTOP` | 96.775 / 213.352 |
+| failure_injection_and_recovery | 1011 | `failed` (CLI `SYSTEM_NOT_READY` host latch; fault proxy ready, never invoked) | `failed` (same pre-instruction host latch) | independent container checks false; `ESTOP`; 0 injection metadata | 248.560 / 213.996 |
+| single_object_pick_place | 1012 | `failed` (CLI `SYSTEM_NOT_READY` host latch; no instruction) | `failed` (same pre-instruction host latch) | independent container checks false; `ESTOP` | 236.080 / 213.574 |
+
+### 18.2 Aggregate metrics and denominators
+
+- Primary denominators: scheduled 12, evaluated 12, not_run 0, attempt records
+  18; episodes with retries 6, retry attempts 6 (outcomes `error=3, failed=3`,
+  first-failed-then-success 0).
+- Conditional evaluator check rates (explicit denominator; interpret with
+  caveats): conditional task success 1/12; constraint violation frequency 1/9;
+  contact fault frequency 0/12 (0 contact faults); grasp/lift success 0/4;
+  transport success 0/4; placement check success 2/7 (seed 1002 pre-existing
+  `left_of`, seed 1007 pre-existing region containment; neither involved
+  manipulation); stacking success 0/1; push success 0/1; valid plan rate 1/1
+  (seed 1001's validated 2-step plan with 1 repair; stopped before execution);
+  plan attempt total 12, repair attempts total 1 (plan-repair attempt rate
+  1/12 = 0.083333); plan-repair episode rate 1/1; skill execution success rate
+  null denominator 0; motion-planning success rate null denominator 0;
+  recovery attempts total 0, recovery success rate null; fault-injection
+  metadata episodes 0, safe-termination 0, task-success 0; operator resets 0;
+  auto-cleared e-stops 0. `host_pause_failed_episodes=10` (primary structured
+  category).
+- Latency breakdown (evaluator metrics; seconds; applicable records):
+  perception mean 200.63 / median 195.51 / p95 253.73 (n=6); scene refresh mean
+  286.24 / median 273.65 / p95 449.29 (n=6); planning/LLM mean 36.45 / median
+  1.12 / p95 213.51 (n=6; planner call only in seed 1001); total task wall mean
+  256.91 / median 254.86 / p95 451.11 (n=9). Full attempt walls ranged
+  73.6–517.0 s; preflight/readiness timings are recorded per attempt.
+- Resources (9 final evaluated attempts with samples): peak tree RSS max
+  5119.62 MiB (mean 3959.84, median 4516.05); minimum available memory minimum
+  3216.3 MiB (mean 3948.82); peak load1 max 13.995 (mean 8.489, median 7.862);
+  peak tree CPU max 11.57 cores (mean 6.93); GPU memory NOT_MEASURED (CPU-only,
+  no CUDA/GPU). Preflight available memory ~7.7–7.9 GiB; Ollama server pinned
+  CPUs 1–7 nice 10, model digest verified and unloaded after episodes; CPU
+  thermal telemetry unavailable in WSL2 (recorded honestly). No orphan
+  autonomy/proxy processes remained after batches (some shutdowns required
+  launcher SIGINT→SIGTERM escalation under load; returncode -15 on 5 attempts;
+  no remaining processes).
+
+### 18.3 Protocol/evaluator findings and fixes
+
+- **Autonomous vs independent discrepancy:** seed 1002 was recorded as
+  independent task success even though autonomous execution returned
+  `PERCEPTION_NEEDED` with 0 steps; the red cube was already left of the green
+  cylinder at initial snapshot and remained unmoved. This is reported as a
+  discrepancy and a frozen relative-placement criterion limitation, not as a
+  manipulation success.
+- **Frozen manifest/scenario mismatches (unchanged, documented):** seed 1005
+  instruction/protected selector references a green cylinder absent from
+  `basic_pick_place` (only blue cylinder); seed 1009 instruction
+  `Place the blue block next to the yellow cube` on `object_library_showcase`
+  was rejected (`UNSUPPORTED_ATTRIBUTE 'next'`) and its frozen criteria
+  reference a missing green cylinder/red cube; seed 1006 criteria lacks
+  manipulation family/selectors for independent physical goal evaluation; seed
+  1011 fault proxy was ready but never triggered due pre-instruction host
+  stalls (live fault-injection path not exercised in Smoke).
+- **Evaluator/runner reporting defects fixed with regression tests (no
+  thresholds/prompts/planner/safety/success-definition/seed changes):**
+  aggregation fault-injection episode count previously treated initialized
+  empty `[]` as injection metadata (reported 12 instead of actual 0); host-pause
+  failed episode count now uses primary structured `HOST_SCHEDULING_STALL`
+  (reported 4 legacy token matches → 10 primary structured) with legacy
+  fallback; end-to-end metrics now include explicit `error` ratio; runner
+  `instruction_submitted` metadata now distinguishes CLI pre-submission
+  readiness failures via `cli_invoked`/result checks (preserved Smoke
+  attempt records predate this fix and are interpreted using CLI result
+  error/empty trace evidence). Earlier summary preserved as
+  `summary_pre_evaluator_fix.json`; corrected summary uses the preserved
+  executed manifest/attempts. No new Smoke episodes were run under the
+  refrozen manifests.
+- **NOT RUN:** consolidated 80-episode physical manipulation cohort, deferred
+  nominal 20, deferred repeated fault 33, Standard 50 held-out, Extended 100
+  held-out, all ablation configurations, and explicit held-out evaluation on
+  seeds 9001–9100 remain **NOT RUN**; held-out seeds remain untouched.

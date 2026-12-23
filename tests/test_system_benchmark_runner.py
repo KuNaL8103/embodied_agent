@@ -484,3 +484,44 @@ def test_runner_summary_cli_and_manifest_tamper_rejection(tmp_path, capsys):
             )(),
             verify_live=False,
         )
+
+
+def test_instruction_submission_metadata_distinguishes_cli_readiness_failures():
+    readiness_failure = {
+        "status": "FAILED",
+        "error_code": "SYSTEM_NOT_READY",
+        "task_id": "",
+        "trace_id": "",
+        "message": "system not ready within 120.0 s",
+    }
+    assert runner._instruction_was_submitted(readiness_failure) is False
+    assert (
+        runner._instruction_was_submitted(
+            {"status": "FAILED", "error_code": "CLI_ERROR", "task_id": "", "trace_id": ""}
+        )
+        is False
+    )
+    assert (
+        runner._instruction_was_submitted(
+            {"status": "FAILED", "error_code": "GOAL_REJECTED", "task_id": "", "trace_id": ""}
+        )
+        is False
+    )
+    assert (
+        runner._instruction_was_submitted(
+            {"status": "SUCCESS", "error_code": "", "task_id": "task-1", "trace_id": "t"}
+        )
+        is True
+    )
+    assert (
+        runner._instruction_was_submitted(
+            {"status": "ESTOPPED", "error_code": "ESTOPPED", "task_id": "task-1", "trace_id": "t"}
+        )
+        is True
+    )
+    assert (
+        runner._instruction_was_submitted(
+            {"status": "TIMEOUT", "error_code": "CLI_WAIT_TIMEOUT", "task_id": "", "trace_id": ""}
+        )
+        is True
+    )

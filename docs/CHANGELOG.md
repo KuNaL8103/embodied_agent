@@ -2,6 +2,63 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Full-system Smoke benchmark execution
+
+### Added / executed
+
+- **Smoke 12 full-system benchmark execution:** executed the frozen
+  `full_system_instruction_smoke_v1` profile (12 development seeds 1001–1012,
+  all 11 instruction families; executed manifest hash
+  `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` preserved
+  in `benchmarks/manifests/archive/`; current refrozen hash
+  `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd`) in bounded
+  one-episode batches with 31 recorded preflight sessions (18 passed, 13
+  host-stall canary blocked without consuming attempts). 12/12 scheduled
+  episodes attempted; 18 preserved attempts (12 first attempts + 6 allowed
+  one-time pre-instruction retries exhausted); 12/12 terminal records
+  (`complete=true`). Outcomes: `success=1` (seed 1002 independent `left_of`
+  already true initially while autonomous returned `PERCEPTION_NEEDED`/0 steps),
+  `failed=7`, `error=3`, `safety_stopped=1`; 0 safe_termination/timeout/
+  cancelled/interrupted/not_run; 6/12 instruction submissions; 0 skill
+  executions, 0 contact faults, 0 operator resets, 0 auto-cleared e-stops.
+  External host scheduling stalls were recorded on 18/18 attempts (max gap
+  4.7431 s; 238 gap events; 149 slow-phase events; 10 primary
+  `HOST_SCHEDULING_STALL` episodes). Peak tree RSS 5119.62 MiB, min available
+  memory 3216.3 MiB, peak load1 13.995, CPU max 11.57 cores; CPU thermal
+  telemetry unavailable in WSL2. Per-family/per-episode outcomes, aggregation
+  denominators and protocol findings are in
+  [BENCHMARKS.md](BENCHMARKS.md#18-full-system-smoke-12-benchmark-execution-results).
+- **Smoke-exposed reporting/metadata fixes with regression tests:** evaluator
+  aggregation fault-injection episode count now requires actual injection
+  metadata/truthy records (empty initialized `fault_injection=[]` no longer
+  counted as 12/12; Smoke corrected to 0 actual metadata); host-pause failed
+  episode count uses primary structured `HOST_SCHEDULING_STALL` category with
+  legacy token fallback (Smoke corrected from 4 to 10 primary host-stall final
+  episodes); end-to-end metrics include explicit `error` ratio; benchmark
+  runner distinguishes `cli_invoked` from confirmed instruction submission
+  (CLI pre-submission `SYSTEM_NOT_READY` failures no longer record
+  `instruction_submitted=true`). No detection/segmentation thresholds, LLM
+  prompts/models/repair thresholds, planner margins/collision policies, safety
+  thresholds, task success definitions or seeds were changed. All eight
+  manifests were refrozen preserving prior archives/history; preserved
+  preserved Smoke attempts were re-aggregated against the archived executed manifest
+  with the corrected evaluator (raw pre-fix summary preserved).
+- **Tests/verification:** Ruff check/format clean 288 files; **483 unit
+  passed**; **48 architecture passed**; simulation non-render 15 passed + 1
+  host-contention failure passed isolated; render **8 passed**; integration
+  non-render non-model 44 passed + 1 host-contention failure passed isolated;
+  colcon build 10 packages 2m5s; colcon test 22/0/0/0 1m11s; manifest verify
+  PASS; `git diff --check` clean.
+- **Known limitations:** Smoke evidence is host-stall-dominated and not a
+  manipulation reliability estimate; 6/12 episodes never reached instruction
+  submission; zero skill executions; live fault-injection proxy was not
+  triggered; frozen protocol/scenario findings (seed 1002 pre-satisfied
+  relation; seeds 1005/1009 criteria/scenario mismatches; seed 1006 missing
+  physical selectors) are documented for future documented versioned revision,
+  not altered. Consolidated 80-episode physical cohort, deferred nominal 20,
+  deferred fault 33, Standard 50, Extended 100, ablations and held-out
+  evaluation remain **NOT RUN**; held-out seeds 9001–9100 remain untouched.
+
 ## [Unreleased] — Unified full-system bringup, instruction CLI and benchmark infrastructure
 
 ### Added
@@ -39,7 +96,7 @@ All notable changes to `embodied_agent` are documented in this file.
   builder/freezer/verifier with archive-on-refreeze/history. Eight versioned
   manifests under `benchmarks/manifests/`: consolidated 80-episode physical
   manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched;
-  composition/seeds unchanged; current hash `31393b63…`), full-system
+  composition/seeds unchanged; current hash `c599f1af…`), full-system
   instruction Smoke 12 development, Standard 50 held-out (seeds 9001–9050,
   nested first-50 subset of Extended with identical per-seed assignment) and
   Extended 100 held-out (seeds 9001–9100, 11 families), deferred nominal 20,
@@ -130,7 +187,8 @@ All notable changes to `embodied_agent` are documented in this file.
   safe host-pause `ESTOPPED` stop, and one noisy preflight canary blocked an
   additional launch without consuming an attempt. All benchmark profiles,
   cohorts, deferred populations, ablations and held-out evaluations remain
-  **NOT RUN**, and held-out seeds 9001–9100 remain untouched.
+  **NOT RUN** at that time (Smoke 12 was subsequently executed; see the section
+  above), and held-out seeds 9001–9100 remain untouched.
 
 ### Known limitations
 

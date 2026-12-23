@@ -516,3 +516,72 @@ def test_aggregate_reports_not_run_without_records_and_never_fabricates():
     assert aggregate["conditional"]["conditional_task_success_evaluated_only"]["value"] is None
     assert aggregate["conditional"]["grasp_success_rate"]["value"] is None
     assert aggregate["resources"]["gpu_memory_mib"]["status"] == "NOT_MEASURED"
+
+
+def test_aggregate_fault_injection_and_host_pause_counts_use_actual_evidence():
+    base = {
+        "manifest_hash": "m",
+        "required_software_hash": "s",
+        "required_config_hash": "c",
+        "required_software_version": "v",
+    }
+    records = [
+        {
+            **base,
+            "episode_id": "ep_empty_fault_list",
+            "attempt": 1,
+            "status": "failed",
+            "episode_outcome": "failed",
+            "evaluation": {
+                "episode_outcome": "failed",
+                "task_success": False,
+                "expected_outcome_satisfied": False,
+                "metrics": {"fault_injection_metadata_present": False},
+            },
+            "fault_injection": [],
+            "failure_category": "HOST_SCHEDULING_STALL",
+            "secondary_failure_categories": ["SAFETY_LATCHED"],
+        },
+        {
+            **base,
+            "episode_id": "ep_error_host",
+            "attempt": 1,
+            "status": "error",
+            "episode_outcome": "error",
+            "evaluation": {},
+            "fault_injection": [],
+            "failure_category": "HOST_SCHEDULING_STALL",
+            "secondary_failure_categories": ["SAFETY_LATCHED"],
+        },
+        {
+            **base,
+            "episode_id": "ep_task_other_with_host_secondary",
+            "attempt": 1,
+            "status": "failed",
+            "episode_outcome": "failed",
+            "evaluation": {
+                "episode_outcome": "failed",
+                "task_success": False,
+                "expected_outcome_satisfied": False,
+                "metrics": {},
+            },
+            "failure_category": "OTHER",
+            "secondary_failure_categories": ["HOST_SCHEDULING_STALL"],
+        },
+    ]
+    aggregate = aggregate_system_metrics(
+        records,
+        scheduled_episode_ids=[
+            "ep_empty_fault_list",
+            "ep_error_host",
+            "ep_task_other_with_host_secondary",
+        ],
+    )
+    assert aggregate["fault_injection"]["episodes_with_fault_injection"] == 0
+    assert aggregate["host_pause_failed_episodes"] == 2
+    assert aggregate["end_to_end"]["error"] == {
+        "numerator": 1,
+        "denominator": 3,
+        "value": 0.333333,
+    }
+    assert aggregate["outcome_counts"] == {"error": 1, "failed": 2}

@@ -888,7 +888,14 @@ dependency validation** from **potential issues** for future work.
   `--max-episodes` (1–3, default 1), using `--retry-failed`/`--force`
   explicitly for retries; inspect `attempts/`, `cases/`, `attempt_runs/` logs
   and `summary.json`. Do not report a partial run as a complete benchmark or
-  replace difficult cases/seeds.
+  replace difficult cases/seeds. Aggregation now counts fault-injection
+  episodes only from actual recorded/evaluator metadata (not empty
+  placeholders), counts primary structured `HOST_SCHEDULING_STALL` failures,
+  and reports terminal `error` explicitly; `cli_invoked` is distinct from
+  confirmed `instruction_submitted` when the CLI exits before readiness.
+  When host scheduling stalls repeatedly force monitor e-stops before
+  instruction submission, preserve attempts and stop bounded retries instead of
+  weakening safety thresholds or endlessly retrying.
 
 ### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
 

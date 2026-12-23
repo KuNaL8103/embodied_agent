@@ -2274,6 +2274,30 @@ def _classify_episode_failure(
     return "OTHER", []
 
 
+def _instruction_was_submitted(result_payload: dict[str, Any]) -> bool:
+    """Distinguish CLI pre-submission failures from executive goal submission."""
+
+    if not isinstance(result_payload, dict):
+        return False
+    error_code = str(result_payload.get("error_code", "") or "").upper()
+    task_id = str(result_payload.get("task_id", "") or "")
+    trace_id = str(result_payload.get("trace_id", "") or "")
+    if (
+        error_code
+        in (
+            "SYSTEM_NOT_READY",
+            "CLI_ERROR",
+            "CLI_INTERRUPTED",
+            "GOAL_NOT_ACCEPTED",
+            "GOAL_REJECTED",
+        )
+        and not task_id
+        and not trace_id
+    ):
+        return False
+    return bool(result_payload.get("status"))
+
+
 def _new_attempt_run_dir(run_root: Path, episode_id: str, attempt: int) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     unique = uuid.uuid4().hex[:8]
@@ -2380,6 +2404,7 @@ def execute_episode(
         "secondary_failure_categories": [],
         "fault_injection": [],
         "failures": [],
+        "cli_invoked": False,
         "instruction_submitted": False,
     }
     launch_process: SystemLaunchProcess | None = None
@@ -2798,7 +2823,7 @@ def execute_episode(
             str(cli_result_path),
         ]
         cli_started = time.monotonic()
-        record["instruction_submitted"] = True
+        record["cli_invoked"] = True
         with (
             cli_stdout_path.open("w", encoding="utf-8") as stdout_handle,
             cli_stderr_path.open("w", encoding="utf-8") as stderr_handle,
@@ -2863,6 +2888,7 @@ def execute_episode(
                 }
         if not result_payload.get("instruction_id"):
             result_payload["instruction_id"] = instruction_id
+        record["instruction_submitted"] = _instruction_was_submitted(result_payload)
         record["result"] = result_payload
         trace_path = str(result_payload.get("trace_path", "") or "")
         trace_exists = bool(trace_path) and Path(trace_path).is_dir()

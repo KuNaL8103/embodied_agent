@@ -672,9 +672,13 @@ under `<run-root>/attempts/<episode_id>__attempt_NN.json`, latest case copies
 under `<run-root>/cases/<episode_id>.json`, unique per-attempt run directories
 `<run-root>/attempt_runs/<episode_id>/attempt_NN_<timestamp>_<suffix>/` and
 `summary.json`. Attempt records include host preflight checks, runtime tuning,
-scheduler-gap monitor evidence, readiness history and categorized failure
-(`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`, `READINESS_TIMEOUT`,
-`STARTUP_RACE`, `CODE_FAILURE`, `OTHER`).
+scheduler-gap monitor evidence, readiness history, `cli_invoked` vs confirmed
+`instruction_submitted` status, and categorized failure (`HOST_SCHEDULING_STALL`,
+`SAFETY_LATCHED`, `READINESS_TIMEOUT`, `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`).
+Aggregated summaries include explicit end-to-end `error` ratios, structured
+primary host-pause failure counts (`host_pause_failed_episodes`), and
+fault-injection counts based on actual recorded/evaluator metadata rather than
+empty placeholder lists.
 
 `embodied_eval.system_metrics` supports evaluator-only `GetGroundTruth`
 snapshots in explicit `eval_mode=true` and a `public_scene_graph_fresh_observation`

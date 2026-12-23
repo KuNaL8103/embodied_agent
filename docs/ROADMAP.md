@@ -25,7 +25,7 @@ genuine live qualification evidence (exact outcomes documented in
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
 | Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
-| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; all benchmark profiles/cohorts/held-out NOT RUN) |
+| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; full-system Smoke 12 executed and aggregated in bounded batches with host-stall-dominated outcomes; consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN) |
 | Release hardening and final documentation | Planned |
 
 ## Validated capabilities
@@ -42,7 +42,9 @@ genuine live qualification evidence (exact outcomes documented in
   Ollama/Qwen3 structured output, py_trees, and TOPPRA timing.
 - Configuration/resource profiles, static privileged-boundary architecture
   checks, benchmark seed splits/profiles/metric definitions, and GitHub Actions
-  CI. All benchmark results remain **NOT RUN**.
+  CI. The Smoke 12 profile was subsequently executed in bounded batches
+  (host-stall-dominated; see BENCHMARKS.md); all larger benchmark suites and
+  held-out evaluation remain **NOT RUN**.
 
 ### MuJoCo simulation and ROS 2 integration
 
@@ -127,8 +129,9 @@ genuine live qualification evidence (exact outcomes documented in
   feature-based demonstrations (FK/IK reach, Cartesian approach/retreat,
   planner comparison, collision-aware execution/tracking, carried transport,
   independent-monitor e-stop). Motion studies are component validation, not
-  full-system benchmark results; all full-system benchmark results remain
-  **NOT RUN**.
+  full-system benchmark results; the Smoke 12 profile was executed in bounded
+  batches (host-stall-dominated; see BENCHMARKS.md) and all larger full-system
+  benchmark suites remain **NOT RUN**.
 
 ### Event-driven open-vocabulary perception
 
@@ -166,7 +169,8 @@ genuine live qualification evidence (exact outcomes documented in
   accuracy 97.3%; 0 final duplicates; 6/6 predefined targeted requests
   completed with honest misses/ambiguity; all concurrent safety checks passed.
   These are perception component validations, not full-system benchmark
-  results; all benchmark results remain **NOT RUN**.
+  results; the Smoke 12 profile was executed in bounded batches (see
+  BENCHMARKS.md) and all larger benchmark suites remain **NOT RUN**.
 
 ### RGB-D 3D scene understanding and spatial reasoning
 
@@ -220,8 +224,9 @@ update mean 94.24 s dominated by CPU model inference, downstream pipeline mean
 sequence passed (ID stability 1.0, 0 duplicate tracks). Offline
 perception-derived direct-vs-RRT planning study verified semantic/container and
 unknown-obstacle collision effects. Five genuine public figures (63–315 KB)
-and tests/build evidence were added; all full-system benchmark results remain
-**NOT RUN**.
+and tests/build evidence were added; the Smoke 12 profile was executed in
+bounded batches (host-stall-dominated; see BENCHMARKS.md) and all larger
+full-system benchmark suites remain **NOT RUN**.
 
 ### Autonomous geometric manipulation skills
 
@@ -262,7 +267,9 @@ and tests/build evidence were added; all full-system benchmark results remain
   stacks, >=10 marked-region pushes, and genuine physical slip detection)
   remains outstanding; the frozen 80-episode runner and independent physical
   evaluator are implemented. These are component validation results, not
-  full-system benchmark results; all full-system benchmarks remain **NOT RUN**.
+  full-system benchmark results; the Smoke 12 profile was executed in bounded
+  batches (host-stall-dominated; see BENCHMARKS.md) and all larger full-system
+  benchmarks remain **NOT RUN**.
 - Controlled physical-fixture validation (frozen development seeds, disclosed
   non-autonomous fixture; frozen manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`)
   passed every family threshold: 76/80 episodes succeeded (95.0%) with 80/80
@@ -346,8 +353,9 @@ and tests/build evidence were added; all full-system benchmark results remain
 - Deterministic guarded outcomes do not require model inference; planning
   outputs are symbolic and are not executed by the planner node. Full live
   perception→planning→executive integration and full-family live manipulation
-  validation remain future work; all held-out benchmark profiles remain
-  **NOT RUN**.
+  validation remain future work; the Smoke 12 profile was subsequently executed
+  in bounded batches (host-stall-dominated; see BENCHMARKS.md), while all
+  larger benchmark profiles and held-out evaluation remain **NOT RUN**.
 
 ### Reactive behavior-tree executive and bounded recovery
 
@@ -468,16 +476,38 @@ and tests/build evidence were added; all full-system benchmark results remain
   processes) and one bounded end-to-end live qualification episode passed on
   development seed 1012 with real local models, fresh public scene-graph
   independent evaluation, final `NOMINAL` safety and clean shutdown (prior
-  host-stall attempts preserved; no thresholds weakened). All full-system
-  benchmarks remain **NOT RUN** and held-out seeds 9001–9100 remain untouched.
+  host-stall attempts preserved; no thresholds weakened).
+- **Full-system Smoke 12 execution:** frozen development Smoke manifest
+  (`full_system_instruction_smoke_v1`, executed hash `b4395f69…` archived;
+  current refrozen hash `f4c0b0fc…` after reporting/metadata fixes) was
+  attempted in bounded one-episode batches with 31 preflight reports (18 pass,
+  13 host-stall blocked without consuming attempts), 12/12 scheduled episodes
+  attempted, 18 preserved attempts (12 first attempts + six allowed one-time
+  pre-instruction retries exhausted), 12/12 terminal records. Outcomes:
+  `success=1` (seed 1002 independent `left_of` already true initially vs
+  autonomous `PERCEPTION_NEEDED` discrepancy), `failed=7`, `error=3`,
+  `safety_stopped=1`; 0 `safe_termination`/timeout/cancelled/interrupted/
+  not_run; 6/12 instruction submissions, 0 skill executions, 0 contact faults,
+  0 operator resets, 0 auto-cleared e-stops. External WSL2 host stalls affected
+  18/18 attempts (max gap 4.7431 s; 10 primary `HOST_SCHEDULING_STALL` episodes);
+  results are documented honestly in [BENCHMARKS.md](BENCHMARKS.md) and are not
+  a reliability estimate. Smoke-exposed reporting defects (fault-injection
+  aggregate count, host-pause count, explicit error ratio, instruction-submitted
+  metadata) were fixed with regression tests; frozen protocol/scenario
+  findings (1002 pre-satisfied relation, 1005/1009 criteria/scenario mismatches,
+  1006 missing selectors, 1011 fault proxy unexercised) are documented for
+  future versioned revision. Consolidated 80-episode cohort, deferred
+  nominal/fault populations, Standard/Extended profiles, ablations and
+  held-out evaluation remain **NOT RUN**; held-out seeds 9001–9100 untouched.
 
 ## Planned capabilities
 
 ### Benchmark execution and held-out evaluation
 
 - Execute the frozen consolidated manipulation cohort, deferred nominal and
-  repeated fault populations, full-system Smoke/Standard/Extended instruction
-  profiles and configured ablations with preserved failure evidence.
+  repeated fault populations, Standard/Extended instruction profiles and
+  configured ablations with preserved failure evidence (Smoke 12 was executed;
+  host-stall-dominated results documented in BENCHMARKS.md).
 - Complete held-out evaluation on reserved seeds 9001–9100 only in explicit
   held-out evaluation mode; Standard (seeds 9001–9050) is a nested first-50
   subset of Extended (9001–9100).

@@ -11,8 +11,8 @@ the implemented reactive behavior-tree executive and bounded recovery
 subsystem, and the implemented unified full-system bringup, instruction CLI,
 versioned benchmark manifests, resumable bounded benchmark runner and
 independent system-level evaluator (`embodied_eval.benchmark_manifest` and
-`embodied_eval.system_metrics`). Full-system quantitative benchmark results
-remain **NOT RUN**.
+`embodied_eval.system_metrics`). Full-system Smoke 12 benchmark execution was attempted and aggregated (host-stall-dominated; see
+[BENCHMARKS.md](BENCHMARKS.md)); all larger benchmark suites and held-out evaluation remain **NOT RUN**.
 
 ## 1. System context
 
@@ -1068,6 +1068,9 @@ layer over the existing subsystems:
   manifests and execute bounded resumable batches with preflight checks,
   scheduler-gap evidence, readiness failure categories, explicit `--force`
   requalification preserving older attempts, and compatibility checks.
+  Aggregated summaries distinguish fault-injection metadata presence, primary
+  structured host-pause failures, and explicit terminal error outcomes, and
+  record CLI invocation separately from confirmed instruction submission.
 - **Runtime/static isolation:** `embodied_bringup` runtime modules and launch
   files contain no evaluator/fault-injection imports or privileged interface
   references; `instruction_cli.py` has no privileged clients or dynamic
@@ -1079,7 +1082,11 @@ layer over the existing subsystems:
   instruction qualification passed on development seed 1012 with
   `eval_mode=false`, real local models, independent public-scene evaluation,
   final safety `NOMINAL` and clean shutdown (no operator resets; prior
-  host-stall attempts preserved); all benchmark results remain **NOT RUN**.
+  host-stall attempts preserved). The full-system Smoke 12 profile was executed
+  and aggregated in bounded batches (12/12 scheduled terminal, 18 attempts,
+  host-stall-dominated; per-episode/aggregate results in BENCHMARKS.md); all
+  larger benchmark profiles, cohorts, ablations and held-out evaluation remain
+  **NOT RUN**.
 
 ## 9. Verified vs planned summary
 
@@ -1093,11 +1100,11 @@ layer over the existing subsystems:
 | Safety | Contact monitoring + independent monitor | Contact classes, degraded faults, latched e-stop, explicit reset; separate monitor limits/faults/workspace/stale-state policies with actual e-stop integration |
 | ROS motion interfaces | Services + bringup | `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene`, `motion.launch.py` with `eval_mode=false` default |
 | Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
-| Evaluation and benchmarking | Independent system evaluator, versioned manifests and resumable runner | Hashing, JSONL traces, evaluator client, component metrics, benchmark manifest validation/hashes, independent system metrics/aggregation (evaluator ground truth and `eval_mode=false` public scene-graph mode) and resumable bounded runner implemented and tested; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; all benchmark profiles/cohorts/held-out evaluation remain **NOT RUN** |
+| Evaluation and benchmarking | Independent system evaluator, versioned manifests and resumable runner | Hashing, JSONL traces, evaluator client, component metrics, benchmark manifest validation/hashes, independent system metrics/aggregation (evaluator ground truth and `eval_mode=false` public scene-graph mode) and resumable bounded runner implemented and tested; eval_mode=false startup audit and bounded live qualification passed; full-system Smoke 12 executed and aggregated (host-stall-dominated; 18 preserved attempts, 12/12 terminal); consolidated/deferred/Standard/Extended/ablations/held-out remain **NOT RUN** |
 | Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
 | Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
 | Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); bounded live runtime qualification 1/1 episode `SUCCESS` with all evaluator-only physical checks true; frozen 80-episode full-family cohort not executed; full-system benchmarks NOT RUN |
 | Local symbolic planning | Deterministic grounding/ambiguity guards, local schema-constrained LLM planning, symbolic validation, bounded repair, `/planner/plan_task` | Implemented and validated: frozen 46-case/20-family development evaluation comparing two compact CPU models with independent evaluator metrics, calibration/tuning evidence, preserved failures/raw outputs, and real-model ROS action validation (success, busy, stale/scene-change rejection, cancellation, timeout, unavailable server/model, boundary audit); no plan execution in this subsystem; see README/TESTING/BENCHMARKS |
 | Executive | Behavior-tree execution and autonomous recovery | Implemented and verified by deterministic unit/mock-ROS tests plus bounded genuine live qualification (real models/perception/MuJoCo and eval-only fault scenarios; exact completed outcomes in TESTING/BENCHMARKS); full randomized nominal and repeated-fault populations deferred to consolidated benchmarking |
-| Benchmarks | Profiles/splits/families/metrics and versioned frozen manifests | Defined, schema/hash validated and frozen; all results **NOT RUN** (motion studies and bounded startup audits are component validation, not full-system benchmarks) |
+| Benchmarks | Profiles/splits/families/metrics and versioned frozen manifests | Defined, schema/hash validated and frozen; full-system Smoke 12 executed and aggregated (host-stall-dominated, 1 independent success pre-existing relation, 0 skill executions); consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

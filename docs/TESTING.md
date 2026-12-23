@@ -10,12 +10,17 @@ reactive behavior-tree executive with bounded recovery, cancellation,
 fresh-observation goal verification and evaluation-only fault injection, plus
 the unified full-system bringup/readiness probe, user-facing instruction CLI,
 versioned benchmark manifests, resumable bounded runner and independent
-system-level evaluator locally and in CPU-only CI. All full-system benchmark
-profiles, cohorts, deferred populations, ablations and held-out evaluation
-remain **NOT RUN**; the default `eval_mode=false` unified startup audit passed
-and one bounded end-to-end live instruction qualification episode passed with
-real local models and independent public scene-graph evaluation (prior
-host-stall attempts preserved). Perception, scene-understanding, motion-planning,
+system-level evaluator locally and in CPU-only CI. The frozen full-system
+**Smoke 12** profile was executed and aggregated in bounded one-episode batches
+(18 preserved attempts: 12 first + 6 one-time pre-instruction retries; 12/12
+terminal records; host-stall-dominated — 1 independent task success from a
+pre-existing relation, 0 skill executions; detailed tables in
+[BENCHMARKS.md](BENCHMARKS.md)). The consolidated 80-episode cohort, deferred
+nominal/fault populations, Standard/Extended profiles, ablations and held-out
+evaluation remain **NOT RUN**; the default `eval_mode=false` unified startup
+audit passed and one bounded end-to-end live instruction qualification episode
+passed with real local models and independent public scene-graph evaluation
+(prior host-stall attempts preserved). Perception, scene-understanding, motion-planning,
 manipulation-skill, local symbolic-planning, executive and system-integration
 studies below are component/bounded-live validation on frozen development
 scenes, recorded or synthetic observations, controlled explicit fixtures,
@@ -277,14 +282,15 @@ current commit is verified on `main` before reporting completion.
 | --- | --- | --- |
 | `ruff check .` | PASS | `All checks passed!` (288 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **481 passed** (71 deselected, 53.76 s; includes unified bringup/readiness, CLI status/exit/result handling, manifest schema/hash/gating, public-scene and ground-truth system evaluator/denominator aggregation, runner preflight/classification/requalification/accounting, runtime affinity tests plus existing suites) |
-| `pytest -m architecture tests/architecture` | PASS | **48 passed** (13.26 s; existing isolation plus bringup/CLI/runner/manifest privileged-boundary, held-out gating and oracle-isolation checks) |
-| `pytest -m "sim and not render" tests` | PASS | **16 passed** (54.86 s; includes skill physical fixture and cylinder hold stability regression) |
-| `pytest -m render tests` | PASS | **8 passed** (28.30 s; local headless EGL) |
-| `pytest -m "integration and not render and not models" tests` | PASS | **45 passed** together in 208.38 s (ROS/integration suite including scene, skill, monitor, motion, symbolic-planning mock action and executive mock-ROS action/snapshot/cancellation/recovery tests) |
-| `pytest -m models tests/test_perception_real_models.py` | PASS | **2 passed** in 152.24 s (real pinned pipeline + real ROS action; local weights) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 1 min 11 s; `embodied_bringup` installs `system.launch.py`, installed `config/` tree (27 YAML entries incl. profiles/scenarios), RViz config and readiness console script |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 1 min 5 s) |
+| `pytest -m unit tests` | PASS | **483 passed** (71 deselected, 100.91 s; includes unified bringup/readiness, CLI status/exit/result handling, manifest schema/hash/gating, public-scene/ground-truth evaluator, aggregation fault-injection/host-pause/error accounting, runner preflight/classification/requalification/instruction-submit metadata/runtime affinity tests plus existing suites) |
+| `pytest -m architecture tests/architecture` | PASS | **48 passed** (24.65 s; existing isolation plus bringup/CLI/runner/manifest privileged-boundary, held-out gating and oracle-isolation checks) |
+| `pytest -m "sim and not render" tests` | CONTENTION CAVEAT | 15 passed, 1 failed (`test_controlled_three_block_stack_and_push_region_physically_succeed` under external host stalls); isolated rerun **passed** in 63.48 s; failure preserved honestly |
+| `pytest -m render tests` | PASS | **8 passed** (60.82 s; local headless EGL) |
+| `pytest -m "integration and not render and not models" tests` | CONTENTION CAVEAT | 44 passed, 1 failed (`test_estop_latch_reset_scenario_and_stale_goal_policy` under external host stalls, 406.03 s full run); isolated rerun **passed** in 20.15 s |
+| Full-system Smoke 12 execution (`full_system_instruction_smoke_v1`, executed manifest hash `b4395f69…` archived) | EXECUTED / HOST-STALL-LIMITED | 12/12 scheduled episodes attempted; 18 preserved attempts (12 first + 6 one-time pre-instruction retries); 12/12 terminal records; outcomes `success=1` (seed 1002 pre-existing `left_of` independent relation vs autonomous `PERCEPTION_NEEDED`/0 steps), `failed=7`, `error=3`, `safety_stopped=1`; 0 safe_termination/timeout/cancelled/interrupted/not_run; 6/12 instruction submissions; 0 skill executions, 0 contact faults, 0 operator resets; 10 primary `HOST_SCHEDULING_STALL` episodes; max host gap 4.7431 s; see BENCHMARKS.md section 18 and `artifacts/benchmarks/` |
+| `pytest -m models tests/test_perception_real_models.py` | PASS (previous run) | **2 passed** in 152.24 s (real pinned pipeline + real ROS action; local weights; not rerun in Smoke validation because perception code unchanged) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 2 min 5 s; `embodied_bringup` installs `system.launch.py`, installed `config/` tree (27 YAML entries incl. profiles/scenarios), RViz config and readiness console script |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 1 min 11 s) |
 | Unified startup audit (`system_qualification.py startup-audit`) | PASS | Default `eval_mode=false`, development seed 1013: all nine nodes present, `/system/ready` true (20.4 s from preflight start including 5 s scheduler canary), safety/monitor `NOMINAL`, zero privileged services/topics, zero autonomous privileged clients, clean shutdown, zero remaining autonomy processes; 27.2 s total wall |
 | Bounded end-to-end live instruction qualification (`system_qualification.py run-qualification`) | PASS — COMPLETE | Development seed 1012, `basic_pick_place`, real local `qwen2.5:1.5b-instruct`, `eval_mode=false`, manifest hash `03a55da6…`, 461.5 s episode / 404.9 s CLI. Autonomous `SUCCESS` with verified fresh `inside` goal; independent fresh public scene-graph evaluation passed (`privileged_ground_truth_used=false`, footprint/floor/inside checks); final safety `NOMINAL`, zero contact faults, trace + `/bt/snapshot`, runtime boundary clean, clean shutdown, zero operator resets. Prior attempts preserved (two startup host-pause timeouts and one safe host-pause `ESTOPPED` stop); one noisy preflight window blocked without launching |
 | Scene/perception/skill/planning/executive-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill/planning ROS mock integration, executive core/fault-injection/mock-ROS integration, planning core/evaluator/boundary tests) |
@@ -963,8 +969,9 @@ metadata key in the obstacle-injection helper) are preserved under each case's
 `attempts/` directory. These bounded single-case/development-seed qualification
 results are component evidence, not a randomized benchmark population; the
 frozen 80-episode manipulation-family cohort remains deferred/NOT RUN, held-out
-seeds 9001–9100 remain untouched, and all full-system benchmark profiles and
-ablations remain **NOT RUN**.
+seeds 9001–9100 remain untouched, and all larger full-system benchmark
+profiles and ablations remain **NOT RUN** (Smoke 12 executed; see
+BENCHMARKS.md).
 
 ### Unified full-system bringup, CLI, benchmark manifests, runner and evaluator
 
@@ -1057,8 +1064,10 @@ consuming an attempt. Evidence is preserved under gitignored
 `artifacts/system_integration/qualification/` (attempt records, logs,
 invocation/preflight/result JSON and attempt run directories). These are
 bounded single-case component/integration qualification results, **not**
-benchmark results; all benchmark profiles/cohorts/ablations/held-out
-evaluations remain **NOT RUN** and held-out seeds 9001–9100 remain untouched.
+benchmark results; the Smoke 12 profile was executed in bounded batches
+(host-stall-dominated; see BENCHMARKS.md) and all larger benchmark
+profiles/cohorts/ablations/held-out evaluations remain **NOT RUN** and held-out
+seeds 9001–9100 remain untouched.
 
 ## 6. Known test limitations
 
@@ -1073,13 +1082,24 @@ evaluations remain **NOT RUN** and held-out seeds 9001–9100 remain untouched.
   checks, not a complete autonomous benchmark population. Benchmark manifests,
   runner and independent evaluator are implemented and unit/dry-run tested, but
   no full-system benchmark profile, consolidated 80-episode cohort, deferred
-  population, ablation or held-out evaluation was executed (all NOT RUN).
+  population, ablation or held-out evaluation was executed; the Smoke 12
+  profile was executed in bounded batches (host-stall-dominated; see
+  BENCHMARKS.md) while all larger benchmark suites remain NOT RUN.
   Bounded end-to-end unified-system qualification passed once on development
   seed 1012 with `eval_mode=false` and independent public-scene evaluation;
   earlier host-stall attempts are preserved and no safety threshold was
-  changed. WSL2 host scheduling stalls remain an external risk for longer
-  runs, with host preflight canaries, runtime tuning and honest preserved
-  failures. Motion-planning studies use
+  changed. The full-system Smoke 12 profile was executed in bounded batches and
+  aggregated (12/12 scheduled episodes attempted, 18 attempts including six
+  one-time pre-instruction retries, 12/12 terminal records), but external WSL2
+  host scheduling stalls dominated the run: 10 primary `HOST_SCHEDULING_STALL`
+  failures, only 6/12 instruction submissions, zero skill executions, and one
+  independent task success (seed 1002 pre-existing relation vs autonomous
+  `PERCEPTION_NEEDED`). Smoke-exposed evaluator/runner reporting defects were
+  fixed with regression tests (fault-injection aggregate count, host-pause
+  failure count, explicit end-to-end error ratio, instruction-submitted
+  metadata); no safety/success definitions/seeds were tuned. WSL2 host
+  scheduling stalls remain an external risk, with bounded preflight canaries,
+  runtime tuning and preserved failures; all larger suites remain NOT RUN. Motion-planning studies use
   explicit controlled obstacle and carried-object fixtures; the offline scene
   motion study uses genuine recorded perception-derived scene graphs explicitly
   marked non-authoritative for live planning, while live scene validation uses

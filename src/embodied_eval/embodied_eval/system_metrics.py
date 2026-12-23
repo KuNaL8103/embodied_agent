@@ -999,6 +999,7 @@ def aggregate_system_metrics(
         "cancelled": _ratio(status_counts.get("cancelled", 0), len(scheduled)),
         "safety_stopped": _ratio(status_counts.get("safety_stopped", 0), len(scheduled)),
         "failed": _ratio(status_counts.get("failed", 0), len(scheduled)),
+        "error": _ratio(status_counts.get("error", 0), len(scheduled)),
         "success": _ratio(status_counts.get("success", 0), len(scheduled)),
     }
     # Conditional rates (evaluated episodes where the metric is applicable).
@@ -1181,7 +1182,7 @@ def aggregate_system_metrics(
             (_record_evaluation(final_records[episode]).get("metrics") or {}).get(
                 "fault_injection_metadata_present", False
             )
-            or (final_records[episode].get("fault_injection") is not None)
+            or bool(final_records[episode].get("fault_injection"))
         )
     ]
     fault_safe_terminations = sum(
@@ -1202,12 +1203,17 @@ def aggregate_system_metrics(
         if isinstance(resets, list):
             for item in resets:
                 operator_resets.append({"episode_id": episode_id, "event": item})
+        failure_category = str(record.get("failure_category", "") or "").upper()
+        if failure_category == "HOST_SCHEDULING_STALL":
+            host_pause_failures += 1
+            continue
         error_text = (
             str(record.get("error", "") or "")
             + " "
             + str(_record_evaluation(record).get("autonomous", {}).get("message", "") or "")
         )
-        if any(
+        # Backward compatibility for preserved records predating structured failure categories.
+        if not failure_category and any(
             token in error_text.lower()
             for token in ("joint_state_stale", "clock_stall", "clock_stale")
         ):

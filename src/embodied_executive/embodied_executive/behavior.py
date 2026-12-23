@@ -647,9 +647,14 @@ class RefreshSceneBehavior(py_trees.behaviour.Behaviour):
         if state in ("cancelled", "timeout"):
             runtime.clear_active_operation(context, operation)
             context.cancelled = context.cancelled or state == "cancelled"
+            timeout_code = (
+                "DEADLINE_EXCEEDED"
+                if context.budget.wall_deadline_exceeded(time.monotonic())
+                else "TIMEOUT"
+            )
             runtime.set_failure(
                 context,
-                code="CANCELLED" if state == "cancelled" else "TIMEOUT",
+                code="CANCELLED" if state == "cancelled" else timeout_code,
                 message="scene refresh cancelled"
                 if state == "cancelled"
                 else "scene refresh cancelled after timeout",
@@ -1046,9 +1051,14 @@ class VerifyPostconditionsBehavior(py_trees.behaviour.Behaviour):
             if state in ("cancelled", "timeout"):
                 runtime.clear_active_operation(context, operation)
                 context.cancelled = context.cancelled or state == "cancelled"
+                timeout_code = (
+                    "DEADLINE_EXCEEDED"
+                    if context.budget.wall_deadline_exceeded(time.monotonic())
+                    else "TIMEOUT"
+                )
                 runtime.set_failure(
                     context,
-                    code="CANCELLED" if state == "cancelled" else "TIMEOUT",
+                    code="CANCELLED" if state == "cancelled" else timeout_code,
                     message="postcondition observation cancelled/timed out",
                     step_index=self.step_index,
                 )
@@ -1709,6 +1719,9 @@ class RecoverySelectorBehavior(py_trees.behaviour.Behaviour):
             if context.cancelled:
                 context.failure_code = "CANCELLED"
                 context.failure_message = context.cancel_reason or "cancelled during recovery"
+            elif context.budget.wall_deadline_exceeded(time.monotonic()):
+                context.failure_code = "DEADLINE_EXCEEDED"
+                context.failure_message = "task wall-clock deadline exceeded during recovery"
             else:
                 context.failure_code = "TIMEOUT"
                 context.failure_message = "recovery operation timed out"

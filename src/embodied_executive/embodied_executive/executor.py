@@ -69,6 +69,10 @@ def _json_dumps(payload: Any) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
 
 
+def _wall_deadline_exceeded(context: Any) -> bool:
+    return bool(context.budget.wall_deadline_exceeded(time.monotonic()))
+
+
 @dataclass
 class InstructionInput:
     instruction: str = ""
@@ -765,6 +769,12 @@ class InstructionExecution(BehaviorRuntime):
                     "CANCELLED",
                     context.cancel_reason or "cancelled during skill-state query",
                 )
+            elif _wall_deadline_exceeded(context):
+                self._finalize(
+                    TaskOutcomeStatus.TIMEOUT,
+                    "DEADLINE_EXCEEDED",
+                    "task wall-clock deadline exceeded during skill-state query",
+                )
             else:
                 self._finalize(
                     TaskOutcomeStatus.TIMEOUT,
@@ -1192,6 +1202,12 @@ class InstructionExecution(BehaviorRuntime):
                     "CANCELLED",
                     context.cancel_reason or "cancelled during scene fetch",
                 )
+            elif _wall_deadline_exceeded(context):
+                self._finalize(
+                    TaskOutcomeStatus.TIMEOUT,
+                    "DEADLINE_EXCEEDED",
+                    "task wall-clock deadline exceeded during scene graph fetch",
+                )
             else:
                 self._finalize(
                     TaskOutcomeStatus.TIMEOUT,
@@ -1275,6 +1291,12 @@ class InstructionExecution(BehaviorRuntime):
                     TaskOutcomeStatus.CANCELLED,
                     "CANCELLED",
                     context.cancel_reason or "cancelled during initial observation",
+                )
+            elif _wall_deadline_exceeded(context):
+                self._finalize(
+                    TaskOutcomeStatus.TIMEOUT,
+                    "DEADLINE_EXCEEDED",
+                    "task wall-clock deadline exceeded during initial observation",
                 )
             else:
                 self._finalize(
@@ -1385,6 +1407,12 @@ class InstructionExecution(BehaviorRuntime):
                     TaskOutcomeStatus.CANCELLED,
                     "CANCELLED",
                     context.cancel_reason or "cancelled during planning",
+                )
+            elif _wall_deadline_exceeded(context):
+                self._finalize(
+                    TaskOutcomeStatus.TIMEOUT,
+                    "DEADLINE_EXCEEDED",
+                    "task wall-clock deadline exceeded during symbolic planning",
                 )
             else:
                 self._finalize(
@@ -1783,6 +1811,12 @@ class InstructionExecution(BehaviorRuntime):
                     TaskOutcomeStatus.CANCELLED,
                     "CANCELLED",
                     context.cancel_reason or "cancelled during observation",
+                )
+            elif _wall_deadline_exceeded(context):
+                self._finalize(
+                    TaskOutcomeStatus.TIMEOUT,
+                    "DEADLINE_EXCEEDED",
+                    "task wall-clock deadline exceeded during scene observation",
                 )
             else:
                 self._finalize(

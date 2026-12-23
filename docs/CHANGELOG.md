@@ -11,7 +11,7 @@ All notable changes to `embodied_agent` are documented in this file.
   all 11 instruction families; executed manifest hash
   `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` preserved
   in `benchmarks/manifests/archive/`; current refrozen hash
-  `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd`) in bounded
+  `fa53be83893f7e255c6ba54de022d2e89f238161695578afb8212b185c344565`) in bounded
   one-episode batches with 31 recorded preflight sessions (18 passed, 13
   host-stall canary blocked without consuming attempts). 12/12 scheduled
   episodes attempted; 18 preserved attempts (12 first attempts + 6 allowed
@@ -40,13 +40,21 @@ All notable changes to `embodied_agent` are documented in this file.
   `instruction_submitted=true`). No detection/segmentation thresholds, LLM
   prompts/models/repair thresholds, planner margins/collision policies, safety
   thresholds, task success definitions or seeds were changed. All eight
-  manifests were refrozen preserving prior archives/history; preserved
-  preserved Smoke attempts were re-aggregated against the archived executed manifest
+  manifests were refrozen preserving prior archives/history; preserved Smoke attempts were re-aggregated against the archived executed manifest
   with the corrected evaluator (raw pre-fix summary preserved).
-- **Tests/verification:** Ruff check/format clean 288 files; **483 unit
+- **Task-deadline classification and integration synchronization:** executive
+  stage/recovery/postcondition timeouts now report `DEADLINE_EXCEEDED` rather
+  than generic `TIMEOUT` whenever the task wall-clock deadline is the cause,
+  with unit regression coverage for pre-tree skill-state and initial scene
+  fetch deadlines; the motion integration harness now synchronizes the motion
+  planning scene reset generation before issuing plans instead of relying on a
+  fixed sleep, preventing host-load races from misclassifying stale-start
+  validation as `RESET`. No thresholds, retry limits, safety policies, success
+  definitions or seeds changed.
+- **Tests/verification:** Ruff check/format clean 288 files; **485 unit
   passed**; **48 architecture passed**; simulation non-render 15 passed + 1
   host-contention failure passed isolated; render **8 passed**; integration
-  non-render non-model 44 passed + 1 host-contention failure passed isolated;
+  non-render non-model 43 passed + 2 host-contention failures passed isolated;
   colcon build 10 packages 2m5s; colcon test 22/0/0/0 1m11s; manifest verify
   PASS; `git diff --check` clean.
 - **Known limitations:** Smoke evidence is host-stall-dominated and not a
@@ -96,7 +104,7 @@ All notable changes to `embodied_agent` are documented in this file.
   builder/freezer/verifier with archive-on-refreeze/history. Eight versioned
   manifests under `benchmarks/manifests/`: consolidated 80-episode physical
   manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched;
-  composition/seeds unchanged; current hash `c599f1af…`), full-system
+  composition/seeds unchanged; current hash `0bed54b2…`), full-system
   instruction Smoke 12 development, Standard 50 held-out (seeds 9001–9050,
   nested first-50 subset of Extended with identical per-seed assignment) and
   Extended 100 held-out (seeds 9001–9100, 11 families), deferred nominal 20,

@@ -842,6 +842,24 @@ def test_action_polling_does_not_block_and_completes_across_ticks():
     assert result.status is TaskOutcomeStatus.SUCCESS
 
 
+def test_task_wall_deadline_during_skill_state_query_reports_deadline_exceeded():
+    env = FakeEnvironment()
+    env.skill.state_operations = [ManualOperation(action_id="slow-state-query")]
+    result = _run(env.execution(timeout_s=0.06))
+    assert result.status is TaskOutcomeStatus.TIMEOUT
+    assert result.error_code == "DEADLINE_EXCEEDED"
+    assert env.planner.requests == []
+
+
+def test_task_wall_deadline_during_initial_scene_fetch_reports_deadline_exceeded():
+    env = FakeEnvironment()
+    env.scene.fetch_operations = [ManualOperation(action_id="slow-initial-fetch")]
+    result = _run(env.execution(timeout_s=0.06))
+    assert result.status is TaskOutcomeStatus.TIMEOUT
+    assert result.error_code == "DEADLINE_EXCEEDED"
+    assert env.planner.requests == []
+
+
 def test_skill_action_timeout_and_hanging_operation_watchdog_terminate():
     env = FakeEnvironment()
     config = _config_with(

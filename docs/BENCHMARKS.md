@@ -394,14 +394,14 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `c599f1afb13ca3b304aa20ae0a374b8b67740a67166209b8f81b2eeed1997fdc` |
-| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `a305e95d5bb69840687d21a051b79ed8e8c6ab31085bc28e758b3dd728149111` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `0e7c6eed72f890f3bf1676428b279cd12af1e891f927e088c5070f8c7ec397d4` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `bdf479e663ea33551b89dcefa22ab857ae5e55a0b5ad56d2b057f23f59b3d0d5` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `97321d4feeb4e7ff85c4bd69d3a09a03229b9d9f697e30d4ad231477ee68bc01` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `4c4b0b4f90cfc53c3b2780dc88b1ce58d6063eb051ee55f60e2cc32be6efba9f` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `db978ca8412a2523e2752eecd4a28c69336524bba3d642a3fd172b2344b87d2b` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `0bed54b2ca768966b6700aeae546429782f2aa1eb2d5f331a954d44cf29adbab` |
+| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `fa53be83893f7e255c6ba54de022d2e89f238161695578afb8212b185c344565` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `71f9407d45628b77f00294ec2b4c4eaf4821737ca7e7b1fd53acb50c422dd65b` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `70af9bde4473e252ae030f5fd0fae809f7f75cc566c6454bdc5f22842468d4ae` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `0ab0a4225c391ae6eb6d6721670cfe35c01ae7e0f5de71db74c85280965f2957` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `731e15d8046cb22471e4e1c164114b52a92a2ef942375c0031a70136ee3057ba` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `6301078ca8a5804753085d1b66710d031db50031d7a072ee91b1fce06e3f9c82` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `71e852fd9306fe80b49ded9de5ce1a6128bef64eb54218ffd5d89c0c584541db` |
 
 **Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
 episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
@@ -427,7 +427,7 @@ executed; its executed manifest hash was
 `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` (software
 `0283d887…`, config `6aaa1a5c…`) and is preserved in `archive/`; the table shows
 the current refrozen hashes after post-execution evaluator/runner reporting
-fixes (software `e89bba35…`, identical config hash).
+fixes and task-deadline classification/integration synchronization fixes (software `56f589e0…`, identical config hash).
 
 ## 14. Resumable runner and accounting rules (runner verified; Smoke 12 executed, larger suites NOT RUN)
 
@@ -627,8 +627,8 @@ benchmark suites remain NOT RUN.** Executed manifest:
 software hash `0283d8874daf7591266e6dd11a13901d980df7c3d5f2866ac0483dd8750f9c9b`,
 config hash `6aaa1a5c5f73d7e4388aca97eed82538a869bed8eb60595ed3055ccb575a5b49`
 (preserved in `benchmarks/manifests/archive/`). The current refrozen Smoke
-manifest hash is `f4c0b0fcb3c541e76401db707e924798da3802b7de061e595460ce69761ef9dd`
-(same episode content/seeds/criteria; software hash `e89bba35…` after
+manifest hash is `fa53be83893f7e255c6ba54de022d2e89f238161695578afb8212b185c344565`
+(same episode content/seeds/criteria; software hash `56f589e0…` after
 post-execution evaluator/runner reporting/metadata fixes; config hash unchanged).
 Episodes: 12 development seeds `1001`–`1012` (no held-out seeds), all 11
 instruction families (`single_object_pick_place` twice), `cpu_only`, committed

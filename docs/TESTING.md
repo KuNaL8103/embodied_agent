@@ -282,11 +282,11 @@ current commit is verified on `main` before reporting completion.
 | --- | --- | --- |
 | `ruff check .` | PASS | `All checks passed!` (288 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **483 passed** (71 deselected, 100.91 s; includes unified bringup/readiness, CLI status/exit/result handling, manifest schema/hash/gating, public-scene/ground-truth evaluator, aggregation fault-injection/host-pause/error accounting, runner preflight/classification/requalification/instruction-submit metadata/runtime affinity tests plus existing suites) |
+| `pytest -m unit tests` | PASS | **485 passed** (71 deselected, 88.68 s; includes unified bringup/readiness, CLI status/exit/result handling, manifest schema/hash/gating, public-scene/ground-truth evaluator, aggregation fault-injection/host-pause/error accounting, runner preflight/classification/requalification/instruction-submit metadata/runtime affinity tests plus existing suites) |
 | `pytest -m architecture tests/architecture` | PASS | **48 passed** (24.65 s; existing isolation plus bringup/CLI/runner/manifest privileged-boundary, held-out gating and oracle-isolation checks) |
 | `pytest -m "sim and not render" tests` | CONTENTION CAVEAT | 15 passed, 1 failed (`test_controlled_three_block_stack_and_push_region_physically_succeed` under external host stalls); isolated rerun **passed** in 63.48 s; failure preserved honestly |
 | `pytest -m render tests` | PASS | **8 passed** (60.82 s; local headless EGL) |
-| `pytest -m "integration and not render and not models" tests` | CONTENTION CAVEAT | 44 passed, 1 failed (`test_estop_latch_reset_scenario_and_stale_goal_policy` under external host stalls, 406.03 s full run); isolated rerun **passed** in 20.15 s |
+| `pytest -m "integration and not render and not models" tests` | CONTENTION CAVEAT | 43 passed, 2 failed under external host stalls (`test_executive_clarification_and_infeasibility_propagation`, `test_trigger_estop_guard_rejects_request_older_than_newer_safety_reset`; 430.56 s full run); both isolated reruns **passed** (21.33 s / 14.62 s); targeted executive deadline test passed 3 consecutive runs; motion integration file 5 passed |
 | Full-system Smoke 12 execution (`full_system_instruction_smoke_v1`, executed manifest hash `b4395f69…` archived) | EXECUTED / HOST-STALL-LIMITED | 12/12 scheduled episodes attempted; 18 preserved attempts (12 first + 6 one-time pre-instruction retries); 12/12 terminal records; outcomes `success=1` (seed 1002 pre-existing `left_of` independent relation vs autonomous `PERCEPTION_NEEDED`/0 steps), `failed=7`, `error=3`, `safety_stopped=1`; 0 safe_termination/timeout/cancelled/interrupted/not_run; 6/12 instruction submissions; 0 skill executions, 0 contact faults, 0 operator resets; 10 primary `HOST_SCHEDULING_STALL` episodes; max host gap 4.7431 s; see BENCHMARKS.md section 18 and `artifacts/benchmarks/` |
 | `pytest -m models tests/test_perception_real_models.py` | PASS (previous run) | **2 passed** in 152.24 s (real pinned pipeline + real ROS action; local weights; not rerun in Smoke validation because perception code unchanged) |
 | `colcon build --symlink-install` | PASS | **10 packages finished** in 2 min 5 s; `embodied_bringup` installs `system.launch.py`, installed `config/` tree (27 YAML entries incl. profiles/scenarios), RViz config and readiness console script |
@@ -1097,7 +1097,10 @@ seeds 9001–9100 remain untouched.
   `PERCEPTION_NEEDED`). Smoke-exposed evaluator/runner reporting defects were
   fixed with regression tests (fault-injection aggregate count, host-pause
   failure count, explicit end-to-end error ratio, instruction-submitted
-  metadata); no safety/success definitions/seeds were tuned. WSL2 host
+  metadata); task wall-clock deadline timeouts now classify consistently as
+  `DEADLINE_EXCEEDED` across pre-tree stage and recovery paths with unit
+  regression tests, and the motion integration harness synchronizes reset
+  generation before planning; no safety/success definitions/seeds were tuned. WSL2 host
   scheduling stalls remain an external risk, with bounded preflight canaries,
   runtime tuning and preserved failures; all larger suites remain NOT RUN. Motion-planning studies use
   explicit controlled obstacle and carried-object fixtures; the offline scene

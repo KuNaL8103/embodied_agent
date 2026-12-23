@@ -93,6 +93,7 @@ class SimulationConfig:
     trigger_estop_service: str
     reset_safety_service: str
     get_ground_truth_service: str
+    inject_fault_service: str
     preserve_monotonic_clock: bool
     rendering_worker: bool
     world_frame: str
@@ -527,6 +528,7 @@ def load_simulation_config(config_dir: Path | str | None = None) -> SimulationCo
         get_ground_truth_service=str(
             sim["services"].get("get_ground_truth", "/sim_eval/get_ground_truth")
         ),
+        inject_fault_service=str(sim["services"].get("inject_fault", "/sim_eval/inject_fault")),
         preserve_monotonic_clock=bool(sim.get("reset", {}).get("preserve_monotonic_clock", True)),
         rendering_worker=bool(sim.get("rendering", {}).get("dedicated_worker", True)),
         world_frame=str(tf_cfg.get("world_frame", "world")),

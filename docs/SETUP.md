@@ -367,7 +367,8 @@ synchronized RGB-D observation and returns a validated scene graph plus a
 `collision_scene_json` payload accepted by `/motion/update_planning_scene`.
 `scene_config` overrides `config/scene.yaml`; `observation_wait_timeout` extends
 the synchronized-observation wait for slow/loaded hosts. With
-`eval_mode:=false` (default) `/sim_eval/get_ground_truth` is absent. CPU-only
+`eval_mode:=false` (default) `/sim_eval/get_ground_truth` and `/sim_eval/inject_fault`
+are absent. CPU-only
 perception takes tens of seconds per update, so the scene node labels an
 unchanged-generation observation as `STABLE_AGED` after the short freshness
 window while still allowing planning when robot joints and camera transform stay
@@ -401,7 +402,41 @@ is rejected. For a complete end-to-end scene source, launch `scene_node`
 alongside the planner; planning results are symbolic JSON and are not
 automatically executed.
 
-### 3.12 Configuration files
+### 3.12 Behavior-tree executive launch
+
+```bash
+source scripts/env.sh
+colcon build --symlink-install
+# Start the simulation, perception, scene, motion, skills, planning, and Ollama
+# services described above (each bounded/sequential for CPU-only execution),
+# then launch the executive node:
+ros2 launch embodied_bringup executive.launch.py \
+    config_dir:="$PWD/config" trace_enabled:=true
+```
+
+`executive.launch.py` launches only `executive_node`. It exposes
+`/executive/execute_instruction` (`ExecuteInstruction`), `/bt/snapshot`
+(`GetBehaviorTreeSnapshot`), and `/executive/status`; it consumes the existing
+public planner, scene, skill, safety and diagnostics interfaces and never
+exposes simulator/evaluator interfaces. A complete live stack requires the
+simulation, perception, scene, motion, skills and planning nodes (plus the local
+Ollama server and selected `qwen2.5:1.5b-instruct` model). The executive does
+not start or manage those processes itself. With `eval_mode:=true`, `sim_node`
+additionally exposes `/sim_eval/get_ground_truth` and `/sim_eval/inject_fault`
+for evaluation tooling only; autonomous execution works with
+`eval_mode:=false` and `GetSkillState` is served by `skill_server_node` at
+`/skills/get_state`.
+
+`docs/TESTING.md` documents the deterministic test suites and the bounded
+genuine qualification runner (`scripts/validation/executive_qualification.py`,
+which launches an isolated live stack per case, writes resumable records under
+`artifacts/executive/qualification/`, and supports nominal real-model runs plus
+bounded evaluation-only fault scenarios). Do not run heavy model/perception
+stacks concurrently on a memory-constrained CPU host; verify available RAM and
+thermal/load conditions before live runs, and remember that CPU temperature
+telemetry is unavailable in WSL2.
+
+### 3.13 Configuration files
 
 | File | Purpose |
 | --- | --- |
@@ -415,6 +450,7 @@ automatically executed.
 | `config/scene.yaml` | Scene output/robot-base frames and D9 convention, observation freshness/stable-aged planning limits, point-cloud/table-plane/geometry estimation settings, semantic consistency labels/duplicates, unknown-obstacle discovery and robot exclusion, tracking lifecycle/thresholds, spatial-relation thresholds, collision conversion padding/container/offline policy, scene interface/output/node settings |
 | `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
 | `config/planning.yaml` | Local Ollama endpoint/selected model tag and expected digest, deterministic generation options (`think:false`, temperature/seed/context/output/thread limits), prompt version/examples/scene-view bounds, bounded repair and plan/scene/reference limits, trace directory, and `task_planner_node` action/topic/service/timeout settings |
+| `config/executive.yaml` | Executive interface names, instruction/resource-profile limits, scene freshness/age limits, wall/simulation deadlines, global/per-step/retry/grasp/scene-refresh/motion-replan/symbolic-replan budgets, ordered recovery chains, safe-termination authorization and gates, verification tolerances, ablation switches (`recovery_enabled`, `closed_loop_verification`, reserved `validator_enabled` which must remain true), trace/snapshot directories, and node timings |
 | `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |
 
 ## 4. Resource profiles

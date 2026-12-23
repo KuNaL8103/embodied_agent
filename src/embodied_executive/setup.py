@@ -14,10 +14,16 @@ setup(
     zip_safe=True,
     maintainer="embodied_agent maintainers",
     maintainer_email="maintainer@embodied-agent.local",
-    description="Behavior-tree execution, task supervision, recovery, cancellation, and outcome verification (scaffold; functionality planned).",
+    description=(
+        "Reactive behavior-tree executive coordinating validated symbolic planning, "
+        "scene observation and manipulation skills with bounded recovery, cancellation, "
+        "goal verification, structured tracing and ROS 2 ExecuteInstruction integration."
+    ),
     license="Apache-2.0",
     tests_require=["pytest"],
     entry_points={
-        "console_scripts": [],
+        "console_scripts": [
+            "executive_node = embodied_executive.executive_node:main",
+        ],
     },
 )

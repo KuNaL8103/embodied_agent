@@ -81,6 +81,8 @@ def test_expected_console_entry_points_are_defined():
     assert "skill_server_node = embodied_skills.skill_node:main" in skills_setup
     planning_setup = (SRC / "embodied_task_planning" / "setup.py").read_text(encoding="utf-8")
     assert "task_planner_node = embodied_task_planning.planner_node:main" in planning_setup
+    executive_setup = (SRC / "embodied_executive" / "setup.py").read_text(encoding="utf-8")
+    assert "executive_node = embodied_executive.executive_node:main" in executive_setup
     implemented = (
         "embodied_bringup",
         "embodied_sim",
@@ -89,6 +91,7 @@ def test_expected_console_entry_points_are_defined():
         "embodied_scene",
         "embodied_skills",
         "embodied_task_planning",
+        "embodied_executive",
     )
     for package in PYTHON_PACKAGES:
         if package in implemented:
@@ -119,6 +122,9 @@ def test_interfaces_package_contains_expected_v0_definitions():
             "UpdatePlanningScene",
             "GetSceneGraph",
             "GetGroundTruth",
+            "GetBehaviorTreeSnapshot",
+            "GetSkillState",
+            "InjectSimFault",
         ],
         "action": [
             "DetectObjects",

@@ -2083,6 +2083,300 @@ def validate_plan(
     )
 
 
+def validate_step_preconditions(
+    step: Any,
+    state: SymbolicState,
+    ctx: ValidationContext,
+    *,
+    step_index: int = 0,
+    protected_ids: set[str] | tuple[str, ...] | list[str] = (),
+    prohibited_ids: set[str] | tuple[str, ...] | list[str] = (),
+) -> list[PlanValidationErrorModel]:
+    """Deterministically validate one catalog step against the current observed state.
+
+    This reuses the same precondition rules as full-plan validation without
+    simulating or mutating the state. It is used at execution dispatch time so
+    outdated plans/scene bindings cannot reach skills.
+    """
+
+    errors: list[PlanValidationErrorModel] = []
+    skill = str(getattr(step, "skill", "") or "")
+    if ctx.catalog.entry(skill) is None:
+        return [
+            _err(
+                "UNKNOWN_SKILL",
+                f"step {step_index} requests skill {skill!r} absent from the skill catalog",
+                step_index=step_index,
+                repairable=False,
+            )
+        ]
+    if state.stale:
+        return [
+            _err(
+                "STALE_SCENE",
+                f"step {step_index} scene state is stale or not planning usable",
+                step_index=step_index,
+            )
+        ]
+    protected = {str(v) for v in protected_ids}
+    prohibited = {str(v) for v in prohibited_ids}
+    if skill == "reach":
+        return [
+            _err(
+                "UNGROUNDED_COORDINATES",
+                f"step {step_index} (reach) is not executable from a symbolic plan",
+                step_index=step_index,
+                repairable=False,
+            )
+        ]
+    if skill in ("move_home", "move_to_perception_pose", "retreat"):
+        if state.holding.kind == HoldingKind.UNCERTAIN:
+            errors.append(
+                _err(
+                    "HOLDING_STATE_UNCERTAIN",
+                    f"step {step_index} ({skill}) cannot move while holding state is uncertain",
+                    step_index=step_index,
+                )
+            )
+        return errors
+    if skill == "release":
+        if state.holding.kind != HoldingKind.HOLDING:
+            errors.append(
+                _err(
+                    "NOT_HOLDING",
+                    f"step {step_index} (release) requires a held object",
+                    step_index=step_index,
+                )
+            )
+            return errors
+        protected_error = _protected_violation(
+            state.held_object_id, protected, step_index, "release"
+        )
+        if protected_error is not None:
+            errors.append(protected_error)
+        return errors
+    if skill in ("grasp", "pick"):
+        target_id = str(step.parameters.target_object_id)
+        if state.holding.kind != HoldingKind.EMPTY:
+            errors.append(
+                _err(
+                    "GRIPPER_NOT_EMPTY",
+                    f"step {step_index} ({skill}) requires an empty gripper",
+                    step_index=step_index,
+                    object_id=target_id,
+                )
+            )
+        errors.extend(_step_target_checks(state, target_id, ctx, step_index))
+        protected_error = _protected_violation(target_id, protected, step_index, skill)
+        if protected_error is not None:
+            errors.append(protected_error)
+        return errors
+    if skill == "place":
+        if state.holding.kind != HoldingKind.HOLDING or not state.held_object_id:
+            errors.append(
+                _err(
+                    "NOT_HOLDING",
+                    f"step {step_index} (place) requires the robot to hold an object",
+                    step_index=step_index,
+                )
+            )
+            return errors
+        held_id = state.held_object_id
+        protected_error = _protected_violation(held_id, protected, step_index, "place")
+        if protected_error is not None:
+            errors.append(protected_error)
+        destination = step.parameters.destination
+        kind = str(destination.kind)
+        if kind == "table_pose":
+            errors.append(
+                _err(
+                    "UNGROUNDED_COORDINATES",
+                    f"step {step_index} (place) uses table_pose raw coordinates",
+                    step_index=step_index,
+                    object_id=held_id,
+                )
+            )
+            return errors
+        dest_id = ""
+        relation: str | None = None
+        if kind == "container":
+            dest_id = destination.container_object_id
+        elif kind == "marked_region":
+            dest_id = destination.region_object_id
+        elif kind == "support_object":
+            dest_id = destination.support_object_id
+        elif kind == "relative_object":
+            dest_id = destination.reference_object_id
+            relation = destination.relation
+        if dest_id in prohibited:
+            errors.append(
+                _err(
+                    "PROHIBITED_DESTINATION",
+                    f"step {step_index} (place) targets prohibited destination {dest_id}",
+                    step_index=step_index,
+                    object_id=dest_id,
+                )
+            )
+        target_node = state.node(held_id)
+        dest_node = state.node(dest_id)
+        if dest_node is None:
+            errors.append(
+                _err(
+                    "OBJECT_NOT_FOUND",
+                    f"step {step_index} (place) references unknown destination {dest_id!r}",
+                    step_index=step_index,
+                    object_id=dest_id,
+                )
+            )
+            return errors
+        if target_node is None:
+            errors.append(
+                _err(
+                    "OBJECT_NOT_FOUND",
+                    f"step {step_index} (place) held object {held_id!r} has no geometry",
+                    step_index=step_index,
+                    object_id=held_id,
+                )
+            )
+            return errors
+        issue: tuple[str, str] | None = None
+        if kind == "container":
+            issue = _container_fit_issue(target_node, dest_node, ctx)
+            if issue is None:
+                issue = _container_capacity_issue(
+                    dest_node,
+                    [target_node],
+                    list(state.container_contents.get(dest_id, [])),
+                    state,
+                    ctx,
+                )
+        elif kind == "support_object":
+            issue = _support_fit_issue(target_node, dest_node, ctx, stack_mode=False)
+        elif kind == "marked_region":
+            issue = _region_fit_issue(target_node, dest_node, ctx, min_containment=0.80)
+        elif kind == "relative_object" and relation is not None:
+            ref_pos = state.positions.get(dest_id, [float(v) for v in dest_node.position_m])
+            issue = _relative_fit_issue(target_node, dest_node, ref_pos, relation, ctx)
+        else:
+            issue = ("INVALID_PARAMETERS", f"unsupported destination kind {kind!r}")
+        if issue is not None:
+            errors.append(
+                _err(
+                    issue[0],
+                    f"step {step_index} (place {kind} {dest_id}): {issue[1]}",
+                    step_index=step_index,
+                    object_id=held_id,
+                )
+            )
+        return errors
+    if skill == "stack":
+        if state.holding.kind != HoldingKind.HOLDING or not state.held_object_id:
+            errors.append(
+                _err(
+                    "NOT_HOLDING",
+                    f"step {step_index} (stack) requires the robot to hold an object",
+                    step_index=step_index,
+                )
+            )
+            return errors
+        held_id = state.held_object_id
+        protected_error = _protected_violation(held_id, protected, step_index, "stack")
+        if protected_error is not None:
+            errors.append(protected_error)
+        support_id = str(step.parameters.support_object_id)
+        if support_id in prohibited:
+            errors.append(
+                _err(
+                    "PROHIBITED_DESTINATION",
+                    f"step {step_index} (stack) uses prohibited support {support_id}",
+                    step_index=step_index,
+                    object_id=support_id,
+                )
+            )
+        if support_id == held_id:
+            errors.append(
+                _err(
+                    "INSUFFICIENT_SUPPORT",
+                    f"step {step_index} (stack) cannot stack an object on itself",
+                    step_index=step_index,
+                    object_id=support_id,
+                )
+            )
+            return errors
+        target_node = state.node(held_id)
+        support_node = state.node(support_id)
+        if target_node is None or support_node is None:
+            errors.append(
+                _err(
+                    "OBJECT_NOT_FOUND",
+                    f"step {step_index} (stack) references missing object/support geometry",
+                    step_index=step_index,
+                    object_id=support_id,
+                )
+            )
+            return errors
+        issue = _support_fit_issue(target_node, support_node, ctx, stack_mode=True)
+        if issue is not None:
+            errors.append(
+                _err(
+                    issue[0],
+                    f"step {step_index} (stack {held_id} on {support_id}): {issue[1]}",
+                    step_index=step_index,
+                    object_id=held_id,
+                )
+            )
+        return errors
+    if skill == "push":
+        target_id = str(step.parameters.target_object_id)
+        region_id = str(step.parameters.destination_object_id)
+        if state.holding.kind != HoldingKind.EMPTY:
+            errors.append(
+                _err(
+                    "GRIPPER_NOT_EMPTY",
+                    f"step {step_index} (push) requires an empty gripper",
+                    step_index=step_index,
+                    object_id=target_id,
+                )
+            )
+        errors.extend(_step_target_checks(state, target_id, ctx, step_index))
+        protected_error = _protected_violation(target_id, protected, step_index, "push")
+        if protected_error is not None:
+            errors.append(protected_error)
+        if region_id in prohibited:
+            errors.append(
+                _err(
+                    "PROHIBITED_DESTINATION",
+                    f"step {step_index} (push) targets prohibited destination {region_id}",
+                    step_index=step_index,
+                    object_id=region_id,
+                )
+            )
+        target_node = state.node(target_id)
+        region_node = state.node(region_id)
+        issue = (
+            _push_issue(target_node, region_node, ctx)
+            if target_node is not None
+            else ("OBJECT_NOT_FOUND", f"push target {target_id} is missing")
+        )
+        if issue is not None:
+            errors.append(
+                _err(
+                    issue[0],
+                    f"step {step_index} (push {target_id} to {region_id}): {issue[1]}",
+                    step_index=step_index,
+                    object_id=target_id,
+                )
+            )
+        return errors
+    return [
+        _err(
+            "UNSUPPORTED_SKILL",
+            f"step {step_index} skill {skill!r} is not supported by the symbolic planner",
+            step_index=step_index,
+        )
+    ]
+
+
 __all__ = [
     "FeasibilityAssessment",
     "PlanValidationResult",
@@ -2090,4 +2384,5 @@ __all__ = [
     "assess_feasibility",
     "scene_graph_errors",
     "validate_plan",
+    "validate_step_preconditions",
 ]

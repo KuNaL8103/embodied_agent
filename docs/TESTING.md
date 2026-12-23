@@ -4,14 +4,17 @@ The repository has verified simulation/ROS 2 integration, event-driven
 open-vocabulary visual perception, calibrated RGB-D 3D scene understanding and
 spatial reasoning, kinematics/collision-aware motion-planning and
 safety-supervision, perception-driven geometric manipulation skills (controlled
-physical fixture plus live `/skills/execute` pilot), and local symbolic task
-planning with deterministic grounding/validation and bounded repair locally and
-in CPU-only CI. The behavior-tree executive and full benchmark execution remain
-**not yet implemented**; all full-system benchmark results remain **NOT RUN**.
-Perception, scene-understanding, motion-planning, manipulation-skill, and local
-symbolic-planning studies below are component validation on frozen development
-scenes/recorded or synthetic observations/controlled explicit fixtures, not
-autonomous full-system benchmark results.
+physical fixture plus live `/skills/execute` pilot), local symbolic task
+planning with deterministic grounding/validation and bounded repair, and the
+reactive behavior-tree executive with bounded recovery, cancellation,
+fresh-observation goal verification and evaluation-only fault injection locally
+and in CPU-only CI. The full evaluation node/benchmark runner remains planned;
+all full-system benchmark results remain **NOT RUN**. Perception,
+scene-understanding, motion-planning, manipulation-skill, local
+symbolic-planning and executive studies below are component/bounded-live
+validation on frozen development scenes, recorded or synthetic observations,
+controlled explicit fixtures, or bounded live qualification runs, not autonomous
+full-system benchmark results.
 
 ## 1. Test categories and pytest markers
 
@@ -19,9 +22,9 @@ Configured in `pyproject.toml` (`--strict-markers`):
 
 | Marker | Meaning | Current contents |
 | --- | --- | --- |
-| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, scene geometry/point-cloud/table-plane/object-estimation/obstacle/tracking/spatial-relation/graph/collision-conversion tests, evaluator scene localization/geometry/relation/unknown-obstacle metrics, isolated-live-state checks, symbolic-planning schema/catalog/grounding/ambiguity/feasibility/validation/repair/security/extraction tests and independent planning evaluator metrics, plus architecture-marked tests |
-| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references); `embodied_scene` isolation checks (no privileged/evaluator imports, no simulator runtime imports/actuator writes, no `/sim_eval` references); symbolic-planning isolation checks (no privileged/evaluator imports or references, ROS-independent core outside thin node, no execution/motion clients or shell/dynamic-code paths) |
-| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test; scene ROS integration tests with synthetic calibrated observations/mock perception (update action/graph/markers/get_graph, freshness `CURRENT`/`STABLE_AGED`/robot-camera-motion rejection, reset invalidation/new IDs, missing TF/joint/observation/perception failures, cancellation/timeout/busy/callback responsiveness, invalid depth/table failure/unknown obstacles, runtime no-privileged-interface audit); symbolic-planning ROS integration tests with deterministic local mock Ollama HTTP server (PLAN/EXTRACT_QUERIES/REPAIR results/feedback/fields, scene service/mismatch, cancellation/timeout/late-response suppression, busy/unavailable server/missing model, stale/scene-change rejection, runtime graph audit); real-model planning ROS validation is a local script separate from CI |
+| `unit` | Fast CPU tests without models/display | Configuration/scenario validation, transforms, trajectory/gripper controllers, contact/safety, rendering-worker queue logic, evaluation hashing/traces, motion FK/Jacobians/Mink IK/cartesian paths/isolated planning scene/collision policies/allowed contacts/carried geometry/OMPL+direct planners/TOPPRA/validator/safety-monitor logic, perception mask codec/query/color/geometry/postprocessing/observation/config/model/worker-lifecycle/pipeline tests, evaluator perception matching/metrics, scene geometry/point-cloud/table-plane/object-estimation/obstacle/tracking/spatial-relation/graph/collision-conversion tests, evaluator scene localization/geometry/relation/unknown-obstacle metrics, isolated-live-state checks, symbolic-planning schema/catalog/grounding/ambiguity/feasibility/validation/repair/security/extraction tests and independent planning evaluator metrics, behavior-tree executive core/config/budget/recovery/revalidation/goal-verification/cancellation/blackboard/trace tests, evaluation-only fault-injection metadata/corruption/trigger tests, plus architecture-marked tests |
+| `architecture` | Boundary/ownership static checks | AST privileged-boundary tests and fixtures; single actuator writer, privileged import gating, fixture isolation, no-object TF publication checks; `embodied_motion` isolation checks (no live simulator/world/scenario/privileged imports, no live `data.ctrl`/qpos writes, allowlisted isolated model writes only); `embodied_perception` isolation checks (no privileged/evaluator/simulator runtime imports, no actuator writes, no `/sim_eval` references); `embodied_scene` isolation checks (no privileged/evaluator imports, no simulator runtime imports/actuator writes, no `/sim_eval` references); symbolic-planning isolation checks (no privileged/evaluator imports or references, ROS-independent core outside thin node, no execution/motion clients or shell/dynamic-code paths); executive isolation checks (no privileged/evaluator/fault-injection imports or references, no actuator/joint-trajectory generation or direct simulator writes, no `/sim_eval` clients except gated simulator service implementation, py_trees core ROS-independent outside thin adapters/node, public-interface-only coordination) |
+| `integration` | ROS 2 integration (requires built workspace + `source scripts/env.sh`) | Existing ROS/interface/env_probe tests; `sim_node` topics/TF/actions/services/safety/reset tests; eval-mode privileged gating/client tests; rendering/ROS camera tests (also marked `render`); motion service IK/plan/scene/validation/runtime boundary tests, real planned-trajectory execution/feedback/stale checks, cancellation/e-stop/reset, independent monitor-injected e-stop, FK-vs-simulator-TF comparison, concurrent planning/rendering safety responsiveness; perception ROS action mock-worker tests (inventory/targeted serialization/debug, invalid goals, stale/reset invalidation, busy/cancel/late-result suppression, timeout/termination/recovery, worker failure/crash, missing-model structured failure, clean shutdown) plus opt-in real-model ROS action test; scene ROS integration tests with synthetic calibrated observations/mock perception (update action/graph/markers/get_graph, freshness `CURRENT`/`STABLE_AGED`/robot-camera-motion rejection, reset invalidation/new IDs, missing TF/joint/observation/perception failures, cancellation/timeout/busy/callback responsiveness, invalid depth/table failure/unknown obstacles, runtime no-privileged-interface audit); symbolic-planning ROS integration tests with deterministic local mock Ollama HTTP server (PLAN/EXTRACT_QUERIES/REPAIR results/feedback/fields, scene service/mismatch, cancellation/timeout/late-response suppression, busy/unavailable server/missing model, stale/scene-change rejection, runtime graph audit); executive mock-ROS integration tests (`tests/test_ros_executive_integration.py`: nominal pipeline/feedback/result/snapshot/status/trace/planner+skill coordination, clarification/infeasibility propagation, busy/cancel/follow-up clean state, recovery/verification ablations, late-result/validation rejection); real-model planning/executive live qualification is a local script separate from CI |
 | `sim` | Headless simulation tests | Simulation core (model, stability, motion, gripper, safety, reset/replay, TF), physics-validation fixture smoke, RGB-D calibration (also `render`) |
 | `render` | Offscreen EGL RGB-D rendering tests | Camera calibration/geometry/alignment, ROS RGB-D publication, slow-rendering safety, motion safety responsiveness during active rendering; requires headless EGL |
 | `models` | Real pretrained-model inference | `tests/test_perception_real_models.py` (real pinned pipeline and real ROS action with local weights); foundation smoke `scripts/smoke/smoke_05_foundation_models.py` and local LLM smoke 07; real-model local planning validation via `scripts/validation/planning_ros_validation.py` (not CI) |
@@ -130,6 +133,17 @@ python3 scripts/validation/skills_runtime_qualification.py nominal --eval-mode p
 python3 scripts/demo_skills.py --mode controlled --demo pick_place_container
 python3 scripts/demo_skills.py --mode ros --demo pick_place_container --seed 1011 --recover-safety
 
+# Behavior-tree executive tests and bounded live qualification (artifacts/executive/)
+pytest -m unit tests/test_executive_core.py tests/test_eval_fault_injection.py
+pytest -m architecture tests/architecture/test_executive_boundaries.py
+pytest -m "integration and not render" tests/test_ros_executive_integration.py
+pytest -m "integration and not render" tests/test_sim_privileged_runtime.py
+python3 scripts/validation/executive_qualification.py preflight
+python3 scripts/validation/executive_qualification.py list-cases
+python3 scripts/validation/executive_qualification.py nominal --case nominal_pick_place_container
+python3 scripts/validation/executive_qualification.py fault --case invalid_llm_plan
+python3 scripts/validation/executive_qualification.py summarize
+
 # Local symbolic-planning validation and demonstrations (artifacts/task_planning/)
 pytest -m unit tests/test_task_planning_core.py tests/test_task_planning_eval_metrics.py
 pytest -m architecture tests/architecture/test_task_planning_boundaries.py
@@ -231,6 +245,8 @@ deterministic synthetic tracking fixtures.
 | Ollama local LLM smoke (07) | No | Yes | User-local Ollama server + `qwen3:1.7b` |
 | Symbolic-planning frozen evaluation/model comparison (calibration + final 46 cases, 2 compact models) | No (long-running local CPU inference) | Yes | User-local Ollama server, selected/comparison model digests, frozen manifest |
 | Symbolic-planning real-model ROS action validation | No | Yes | Local Ollama server, built workspace, isolated ROS domain; `scripts/validation/planning_ros_validation.py` |
+| Executive deterministic/boundary/mock-ROS tests | Yes (unit/architecture/mock integration; except model/full-stack tests) | Yes | Built workspace, `env.sh`; tests under `tests/test_executive_core.py`, `tests/test_eval_fault_injection.py`, `tests/architecture/test_executive_boundaries.py`, `tests/test_ros_executive_integration.py` |
+| Executive bounded genuine live qualification (nominal real-model and evaluation-only fault scenarios) | No (long-running local CPU inference/perception/host-resource bounded) | Yes | Local Ollama server with selected model, pinned perception weights, built workspace, isolated ROS domain; `scripts/validation/executive_qualification.py` |
 | Contact-physics validation fixture (direct and ROS) | Fixture smoke only via non-rendering sim tests | Full calibration/final runs locally | Assets, MuJoCo, Mink, `sim_node` |
 | GPU tests | No | NOT RUN (optional) | GPU + CUDA wheels + telemetry |
 
@@ -253,17 +269,17 @@ current commit is verified on `main` before reporting completion.
 
 | Check | Result | Details |
 | --- | --- | --- |
-| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 251 files `ruff format --check` clean) |
+| `ruff check .` | PASS | `All checks passed!` (Ruff 0.17.7; 271 files `ruff format --check` clean) |
 | `ruff format --check .` | PASS | All files formatted |
-| `pytest -m unit tests` | PASS | **379 passed** (64 deselected, 61.25 s; includes simulation, motion, perception, scene, skill, symbolic-planning core/evaluator/config validation, independent physical evaluator, validation infrastructure and runtime-affinity/scheduling-ordering tests) |
-| `pytest -m architecture tests/architecture` | PASS | **38 passed** (12.23 s; simulation/motion/perception/scene/manipulation-skill plus symbolic-planning privileged-interface, ROS-independence, execution-client and shell isolation checks) |
-| `pytest -m "sim and not render" tests` | PASS | **16 passed** (71.43 s; includes skill physical fixture and cylinder hold stability regression) |
-| `pytest -m render tests` | HISTORICAL PASS | **8 passed** clean in 47.29 s (local EGL); not rerun in the symbolic-planning change set (rendering logic unchanged) |
-| `pytest -m "integration and not render and not models" tests` | PASS | **39 passed** together in 322.10 s (ROS/integration suite including scene, skill, monitor, motion and symbolic-planning mock action tests; historical host-pause failures from earlier components remain preserved in prior completion evidence) |
-| `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the symbolic-planning change set (planning real-model validation is exercised separately by `planning_validation.py` and `planning_ros_validation.py`) |
-| `colcon build --symlink-install` | PASS | **10 packages finished** in 57.4 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills/planning config/launch/RViz data and console scripts installed |
-| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 40.9 s) |
-| Scene/perception/skill/planning-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill/planning ROS mock integration, planning core/evaluator/boundary tests) |
+| `pytest -m unit tests` | PASS | **430 passed** (71 deselected, 46.09 s; includes simulation, motion, perception, scene, skill, symbolic-planning core/evaluator/config validation, independent physical evaluator, behavior-tree executive core/recovery/revalidation/goal-verification/cancellation/trace and fault-injection metadata/trigger tests, validation infrastructure and runtime-affinity/scheduling-ordering tests) |
+| `pytest -m architecture tests/architecture` | PASS | **43 passed** (12.46 s; simulation/motion/perception/scene/manipulation-skill/symbolic-planning plus behavior-tree-executive privileged-interface, ROS-independence, no-evaluator-import and no-dynamic-execution isolation checks) |
+| `pytest -m "sim and not render" tests` | PASS | **16 passed** (55.61 s; includes skill physical fixture and cylinder hold stability regression) |
+| `pytest -m render tests` | PASS | **8 passed** (24.18 s; local headless EGL) |
+| `pytest -m "integration and not render and not models" tests` | PASS | **45 passed** together in 252.65 s (ROS/integration suite including scene, skill, monitor, motion, symbolic-planning mock action and executive mock-ROS action/snapshot/cancellation/recovery tests) |
+| `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the executive change set (perception model inference path unchanged; live executive qualification exercised the real local planner model) |
+| `colcon build --symlink-install` | PASS | **10 packages finished** in 70 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills/planning/executive config/launch/RViz data and console scripts installed |
+| `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 44.7 s) |
+| Scene/perception/skill/planning/executive-focused tests | PASS | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, skill core, scene/skill/planning ROS mock integration, executive core/fault-injection/mock-ROS integration, planning core/evaluator/boundary tests) |
 | Full root pytest (`pytest tests`, collected once) | NOT RUN as one final invocation | Selected final suites were run separately and overlap; no full-system benchmark claim |
 | Controller-compatible grasp regression | PASS | Representative ROS episodes after controller change: cube seed 1021 lift `0.1503 m`, cylinder seed 1041 lift `0.1475 m`, both `SUCCESS` under `artifacts/simulation/grasp_validation/controller_compat/` |
 | `./scripts/setup_env.sh` idempotent re-run | PASS | Existing pinned packages satisfied; no global installs |
@@ -285,9 +301,18 @@ continuing; the monitor-injection test stabilizes a synthetic stream that can
 be delayed past startup grace and still asserts its 1.5 s estop latency; and
 skill-server tests keep their motion-result assertions (a host-pause stale
 safety-stream cancellation passed on individual rerun and in the final full
-suite). The current change-set integration rerun passed all 39 tests together
-(322.10 s); earlier component failure logs and preserved attempt/recovery
+suite). The current change-set integration rerun passed all 45 tests together
+(252.65 s); earlier component failure logs and preserved attempt/recovery
 evidence remain recorded in prior completion reports and local artifacts.
+During the first executive change-set integration run, two failures occurred:
+`test_eval_fault_service_gated_and_applies_physical_faults` exposed a missing
+node spin in `SimFaultInjectionClient.call` (fixed by adding the same optional
+spin behavior as `GroundTruthClient`, rebuilt and re-tested alone and in the
+clean full-suite rerun), while
+`test_trigger_estop_guard_rejects_request_older_than_newer_safety_reset`
+timed out collecting diagnostics under a host scheduling pause and passed on
+isolated and clean full-suite reruns. No thresholds or assertions were
+weakened. The executive bounded live qualification result is summarized below.
 
 ## 5. Simulation, calibration, and validation results
 
@@ -845,6 +870,88 @@ Per-family selected-model outcome-correct rates: adversarial input 1/1, ambiguou
 Real-model ROS validation (`task_planner_node`, `qwen2.5:1.5b-instruct`, digest verified, isolated ROS domain 93): **PASS** — `busy_and_scene_change_late_response`=pass, `missing_model`=pass, `model_preflight`=pass, `real_model_cancellation`=pass, `real_model_timeout_late_response`=pass, `real_schema_constrained_plan`=pass, `runtime_interface_boundary_audit`=pass, `stale_scene_precheck`=pass, `unavailable_server`=pass, `unsafe_instruction_boundary`=pass; real plan wall 94.7 s, timeout wall 1.6 s, cancel ack/result 0.07/0.10 s. Checks cover schema-constrained real generation/feedback/result fields, busy rejection, real `SCENE_CHANGED` late-result rejection, pre-generation stale version/freshness `STALE_SCENE`, request timeout and real cancellation with late-response discarding and immediate node responsiveness, deterministic unsafe/ambiguity guards, `OLLAMA_UNAVAILABLE`, `MODEL_UNAVAILABLE`, and runtime graph absence of execution/privileged interfaces.
 
 Preserved attempts/failures: an initial frozen-run attempt after manifest freeze was stopped after exposing a constraint-field ordering ambiguity for recorded `scene_obj_*` IDs in the compact prompt; its three completed case records/log are preserved under `artifacts/task_planning/runs/qwen2.5_1.5b-instruct/final_attempt1/` and superseded case files are archived in the final `attempts/` directory. Generic constraint/goal field semantics were clarified in the prompt/repair feedback, and the full final run was rerun (all raw outputs/attempts preserved). Final failed cases remain recorded: selected F01_pick_place_container_seed_1011, F09_multi_red_designated_seed_1013, F10_multi_red_designated_seed_1018 and comparison none (see summaries/per-case records). `qwen3:4b` calibration evidence is preserved under `artifacts/task_planning/runs/qwen3_4b/calibration/`.
+
+### Behavior-tree executive and bounded live qualification
+
+`embodied_executive` provides a ROS-independent `py_trees` behavior-tree core
+and a thin non-blocking ROS 2 adapter layer. It coordinates the existing local
+symbolic planner, scene, skill, motion and safety interfaces; it never writes
+actuators, generates trajectories, accesses privileged simulator state or
+evaluator modules, disables safety/validation, or fabricates success. The
+executive requests one independently validated `PLAN` directly (using the
+planner's authoritative deterministic clarification/perception/infeasibility
+guards without an `EXTRACT_QUERIES` pre-pass; standalone extraction mode remains
+available on `/planner/plan_task`). CPU-only execution defaults to
+`held_grasp_visual_verification: false`, injecting `visual_verification=false`
+for pick and relying on proprioceptive hold evidence with mandatory fresh
+post-placement and final goal verification. Recovery uses configured bounded
+failure-to-action chains, persistent global budgets, targeted/inventory
+re-perception, ranked alternative grasps, symbolic `REPAIR` re-planning with
+independent revalidation, and explicitly gated safe termination; fatal safety
+outcomes attempt no recovery and e-stops are never auto-cleared.
+
+**Bounded genuine qualification runner:** `scripts/validation/executive_qualification.py`
+runs one isolated stack per case with resumable per-case records, preserved
+attempts, evaluator-side injection metadata, resource/load sampling and a
+separate deterministic-plan injection server for fault scenarios. The final
+development-seed run produced **13/13 current PASS** cases (2 nominal real-model
+cases + all 11 evaluation-only fault scenarios; 0 failed, 0 not run), with 43
+attempt snapshots preserved (including 30 superseded/failed earlier attempts
+such as host-pause latches and fixed harness defects). Nominal cases used the
+selected local `qwen2.5:1.5b-instruct` model (digest
+`65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b`),
+`eval_mode=false`, real MuJoCo/RGB-D perception and `eval_mode`-restricted
+evaluation tooling. Committed config hashes, including
+`config/executive.yaml` (`9b096ee879cc612eaf5dbbb88d4ba269c27f0f97d88fa2ebddad1a50ccb87e9e`),
+and harness overrides were recorded in every case JSON under gitignored
+`artifacts/executive/qualification/cases/`.
+
+| Qualification case | Scenario / seed / attempt | Evaluation-only injection and verified behavior | Final status / wall |
+| --- | --- | --- | --- |
+| `nominal_pick_place_container` | `basic_pick_place`, 1012, attempt 22 | Real local model; pick + place both `SUCCESS`, 2/2 steps, zero recoveries; final fresh observation scene v2 `STABLE_AGED` independently verified `inside(scene_obj_0004→scene_obj_0003)` | `SUCCESS`, 363.4 s |
+| `nominal_relative_placement` | `spatial_placement`, 1049, attempt 3 | Real local model; final fresh observation scene v2 verified `left_of(scene_obj_0004→scene_obj_0001)`; execution 0 ended `ESTOPPED` on a pre-completion host-pause monitor latch with zero skill dispatches, recovered only by the disclosed bounded operator reset; execution 1 completed pick + place `SUCCESS` | `SUCCESS`, 418.5 s |
+| `grasp_failure` | `basic_pick_place`, 1011, attempt 2 | Plan-response physical displacement of observed red cube; pick `GRASP_NO_CONTACT` (11.8 s skill wall), three bounded `REFRESH_SCENE_TARGETED` recoveries, safe terminal failure; no skill success claimed | `FAILED/BUDGET_EXHAUSTED`, 177.3 s |
+| `grasp_slip` | `basic_pick_place`, 1011, attempt 1 | Eval-only open-gripper during lift; measured width changed `0.0456 m` (limit `0.0080 m`), outcome `GRASP_SLIP`; four targeted refreshes + symbolic replan, successful re-grasp on retry, then place blocked by partial container observation and safe termination | `FAILED/PRECONDITION_FAILED`, 218.5 s |
+| `object_displacement` | `basic_pick_place`, 1011, attempt 1 | Plan-response physical container displacement; place detected `SCENE_CHANGED`, inventory + targeted refresh, symbolic `REPAIR` candidate independently rejected (`INVALID_PLAN`), safe termination | `FAILED/INVALID_STATE`, 233.2 s |
+| `temporary_perception_failure` | `basic_pick_place`, 1011, attempt 1 | `DetectObjects` proxy failed request 1; bounded second observation succeeded; pick + place both `SUCCESS` with final fresh `VERIFIED` goal | `SUCCESS`, 164.1 s |
+| `occlusion` | `basic_pick_place`, 1011, attempt 1 | Pre-observation physical placement of target behind container; three perception requests/two targeted retries observed partial/occluded target; explicit `PERCEPTION_NEEDED` with zero skill dispatch | `PERCEPTION_NEEDED/PERCEPTION_REQUIRED`, 189.5 s |
+| `unreachable_grasp` | `basic_pick_place`, 1011, attempt 1 | Pre-observation physical displacement to `[0.77, 0.40]`; deterministic validation rejected as `OBJECT_UNREACHABLE` before tree build/skill dispatch | `INFEASIBLE/OBJECT_UNREACHABLE`, 159.8 s |
+| `obstructed_motion` | `basic_pick_place`, 1011, attempt 3 | Schema-valid synthetic planning obstacle injected in `GetSceneGraph` calls 2–3; pick `NO_GRASP_FEASIBLE`, recovery chain `REFRESH_SCENE_TARGETED` → `ALTERNATIVE_GRASP` → `SYMBOLIC_REPLAN`, bounded terminal failure | `FAILED/NO_GRASP_FEASIBLE`, 175.9 s |
+| `unexpected_collision` | `basic_pick_place`, 1011, attempt 2 | Eval-only physical displacement of spare cylinder into actual world-space `panda_link5`; genuine `robot_object_contact` -> safety `DEGRADED`; executive stopped immediately with `SAFETY_NOT_NOMINAL`, `estop_auto_cleared=false`, no safe-termination motion | `FAILED/SAFETY_NOT_NOMINAL`, 150.3 s |
+| `stale_scene` | `basic_pick_place`, 1011, attempt 1 | `GetSceneGraph` call 2 returned explicit `STALE`/not planning-usable graph; pick rejected `SCENE_NOT_USABLE` before motion; `REFRESH_SCENE_INVENTORY` succeeded and retried pick completed; place was later stopped safely by an independent host-pause monitor fault with held state verified | `FAILED/SAFETY_NOT_NOMINAL`, 236.4 s |
+| `invalid_llm_plan` | `basic_pick_place`, 1011, attempt 1 | `PlanTask` proxy corrupted first `PLAN` response with `ghost_object_999` while preserving outer success; executive trace `plan_rejected`/`INVALID_PLAN` before any skill execution; second plan validated and completed pick + place `SUCCESS` | `SUCCESS`, 162.8 s |
+| `user_cancellation` | `basic_pick_place`, 1011, attempt 4 | Client cancellation during active first pick; cancellation ack `0.0432 s`, cancel request-to-result `5.7041 s`, 2 late results discarded, max joint velocity after cancel `0.0 rad/s`, `CANCELLED` | `CANCELLED/CANCELLED`, 106.1 s |
+
+**Harness overrides (recorded in every case JSON; committed defaults otherwise):**
+camera `0.25 Hz` 640×480, RTF `1.0`, perception/scene timeouts `420 s`,
+observation wait `60 s`, action-result margin `10 s`, planner timeout `300 s`
+with `10 m` keep-alive, executive tick `0.02 s` with tracing enabled, auxiliary
+nodes `nice 10` while `sim_node`/`safety_monitor_node` retain default priority
+on the reserved safety CPU, and the local Ollama server's worker threads pinned
+to CPUs 1–7 so selected model/digest remain the committed defaults. Nominal-only
+bounded operator `/safety/reset` recovery is permitted after a host-pause
+monitor latch that occurs before any step completes when skill state is not
+busy and holding state is confirmed `EMPTY`/`RELEASED`/`LOST` and velocity is
+bounded; every failed execution trace is preserved and the executive never
+clears an e-stop itself. The relative-placement case used one such reset
+(0.166 s) after execution 0 stopped with zero skill dispatches; its record
+contains both executions.
+
+**Resources and preserved evidence:** the 13 current cases used 4,695 sampler
+samples; minimum system available memory was `3,138.99 MiB`, peak system load1
+was `15.26` during real-model qualification, and CPU thermal telemetry is
+unavailable in WSL2. Nominal instruction wall times were `363.4 s` and
+`418.5 s` (the latter includes the preserved operator-recovery execution);
+fault-case wall times were `106.1–236.4 s`. Every case record includes
+committed config hashes, harness overrides, evaluator JSONL injection
+metadata, trace path and logs; failed/superseded attempts (including reversed
+TF lookup, dropped plan-server fault arguments, and an unsupported extra
+metadata key in the obstacle-injection helper) are preserved under each case's
+`attempts/` directory. These bounded single-case/development-seed qualification
+results are component evidence, not a randomized benchmark population; the
+frozen 80-episode manipulation-family cohort remains deferred/NOT RUN, held-out
+seeds 9001–9100 remain untouched, and all full-system benchmark profiles and
+ablations remain **NOT RUN**.
 
 ## 6. Known test limitations
 

@@ -671,3 +671,111 @@ dependency validation** from **potential issues** for future work.
   and freeze the new one, then verify with `verify-manifest` before running
   models. Preserve earlier manifest/run attempts under the gitignored artifacts
   directory; never hand-edit the frozen manifest or case results.
+
+## G. Behavior-tree executive and fault-injection issues
+
+### 47. `SAFETY_STALE` or `SAFETY_NOT_NOMINAL` before any skill dispatch
+
+- **Symptom:** `ExecuteInstruction` completes immediately with `FAILED` and
+  `SAFETY_STALE`/`SAFETY_NOT_NOMINAL`, or a running instruction stops with
+  `ESTOPPED`, before or during skill execution.
+- **Root cause:** the executive gates every instruction and step on fresh
+  `NOMINAL` simulator `/safety/status` and independent `/safety/monitor_status`
+  streams. Missing/stale streams (for example because an executor thread was
+  not spinning when subscriptions were created, or because a long CPU inference
+  paused streams past the configured age) or a latched safety fault block
+  motion. The executive never auto-clears an emergency stop.
+- **Resolution:** verify both safety topics are publishing and fresh, confirm
+  no e-stop is latched, and inspect `/diagnostics`. After a genuine or
+  host-contention monitor latch, explicitly clear it with the existing safety
+  reset workflow before issuing a new instruction. Do not increase
+  `max_safety_status_age_s` or weaken monitor thresholds to hide starvation;
+  reduce concurrent CPU load and keep heavy perception/LLM inference
+  sequential.
+
+### 48. Invalid or unsafe plan rejected before execution (`INVALID_PLAN`)
+
+- **Symptom:** the result fails with `INVALID_PLAN`/`INFEASIBLE`/
+  `NEEDS_CLARIFICATION` and the trace contains `plan_rejected`, or a recovery
+  `SYMBOLIC_REPLAN` is rejected.
+- **Root cause:** every planner output (initial or repaired) is independently
+  validated against strict schemas, deterministic instruction grounding, scene
+  usability/version/reset generation, catalog steps/parameters, symbolic state,
+  goals/constraints and completed-step history before the behavior tree is
+  built. Corrupted, unknown-object, raw-pose/raw-command, unsafe or
+  goal-simplifying outputs never reach skills.
+- **Resolution:** inspect the validation errors in the trace/result and the
+  planner outcome. Re-observe a stale scene, resolve ambiguity through the
+  returned clarification, or fix planner configuration/model; do not bypass
+  validation. `validator_enabled=false` options are rejected by design.
+
+### 49. Executive ends `STALE_SCENE`/`SCENE_CHANGED`, waits for perception, or exhausts refresh budget
+
+- **Symptom:** an instruction requires targeted/inventory re-observation,
+  reports `PERCEPTION_NEEDED`/`SCENE_CHANGED`, or ends after scene-refresh
+  recovery exhaustion.
+- **Root cause:** cached scene observations must be within freshness/age limits,
+  planning-usable, same reset generation and contain valid visible geometry for
+  required objects. Each observation runs local CPU vision (tens of seconds),
+  and bounded refresh budgets limit repeated attempts. A physical object
+  displacement or occlusion can invalidate cached geometry; the executive
+  re-observes rather than trusting old or carried-over geometry.
+- **Resolution:** keep the scene node and perception worker healthy and allow
+  bounded sequential observations; inspect the `UpdateScene` outcome,
+  observation IDs/versions and `GetSceneGraph` freshness. Reduce concurrent load
+  rather than widening budgets indefinitely or feeding privileged simulator
+  poses into autonomous paths.
+
+### 50. Recovery loops, `BUDGET_EXHAUSTED`, or safe termination not moving
+
+- **Symptom:** repeated retries/re-observations stop with an explicit failure,
+  or the executive reports `SAFE_TERMINATE` without moving the arm.
+- **Root cause:** recovery policies are ordered, bounded chains with global
+  budgets (wall/simulation deadlines, per-step retries, alternative grasps,
+  scene refreshes, motion/symbolic replans and total recovery actions) that
+  persist across tree rebuilds. Safe termination moves only when configured
+  policy authorizes it, safety/monitor states are fresh and nominal, a usable
+  planning scene exists, the robot is holding (when required), and the existing
+  deterministic skill/motion pipeline validates the motion. Otherwise it stops
+  and reports actual holding state.
+- **Resolution:** inspect `recovery_summary_json`, trace recovery events, and
+  the `safety_outcome_json.safe_termination` fields. For unreachable or unsafe
+  situations, an explicit safe stop is expected; do not auto-clear e-stops,
+  add teleport/weld shortcuts, or disable safety/verification to force success.
+
+### 51. Verdicts `UNCERTAIN`, `FAILED`, or `SKIPPED_UNVERIFIED` at goal verification
+
+- **Symptom:** skills complete but final goal verification is not `VERIFIED`.
+- **Root cause:** final success requires independent evaluation of original goal
+  predicates and constraints from a fresh perception-derived scene graph and
+  reconciled skill holding state. Carried-over or unavailable observations are
+  reported as uncertain; `do_not_move` is not claimed from unobserved
+  stationarity. With `closed_loop_verification=false`, the result is explicitly
+  labeled `SKIPPED_UNVERIFIED` and is not equivalent to verified physical
+  success; the ablation is for diagnostics only. Without `recovery_enabled`,
+  recoverable failures stop without recovery chains while mandatory safety
+  gates remain active.
+- **Resolution:** inspect `goal_verification_json` and final scene observation
+  freshness/detections; ensure the final verification observation captures the
+  destination/object geometry, and check actual `GetSkillState` holding state.
+  Keep closed-loop verification enabled for normal operation and never
+  manufacture success from stale/carried geometry.
+
+### 52. `InjectSimFault` or fault-injection proxies unavailable/not triggering
+
+- **Symptom:** evaluation tooling reports `/sim_eval/inject_fault` unavailable,
+  or a proxy-injected fault is never recorded.
+- **Root cause:** the fault service exists only when `sim_node` starts with
+  `eval_mode:=true`; the service returns explicit failure for unsupported fault
+  types/unknown or static objects. Transport proxies in
+  `embodied_eval.fault_injection` must be launched as separate processes with
+  their proxy service names wired to the intended client/node remapping, and
+  request triggers are bounded (mode-specific for planner corruption). Nominal
+  qualification must run with `eval_mode=false` and real local models; fault
+  scenarios use evaluation-only interfaces exclusively from evaluator tooling.
+- **Resolution:** check service discovery (`ros2 service list`) and isolated
+  `ROS_DOMAIN_ID`, verify node remappings (`/scene/get_graph` proxy vs real
+  service, `/planner/plan_task` proxy vs target, perception action proxy wired
+  into `scene_node`), and inspect the separate evaluator JSONL injection
+  records. Never route autonomous packages through `/sim_eval` or import
+  `embodied_eval` from autonomous code.

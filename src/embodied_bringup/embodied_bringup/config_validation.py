@@ -420,6 +420,76 @@ def validate_planning_config(config: dict[str, Any]) -> None:
         raise ConfigError("task_planning.node.action_name must be non-empty")
 
 
+def validate_executive_config(config: dict[str, Any]) -> None:
+    _require_keys(config, ("executive",), "executive config")
+    block = config["executive"]
+    _require_keys(
+        block,
+        (
+            "schema_version",
+            "files",
+            "interfaces",
+            "options",
+            "budgets",
+            "ablations",
+            "recovery",
+            "termination",
+            "verification",
+            "tracing",
+            "node",
+        ),
+        "executive",
+    )
+    if block["schema_version"] != 1:
+        raise ConfigError("executive.schema_version must be 1")
+    ablations = block["ablations"]
+    _require_keys(
+        ablations,
+        ("recovery_enabled", "closed_loop_verification", "validator_enabled"),
+        "executive.ablations",
+    )
+    if ablations["validator_enabled"] is not True:
+        raise ConfigError("executive.ablations.validator_enabled=false is reserved and unsupported")
+    budgets = block["budgets"]
+    _require_keys(
+        budgets,
+        (
+            "task_wall_timeout_s",
+            "task_sim_time_limit_s",
+            "max_executed_steps",
+            "max_retries_per_step",
+            "max_grasp_alternatives",
+            "max_scene_refresh_requests",
+            "max_motion_replans",
+            "max_symbolic_replans",
+            "max_total_recovery_actions",
+            "action_cancel_timeout_s",
+            "planning_timeout_s",
+            "scene_refresh_timeout_s",
+            "goal_verification_timeout_s",
+            "tick_period_s",
+            "max_bt_ticks",
+            "retry_backoff_s",
+        ),
+        "executive.budgets",
+    )
+    if (
+        float(budgets["task_wall_timeout_s"]) <= 0.0
+        or float(budgets["action_cancel_timeout_s"]) <= 0
+    ):
+        raise ConfigError("executive budget timeouts must be positive")
+    recovery = block["recovery"]
+    _require_keys(recovery, ("fatal_outcomes", "default_chain", "chains"), "executive.recovery")
+    if not isinstance(recovery["chains"], dict) or not recovery["chains"]:
+        raise ConfigError("executive.recovery.chains must be a non-empty mapping")
+    options = block["options"]
+    allowed = options.get("allowed_resource_profiles")
+    if not isinstance(allowed, list) or not allowed:
+        raise ConfigError("executive.options.allowed_resource_profiles must be a non-empty list")
+    if options.get("default_resource_profile") not in allowed:
+        raise ConfigError("executive.options.default_resource_profile must be allowed")
+
+
 def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     """Validate all repository configs and profiles; return a summary mapping."""
     root = Path(config_dir)
@@ -434,6 +504,8 @@ def validate_all_configs(config_dir: Path | str) -> dict[str, str]:
     summary["scene.yaml"] = "valid"
     validate_planning_config(load_yaml(root / "planning.yaml"))
     summary["planning.yaml"] = "valid"
+    validate_executive_config(load_yaml(root / "executive.yaml"))
+    summary["executive.yaml"] = "valid"
     profiles_dir = root / "profiles"
     for profile_name in PROFILES:
         path = profiles_dir / f"{profile_name}.yaml"

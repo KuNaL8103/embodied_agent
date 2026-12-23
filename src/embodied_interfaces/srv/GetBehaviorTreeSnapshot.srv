@@ -1,0 +1,11 @@
+# Read-only behavior-tree snapshot and public execution-context view.
+string task_id                    # Empty returns the latest/active task snapshot
+---
+bool available
+string task_id
+string tree_status
+string snapshot_text
+string snapshot_json
+string context_json               # Public, bounded execution context summary
+string trace_id
+string message

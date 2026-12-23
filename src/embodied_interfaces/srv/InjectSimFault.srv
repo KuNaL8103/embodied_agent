@@ -1,0 +1,17 @@
+# Evaluation-only simulation fault injection. Service is created only when
+# sim_node starts in explicit eval_mode=true. Autonomous packages must never
+# call or reference this interface; evaluation tooling records injection metadata.
+string fault_type                 # displace_object | set_object_velocity | open_gripper
+string object_id                  # movable scenario object id for object faults
+float64[] position_m              # [x, y, z] world position for displace_object
+float64[] orientation_xyzw        # optional [x, y, z, w] for displace_object
+float64[] linear_velocity_m_s     # optional [vx, vy, vz] for set_object_velocity
+float64[] angular_velocity_rad_s  # optional [wx, wy, wz] for set_object_velocity
+float64 duration_s                # optional duration for open_gripper override
+string reason
+---
+bool success
+string message
+uint64 reset_generation
+float64 sim_time_s
+string details_json

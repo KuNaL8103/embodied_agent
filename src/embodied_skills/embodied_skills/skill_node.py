@@ -657,6 +657,7 @@ class SkillServerNode:
         from rclpy.parameter import Parameter
 
         from embodied_interfaces.action import ExecuteSkill
+        from embodied_interfaces.srv import GetSkillState
 
         overrides = [
             Parameter(str(name), value=value)
@@ -666,6 +667,7 @@ class SkillServerNode:
         self.node.declare_parameter("config_dir", "")
         self.node.declare_parameter("skills_config", "")
         self.node.declare_parameter("action_name", "")
+        self.node.declare_parameter("state_service_name", "")
         self.node.declare_parameter("enable_trace", True)
         config_dir_raw = str(self.node.get_parameter("config_dir").value or "")
         self.config_dir = Path(config_dir_raw) if config_dir_raw else None
@@ -707,10 +709,36 @@ class SkillServerNode:
             cancel_callback=self._cancel_callback,
             callback_group=self.group,
         )
+        self.state_service_name = (
+            str(self.node.get_parameter("state_service_name").value or "") or "/skills/get_state"
+        )
+        self._GetSkillState = GetSkillState
+        self.state_service = self.node.create_service(
+            GetSkillState,
+            self.state_service_name,
+            self._handle_get_state,
+            callback_group=self.group,
+        )
         self.log.info(
             f"skill_server_node ready: action={action_name} "
+            f"state_service={self.state_service_name} "
             f"config_hash={self.config.config_hash[:12]} skills={', '.join(sorted(__import__('embodied_skills.registry', fromlist=['SKILLS']).SKILLS))}"
         )
+
+    def _handle_get_state(self, request: Any, response: Any) -> Any:
+        busy = self._skill_lock.locked()
+        active = self._active_skill_name if busy else ""
+        response.available = True
+        response.holding_state_json = _json_dumps(self.holding.as_dict())
+        response.scene_version = int(self.session.scene_version)
+        response.reset_generation = int(self.session.reset_generation)
+        response.busy = bool(busy)
+        response.active_skill = str(active)
+        response.message = (
+            f"holding={self.holding.state.value} scene_version={self.session.scene_version} "
+            f"reset_generation={self.session.reset_generation} active={active or 'none'}"
+        )
+        return response
 
     def _cancel_callback(self, _goal_handle: Any) -> Any:
         from rclpy.action import CancelResponse
@@ -1098,6 +1126,10 @@ class SkillServerNode:
             pass
         try:
             self.action_server.destroy()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.node.destroy_service(self.state_service)
         except Exception:  # noqa: BLE001
             pass
         try:

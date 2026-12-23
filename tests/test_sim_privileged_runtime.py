@@ -181,3 +181,62 @@ def test_eval_mode_is_fixed_at_startup_and_reset_scenario_enforces_match(eval_ha
     assert result_a.success and result_b.success
     assert result_a.poses != result_b.poses
     client.destroy()
+
+
+def test_eval_fault_service_is_gated_and_applies_physical_faults(eval_harness):
+    from embodied_eval.fault_injection import SimFaultInjectionClient
+
+    harness = eval_harness
+    node = harness.node
+    service_names = {name for name, _ in node.get_service_names_and_types()}
+    assert "/sim_eval/inject_fault" in service_names
+    assert harness.reset_scenario("basic_pick_place", 1001, enable_eval_mode=True).success
+    gt_client = GroundTruthClient(node, "/sim_eval/get_ground_truth")
+    baseline = gt_client.call(timeout_s=5.0)
+    assert baseline.success
+    cube_index = baseline.object_ids.index("cube_0")
+    original = list(baseline.poses[cube_index]["position_m"])
+    fault_client = SimFaultInjectionClient(node, "/sim_eval/inject_fault")
+    displaced = [original[0] + 0.01, original[1], original[2]]
+    response = fault_client.call(
+        fault_type="displace_object",
+        object_id="cube_0",
+        position_m=displaced,
+        reason="test evaluation displacement",
+        timeout_s=5.0,
+    )
+    assert response["success"] is True, response.get("message")
+    assert response["details"]["object_id"] == "cube_0"
+    assert np.allclose(response["details"]["position_m"], displaced, atol=2e-3)
+    after = gt_client.call(timeout_s=5.0)
+    assert after.success
+    moved = after.poses[after.object_ids.index("cube_0")]["position_m"]
+    assert np.allclose(moved, displaced, atol=5e-3)
+    velocity = fault_client.call(
+        fault_type="set_object_velocity",
+        object_id="cube_0",
+        linear_velocity_m_s=[0.01, 0.0, 0.0],
+        angular_velocity_rad_s=[0.0, 0.0, 0.0],
+        reason="test evaluation velocity disturbance",
+        timeout_s=5.0,
+    )
+    assert velocity["success"] is True, velocity.get("message")
+    gripper = fault_client.call(
+        fault_type="open_gripper",
+        duration_s=0.15,
+        reason="test evaluation gripper release",
+        timeout_s=5.0,
+    )
+    assert gripper["success"] is True, gripper.get("message")
+    bad_type = fault_client.call(fault_type="teleport_robot", timeout_s=5.0)
+    assert bad_type["success"] is False
+    assert "unsupported" in bad_type["message"]
+    missing = fault_client.call(
+        fault_type="displace_object",
+        object_id="missing_object",
+        position_m=[0.4, 0.0, 0.3],
+        timeout_s=5.0,
+    )
+    assert missing["success"] is False
+    gt_client.destroy()
+    assert harness.reset_scenario("basic_pick_place", 1001, enable_eval_mode=True).success

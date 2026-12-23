@@ -6,9 +6,11 @@ motion-planning studies use controlled explicit fixtures or explicitly labeled
 recorded-observation scene graphs, manipulation-skill validation uses a
 disclosed controlled physical fixture plus a fresh live perception-driven ROS
 pilot, local symbolic-planning validation uses a frozen development-set
-component evaluation plus real-model ROS action checks, and live scene
-validation exercises development-seed perception-to-motion flows; none are
-full-system benchmark results.
+component evaluation plus real-model ROS action checks, live scene validation
+exercises development-seed perception-to-motion flows, and the behavior-tree
+executive is validated by deterministic unit/mock-ROS suites plus bounded
+genuine live qualification evidence (exact outcomes documented in
+[TESTING.md](TESTING.md)); none are full-system benchmark results.
 
 ## Status overview
 
@@ -21,8 +23,8 @@ full-system benchmark results.
 | Event-driven open-vocabulary perception | **Validated** |
 | RGB-D 3D scene understanding and spatial reasoning | **Validated** |
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
-| Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation; executive integration not yet implemented) |
-| Reactive behavior-tree executive and autonomous recovery | Planned |
+| Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
+| Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
 | Integrated evaluation and quantitative benchmarking | Planned |
 | Release hardening and final documentation | Planned |
 
@@ -347,12 +349,69 @@ and tests/build evidence were added; all full-system benchmark results remain
   validation remain future work; all held-out benchmark profiles remain
   **NOT RUN**.
 
+### Reactive behavior-tree executive and bounded recovery
+
+- `embodied_executive` provides a ROS-independent `py_trees` behavior-tree core
+  and thin non-blocking ROS 2 `executive_node` exposing
+  `/executive/execute_instruction` (`ExecuteInstruction`), `/bt/snapshot`
+  (`GetBehaviorTreeSnapshot`), `/executive/status` (`TaskStatus`), and
+  event-driven feedback/result fields for validated plans, recovery, goal
+  verification, safety outcome, timings and traces. A read-only
+  `/skills/get_state` (`GetSkillState`) service on `skill_server_node` supports
+  holding/scene reconciliation. `py_trees_ros` is not installed; thin custom
+  asynchronous `rclpy` adapters drive non-blocking action/service polling and
+  late-result token invalidation.
+- Deterministic trees are built only from independently validated symbolic
+  plans. Each step subtree checks fresh `NOMINAL` simulator/monitor safety,
+  preconditions, scene freshness (reusing usable current observations or
+  requesting targeted re-perception), deterministic runtime step revalidation
+  (catalog, parameters, observed objects, holding consistency, protected
+  objects, constraints), dispatches the existing catalog skill through
+  `/skills/execute`, verifies postconditions from fresh observations without
+  blindly repeating completed physical skills, and updates execution context.
+- A root supervisor guard reacts to cancellation, wall/simulation deadlines,
+  safety degradation/staleness and reset-generation inconsistency. Failures map
+  through configurable ordered recovery chains with global budgets that persist
+  across tree rebuilds: bounded retries, targeted/inventory scene refresh,
+  alternative grasp candidates, motion replanning, high-level `REPAIR`
+  re-planning preserving original goals/constraints/completed steps, bounded
+  clarification propagation, explicitly authorized safe termination gates, or
+  explicit structured failure. Emergency stops are never auto-cleared; fatal
+  safety codes attempt no automatic motion. Cancellation is accepted at every
+  stage, propagates to active actions, and invalidates late results.
+- Final success requires independent verification of original goal predicates
+  and constraints against a fresh perception-derived scene graph and reconciled
+  holding state; unavailable or carried-over observations remain uncertain,
+  `do_not_move` is never claimed from unobserved stationarity, and disabling
+  closed-loop verification only produces an explicitly labeled
+  `SKIPPED_UNVERIFIED` result (default configuration retains verification).
+  `recovery_enabled=false` disables recovery chains while retaining mandatory
+  safety; `validator_enabled=false` is rejected.
+- Evaluation-only fault injection lives solely in `embodied_eval.fault_injection`
+  (transport-boundary proxies for temporary perception failure, corrupted
+  planner responses, stale/obstacle-mutated scene graphs; recording helpers;
+  and an eval_mode-gated `/sim_eval/inject_fault` simulator client/service for
+  physical displacement, velocity disturbance and controlled gripper release).
+  Autonomous packages never import the evaluator or call `/sim_eval/*`.
+- Verification includes deterministic core and fault-injection/metadata tests,
+  static boundary tests, mock-ROS integration tests covering nominal,
+  clarification/infeasibility, busy/cancel/follow-up, recovery/verification
+  ablation, and genuine live qualification tooling with resumable case records,
+  preserved attempts, resource sampling and separate evaluator metadata.
+  Bounded development-seed live qualification passed **13/13 current cases**:
+  nominal seed 1012 pick/place container (`SUCCESS`, 363.4 s, fresh `inside`
+  verified) and seed 1049 relative `left_of` placement (`SUCCESS`, 418.5 s,
+  fresh `left_of` verified; one preserved pre-completion host-pause `ESTOPPED`
+  execution recovered via disclosed bounded operator reset with zero skill
+  dispatches), plus all 11 evaluation-only fault scenarios (corrupted plan,
+  temporary perception failure, stale scene, occlusion, unreachable grasp,
+  obstructed motion, target/container displacement, slip, unexpected collision,
+  and cancellation), with 43 attempt snapshots preserved and evaluator metadata
+  per case. Full randomized nominal populations, repeated fault families and
+  the frozen full-family manipulation cohort remain deferred/NOT RUN; bounded
+  live evidence and limitations are recorded in [TESTING.md](TESTING.md).
+
 ## Planned capabilities
-
-### Reactive behavior-tree executive and autonomous recovery
-
-- Behavior-tree supervision with cancellation, bounded retries, targeted
-  re-perception, alternative grasps, motion/plan repair, and safe termination.
 
 ### Integrated evaluation and quantitative benchmarking
 

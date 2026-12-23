@@ -135,14 +135,14 @@ are documented in [TESTING.md](TESTING.md) Section 5, with per-case evidence
 under gitignored `artifacts/motion_planning/`.
 
 These are component validations on controlled explicit fixtures, not
-autonomous task benchmark results: the executive and full benchmark runner
-remain planned, local symbolic planning is validated as a component (Section
+autonomous task benchmark results: the behavior-tree executive is implemented
+and bounded-qualified as a component (Section 12), the full benchmark runner
+remains planned, local symbolic planning is validated as a component (Section
 11), and all benchmark profiles/metrics and full-system ablations above remain
 **NOT RUN**. The motion-planning success/latency metric definitions in Section
-4 will be applied to held-out perception-driven tasks only after the executive
-and integrated evaluation runner exist; development-seed controlled or
-recorded-observation results must not be reported as held-out benchmark
-performance.
+4 will be applied to held-out perception-driven tasks only after the integrated
+evaluation runner exists; development-seed controlled or recorded-observation
+results must not be reported as held-out benchmark performance.
 
 Independent evaluation tooling added alongside simulation includes canonical
 scenario/configuration/physical-state hashing, scenario/episode identities,
@@ -302,3 +302,47 @@ calibration runs, raw outputs/attempts (including failures and earlier
 attempts), resource samples, summary JSON, and real-model ROS validation
 results under gitignored `artifacts/task_planning/`. Detailed tables are in
 [TESTING.md](TESTING.md) and the README.
+
+## 12. Behavior-tree executive component qualification (not benchmark results)
+
+`embodied_executive` was exercised in bounded single-case live qualification
+runs on CPU-only hardware with the selected local `qwen2.5:1.5b-instruct`
+model (digest verified) and development seeds only. Each nominal case used
+`eval_mode=false`, real MuJoCo simulation, real RGB-D perception/scene and
+catalog skills; each fault case used evaluation-only transport proxies or the
+`eval_mode=true` `/sim_eval/inject_fault` service with separate evaluator
+metadata. Evidence is under gitignored `artifacts/executive/qualification/`.
+Detailed per-case behavior, harness overrides and preserved attempts are in
+[TESTING.md](TESTING.md) Section 5.
+
+- **Nominal real-model flows (2/2 PASS):** seed 1012 pick/place container
+  `SUCCESS` in 363.4 s (2/2 steps, zero recoveries, fresh scene v2 independently
+  verified `inside`); seed 1049 relative placement `SUCCESS` in 418.5 s (2/2
+  steps, fresh scene v2 independently verified `left_of`), following one
+  preserved pre-completion host-pause `ESTOPPED` execution with zero skill
+  dispatch recovered only by the disclosed bounded operator explicit reset and
+  a clean second execution.
+- **Evaluation-only fault scenarios (11/11 PASS scenario criteria):**
+  corrupted plan rejected before skill dispatch then valid re-plan success;
+  temporary perception failure recovered by bounded observation retry; stale
+  scene rejected before motion with inventory refresh recovery; occluded and
+  unreachable targets ended explicit `PERCEPTION_NEEDED`/`INFEASIBLE` without
+  skill dispatch; schema-valid synthetic obstacle produced `NO_GRASP_FEASIBLE`
+  with bounded refresh/alternative-grasp/symbolic-replan recovery; target and
+  container plan-boundary displacement produced typed failures with bounded
+  recovery/independent replan rejection; controlled lift grip opening produced
+  genuine measured width slip (`0.0456 m`) with refresh/replan and re-grasp
+  before safe terminal failure; physical intrusion into world-space
+  `panda_link5` produced genuine `robot_object_contact` safety degradation and
+  immediate `SAFETY_NOT_NOMINAL` stop without auto-clearing the e-stop; active
+  skill cancellation returned `CANCELLED` with 0.0432 s ack, 5.7041 s
+  request-to-result and 0.0 rad/s post-cancel joint velocity.
+- **Resources/limits:** fault-case wall times 106.1–236.4 s; minimum system
+  available memory 3,139 MiB; peak load1 15.26; 4,695 resource samples; CPU
+  thermal telemetry unavailable in WSL2. Attempt snapshots (43 total, including
+  30 superseded/failed earlier attempts and fixed harness defects) are
+  preserved per case. This is bounded development-seed component evidence, not
+  a randomized population or full-system benchmark; the frozen 80-episode
+  manipulation-family cohort remains deferred/NOT RUN, held-out seeds
+  9001–9100 remain untouched, and all full-system benchmark profiles and
+  ablations remain **NOT RUN**.

@@ -6,9 +6,10 @@ open-vocabulary perception subsystem, the implemented RGB-D 3D scene-
 understanding and spatial-reasoning subsystem, the implemented kinematics/
 collision-aware motion-planning and safety-supervision subsystem, the
 implemented autonomous geometric manipulation-skill subsystem, and the
-implemented local LLM symbolic-planning and deterministic-validation subsystem.
-The remaining autonomy layers (behavior-tree executive and full-system
-benchmark runner) are planned and not yet implemented.
+implemented local LLM symbolic-planning and deterministic-validation subsystem,
+and the implemented reactive behavior-tree executive and bounded recovery
+subsystem. The full-system benchmark runner/evaluation node remains planned and
+not yet implemented; full-system quantitative benchmark results remain NOT RUN.
 
 ## 1. System context
 
@@ -35,10 +36,10 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (perception, scene, planning, skills, and motion implemented; remaining autonomy planned)
+## 2. End-to-end pipeline (perception, scene, planning, executive, skills, and motion implemented; full benchmark runner planned)
 
-The target autonomy pipeline is shown below; the behavior-tree executive and
-full benchmark runner remain planned. Perception (pinned Grounding DINO Tiny +
+The autonomy pipeline is shown below; the behavior-tree executive is
+implemented and the full benchmark runner remains planned. Perception (pinned Grounding DINO Tiny +
 SAM 2.1 Hiera Tiny in an isolated worker process), RGB-D scene understanding
 (metric reconstruction, localization/geometry, tracking, spatial relations,
 validated scene graph, depth-derived unknown obstacles, and collision-payload
@@ -60,16 +61,20 @@ Natural-language instruction
   -> Open3D metric reconstruction
   -> localization and tracking
   -> structured spatial scene graph
-  -> local LLM symbolic planning (implemented, /planner/plan_task)
-  -> deterministic grounding and validation (implemented)
-  -> behavior-tree execution (planned)
-  -> /skills/execute geometric manipulation skill (implemented)
+  -> local LLM symbolic planning (/planner/plan_task)
+  -> deterministic grounding and validation
+  -> reactive behavior-tree executive (/executive/execute_instruction)
+       -> preconditions, freshness, independent step revalidation
+       -> bounded recovery selector (retry, targeted re-perception,
+          alternative grasp, motion replan, symbolic REPAIR, safe termination)
+       -> postcondition checks from fresh observations
+  -> /skills/execute geometric manipulation skill
   -> geometric grasp synthesis
   -> Mink IK
   -> OMPL collision-aware planning
   -> TOPPRA trajectory timing
-  -> feedback trajectory execution (sim_node action servers — implemented)
-  -> outcome verification and recovery
+  -> feedback trajectory execution (sim_node action servers)
+  -> final goal verification from fresh perception-derived scene graph
 ```
 
 The LLM never emits executable code, shell commands, raw actuator commands, or
@@ -105,9 +110,15 @@ flowchart TB
     PLAN[task_planner_node\nimplemented] -->|local Ollama localhost| OLLAMA[Ollama server]
     PLAN -->|/scene/graph subscription, /scene/get_graph| SCENE
     CLIENT -->|/planner/plan_task| PLAN
+    EXECNODE[executive_node\nimplemented] -->|/planner/plan_task| PLAN
+    EXECNODE -->|/scene/update, /scene/get_graph, /scene/graph| SCENE
+    EXECNODE -->|/skills/execute, /skills/get_state| SKILL
+    EXECNODE -->|/safety/status, /safety/monitor_status, /diagnostics| ALL
+    EXECNODE -->|/executive/status, /bt/snapshot| CLIENT
+    CLIENT -->|/executive/execute_instruction| EXECNODE
     MON -->|/safety/trigger_estop| SIM
     MON -.->|/safety/monitor_status, diagnostics| ALL
-    EVAL[planned eval_node\neval_mode only] -.->|/sim_eval/get_ground_truth| SIM
+    EVAL[evaluation tooling\neval_mode only] -.->|/sim_eval/get_ground_truth, /sim_eval/inject_fault| SIM
 ```
 
 Node implementation status:
@@ -122,7 +133,7 @@ Node implementation status:
 | `scene_node` | **Implemented and verified** (`embodied_scene`); event-driven `/scene/update`, graph markers/query, freshness/reset checks, collision payload |
 | `skill_server_node` | **Implemented and verified** (`embodied_skills`); thin `/skills/execute` action over ROS-independent skill cores |
 | `task_planner_node` | **Implemented and verified** (`embodied_task_planning`); thin `PlanTask` action over ROS-independent deterministic grounding/validation/bounded-repair core and local Ollama loopback client |
-| `executive_node` | Planned (`embodied_executive` scaffold) |
+| `executive_node` | **Implemented** (`embodied_executive`); thin `ExecuteInstruction` action, `/bt/snapshot` service, `/executive/status` topic over ROS-independent py_trees executive core |
 | `eval_node` | Planned; `embodied_eval` trace/hashing/client utilities implemented |
 
 ### `embodied_perception` subsystem
@@ -231,7 +242,7 @@ holding-state bookkeeping.
 | `placement.py` | Typed placement/destination feasibility for containers, marked regions, support surfaces, stacks, and relative-object relations; footprint containment, clearance, symmetry yaw and bounded free-axis offsets |
 | `motion_backend.py` | Thin adapter over the isolated planning scene, IK, Cartesian paths, OMPL/direct planning, TOPPRA timing, trajectory execution and gripper commands; collision-policy support for narrow intended contacts and carried objects |
 | `scene_state.py` | Skill scene session: freshness/version/reset checks, freshness-bounded targeted/inventory refresh, relocation hints and identity-preserving merge, support-plane-aware spatial conversion, unexpected-motion rejection, carried-over uncertainty padding |
-| `skills_motion.py` / `skills_grasp.py` / `skills_place.py` | Parameterized `reach`, `move_to_perception_pose`, `move_home`, `grasp`, `pick`, `place`, `stack`, `release`, `retreat`, and `push` behaviors with pre/post verification, stale-scene rejection, structured effects, and safe failure outcomes |
+| `skills_motion.py` / `skills_grasp.py` / `skills_place.py` | Parameterized `reach`, `move_to_perception_pose`, `move_home`, `grasp`, `pick`, `place`, `stack`, `release`, `retreat`, and `push` behaviors with pre/post verification, stale-scene rejection, structured effects, safe failure outcomes, and bounded waiting for the measured post-release gripper width before confirming release |
 | `skill_node.py` / `trace.py` | Thin ROS 2 `/skills/execute` action server with typed payload validation, single-active-skill concurrency, busy/cancel/timeout/e-stop handling, shared state subscriptions, JSONL trace writer; no privileged interfaces |
 
 ### `embodied_task_planning` subsystem
@@ -270,6 +281,79 @@ executable; failures preserve raw attempts and structured errors. Bounded
 repair uses compact deterministically derived corrective requirements and is
 limited to two repair attempts. Trace files and evaluation case records are
 written atomically under gitignored artifact directories.
+
+### `embodied_executive` subsystem
+
+`embodied_executive` is a ROS-independent behavior-tree executive core with a
+thin ROS 2 action/service wrapper. It coordinates the existing symbolic planner,
+scene understanding, manipulation skills, motion/skill execution and
+independent safety monitor; it never writes actuators, generates trajectories,
+accesses privileged simulator state/evaluator modules, disables safety or
+validation, or fabricates success.
+
+| Module | Responsibility |
+| --- | --- |
+| `configuration.py` | Strict validated `config/executive.yaml`: interface names, instruction/resource limits, scene freshness/age limits, wall/simulation deadlines, step/retry/grasp/scene-refresh/motion-replan/symbolic-replan/global recovery budgets, recovery failure-to-action chains, safe-termination authorization gates, verification tolerances, `held_grasp_visual_verification` CPU-only proprioceptive pick option, ablation switches (`recovery_enabled`, `closed_loop_verification`, reserved `validator_enabled` that rejects false), tracing paths, node timings |
+| `models.py` | Typed task statuses/stages, execution options validation (rejects safety/validation-disabling overrides), subject/constraint models, `BudgetTracker` that persists across tree rebuilds, isolated `ExecutionContext`, safety snapshot, scene/plan/skill operation outcomes, result/feedback/trace models, holding reconciliation |
+| `adapters.py` | Non-blocking async operation protocol and fakes; planner/scene/skill/safety ports; ROS actions progress only through `poll()` on driver ticks |
+| `revalidation.py` | Deterministic plan validation reusing the local symbolic-planning schemas/grounding/symbolic validator against the exact observed scene; per-step precondition revalidation (catalog/parameters, object existence/geometry/reachability, holding consistency, constraints, protected-object drift); remaining-plan JSON and structured REPAIR failure context; composite scene merge with explicit carried-over flags |
+| `recovery.py` | Ordered configurable failure→recovery policy engine with applicability checks, per-step retry candidates, global action budgets, fatal safety classification, and bounded chain exhaustion → explicit termination |
+| `goal_verification.py` | Independent final-goal/postcondition evaluator from fresh observed scene graphs and holding state: inside/region/support/relative/ordered-size predicates, `holding`/`gripper_empty`, `do_not_move` (never claims unobserved stationarity), container/region/support/relative placement constraints, carried-over/unavailable observations reported as uncertain; closed-loop-disabled ablation labeled `SKIPPED_UNVERIFIED` |
+| `behavior.py` | `py_trees` step subtrees and recovery selector: CheckSafety → CheckPreconditions → EnsureFreshScene (Selector cached/retry) → ValidateStepAgainstCurrentState → Timeout(ExecuteSkill) → VerifyPostconditions → UpdateExecutionContext; bounded `RecoverySelectorBehavior`; root `Parallel` supervisor guard for safety/cancellation/deadline/reset; non-blocking updates, outstanding-action cancellation on terminate, late-result token invalidation, baseline postcondition reverification without repeating completed physical actions |
+| `executor.py` | Non-blocking instruction state machine: validation/resource/safety gating, skill-server state query, scene acquisition/fetch, targeted/inventory observations, one validated `PLAN` request directly (deterministic clarification/perception/infeasibility guards are authoritative on the planner response; no extraction pre-pass) with independent rejection/retry, behavior-tree build/rebuild, global wall/simulation deadlines, cancellation at every stage, bounded cleanup/cancellation timeouts, final verification, structured results and timing counters |
+| `blackboard.py` / `trace.py` | Namespaced `/executive/<task_id>/*` py_trees blackboard snapshot mirrored per task and cleared on completion/cancellation; JSONL event tracing with node path/status/skill/outcome/scene version/reset generation/recovery/retry/budget/validation/safety/goal verification fields plus text tree/plan/step/recovery snapshots and timeline reconstruction |
+| `ros_adapters.py` / `executive_node.py` | Thin lazy async `rclpy` adapters for `PlanTask`, `UpdateScene`, `GetSceneGraph`, `ExecuteSkill`, `GetSkillState`, safety/monitor/diagnostics subscriptions; `ExecuteInstruction` action server, `/bt/snapshot` service, `/executive/status` topic, busy rejection, feedback, cancellation, event-wrapped structured results |
+
+**Behavior-tree/tick semantics:** the tree root is a `py_trees` `Parallel`
+(`SuccessOnAll`) combining the plan execution branch with a global guard that
+checks cancellation, wall/simulation deadlines, fresh `NOMINAL` simulator and
+monitor safety states, and reset-generation consistency. A guard failure stops
+the running branch with `INVALID`, which propagates `terminate()` to active
+action behaviors and cancels outstanding goals. Every behavior is non-blocking;
+actions progress through callback-driven futures polled on ticks. Recoverable
+step failures are handled by a bounded recovery selector that consumes
+per-task/global budgets and applies the ordered policy chain; symbolic REPAIR
+accepts only independently validated remaining plans and rebuilds the remaining
+tree without resetting global budgets or repeating completed physical actions.
+All action operations carry task/token identity so late results cannot advance
+cancelled or newer tasks.
+
+**Runtime revalidation and reconciliation:** before each dispatch the executive
+verifies scene freshness/planning usability/reset generation, step catalog
+validity and parameters, object bindings/geometry/reachability, current
+skill-server holding state (`GetSkillState`), protected-object drift and
+preserved constraints. Successful manipulation steps reconcile actual holding
+state from skill results; failure reconciliation reads skill holding state and
+scene state before recovery. CPU-only execution defaults to
+`held_grasp_visual_verification: false`, dispatching pick with
+`visual_verification: false`; a proprioceptive pick with no fresh graph update
+skips redundant held-grasp visual re-observation and is verified from
+proprioceptive hold evidence, while a fresh graph update must still show lift
+and place/final verification always requires fresh perception. Postcondition
+verification failure triggers re-observation/re-verification (or symbolic
+replanning/safe termination) rather than blindly re-executing a completed
+physical skill. Final success requires a fresh perception-derived scene graph
+and holding state to satisfy the original goal predicates/constraints;
+unavailable or carried-over observations remain uncertain.
+
+**Safe termination:** termination actions are configured explicitly
+(`termination.authorized_actions`, default retreat while holding) and only
+dispatched after checking fresh safety/monitor status, no latched e-stop, a
+usable fresh planning scene, remaining task budget, holding policy, and
+explicit policy authorization through the existing deterministic skill/motion
+pipeline; otherwise the executive stops without motion and reports actual
+holding state. Emergency stops are never automatically cleared.
+
+**Evaluation-only fault injection:** `embodied_eval.fault_injection` implements
+evaluation-side metadata recording, transport-boundary proxies (temporary
+perception failure via `DetectObjects`, invalid planner response via
+`PlanTask`, stale/obstacle-mutated scene response via `GetSceneGraph`), plan/
+stale-scene corruption helpers, a client for the eval_mode-only
+`/sim_eval/inject_fault` service, and evaluation-only simulator hooks for
+physical object displacement/velocity disturbance/controlled gripper release.
+`sim_node` creates `/sim_eval/inject_fault` only when started with
+`eval_mode=true`. Autonomous packages never import `embodied_eval`, never call
+`/sim_eval/*`, and infer all failures from ordinary outcomes/observations.
 
 ### `embodied_motion` subsystem
 
@@ -514,9 +598,9 @@ ordinary `NOMINAL` messages or older diagnostics.
 | `embodied_scene` | `ament_python` | Calibrated RGB-D reconstruction, 3D localization/geometry, semantic consistency, depth-derived unknown obstacles, tracking, deterministic spatial relations, validated scene graphs, markers, collision conversion, ROS scene node | **Implemented & verified** |
 | `embodied_skills` | `ament_python` | Deterministic grasp synthesis, holding/placement logic, reusable geometric manipulation skills, thin `/skills/execute` action server | **Implemented & verified** |
 | `embodied_task_planning` | `ament_python` | Deterministic instruction grounding/ambiguity guards, strict symbolic schemas, local Ollama schema-constrained client, symbolic validation, bounded repair, `PlanTask` ROS action node | **Implemented & verified** |
-| `embodied_executive` | `ament_python` | Behavior-tree execution, task supervision, recovery, cancellation, outcome verification | Scaffold |
-| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`, `skills.launch.py`, `planning.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
-| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, independent planning outcome/symbolic metrics, future full runner | **Utilities + perception/scene/planning metrics implemented** |
+| `embodied_executive` | `ament_python` | Reactive py_trees behavior-tree execution, task lifecycle, blackboard/trace, runtime revalidation, bounded recovery policies, cancellation, safe termination, independent goal verification, ExecuteInstruction/bt snapshot/status interfaces | **Implemented & locally/CI verified (bounded live qualification recorded in testing docs)** |
+| `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`, `skills.launch.py`, `planning.launch.py`, `executive.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
+| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, independent planning outcome/symbolic metrics, evaluation-only fault injection proxies/recorder/sim-fault client | **Utilities + perception/scene/planning metrics + evaluation-only fault injection implemented; full benchmark runner planned** |
 
 ## 5. Architectural decisions
 
@@ -553,8 +637,10 @@ ordinary `NOMINAL` messages or older diagnostics.
 - **Status:** Implemented in `embodied_perception`: `/perception/detect` is
   event-driven only (no camera-rate inference), uses a bounded synchronized
   observation buffer with freshness/reset checks, and runs real pinned models
-  in an isolated worker process. Triggering by a future executive remains
-  planned.
+  in an isolated worker process. `executive_node` triggers event-driven
+  inventory/targeted/per-verification observations at instruction start,
+  execution boundaries, failures, recovery and final goal verification; it
+  reuses usable current observations and does not run vision continuously.
 
 ### D4 — Independent planning state
 
@@ -652,10 +738,24 @@ ordinary `NOMINAL` messages or older diagnostics.
 ### D8 — Reactive behavior-tree execution
 
 - **Decision:** The executive uses behavior trees (`py_trees`; thin custom ROS
-  bridge unless `py_trees_ros` is installed and verified) supporting reactive
+  bridge because `py_trees_ros` is not installed) supporting reactive
   conditions, cancellation, bounded retries, re-perception, alternative grasps,
   replanning, and safe termination.
-- **Status:** Planned; `py_trees` compatibility verified in the foundation.
+- **Status:** Implemented in `embodied_executive`: deterministic tree
+  construction from independently validated plans; non-blocking action polling;
+  per-step safety/precondition/freshness/revalidation/skill/postcondition/context
+  subtrees wrapped in bounded recovery selectors; global Parallel supervisor
+  guard for safety/cancellation/deadlines/reset; configured failure→recovery
+  chains with global budgets; skill/holding/scene reconciliation; independent
+  fresh-observation goal verification; safe termination gates; namespaced
+  blackboard isolation and JSONL traces/snapshots. `py_trees_ros` remains
+  absent and unsubstituted (thin custom non-blocking `rclpy` adapters instead).
+- **Limitation:** CPU-only live perception is slow; full randomized nominal
+  and repeated fault quantitative populations remain deferred to the
+  consolidated benchmarking milestone. Bounded development-seed qualification
+  passed 13/13 current cases (2 nominal real-model flows and all 11 evaluation
+  scenarios, with preserved failed attempts and disclosed harness overrides)
+  as documented in TESTING/BENCHMARKS.
 
 ### D9 — Spatial reference convention
 
@@ -870,22 +970,52 @@ ordinary `NOMINAL` messages or older diagnostics.
   e-stop round-trip, so it is not a strict 0.5 s end-to-end claim. This is
   simulation safety, not hardware-certified safety.
 
-## 8. Recovery architecture (planned)
+## 8. Recovery architecture
 
-Recovery remains planned for the executive integration: behavior-tree
-conditions detect failures, targeted re-perception refreshes scene state,
-motion replanning and alternative grasps run within retry budgets, and
-high-level replanning can request plan repair through the implemented
-`PlanTask` `REPAIR` mode and its deterministic validation; all paths support
-cancellation and safe termination. The simulation/planner action servers
-already support timeout, cancellation, busy rejection, and e-stop handling for
-future executive use; no executive node exists yet.
+Recovery is implemented in `embodied_executive` as a bounded, policy-driven
+layer over the existing subsystems:
+
+- **Failure→recovery policy (`config/executive.yaml`):** maps actual typed skill
+  outcomes and executive revalidation/precondition/planning failures to ordered
+  chains of bounded actions: `RETRY`, `REFRESH_SCENE_TARGETED`,
+  `REFRESH_SCENE_INVENTORY`, `ALTERNATIVE_GRASP`, `MOTION_REPLAN`,
+  `SYMBOLIC_REPLAN`, `CLARIFY`, `SAFE_TERMINATE`, `FAIL`. Safety-critical codes
+  (`COLLISION_EVENT`, `ESTOPPED`, `SAFETY_NOT_NOMINAL`, `SAFETY_STALE`,
+  `CANCELLED`, `RESET_INVALIDATED`) are fatal: no automatic motion recovery is
+  attempted.
+- **Bounded budgets:** wall-clock and simulation-time limits, executed steps,
+  per-step retry limit, grasp alternatives, scene refresh requests, motion
+  replans, symbolic replans (keeping the existing planner ≤2 repairs per call),
+  global recovery actions and cancellation timeout are enforced globally and
+  never reset when the tree is rebuilt. Exhaustion ends in explicit
+  safe-termination/structured failure.
+- **State reconciliation:** failures reconcile actual holding state from
+  `GetSkillState`/skill results and current scene state; alternative grasps use
+  ranked untried candidate indices; symbolic replanning uses `PlanTask` `REPAIR`
+  with original instruction/constraints/goals, completed steps, remaining plan,
+  observed holding state and structured failure context, then independently
+  validates the repaired remaining plan before rebuilding the remaining tree.
+  Completed physical steps are never repeated blindly.
+- **Targeted re-perception:** scene refresh decisions reuse usable current
+  observations; stale/uncertain/missing bindings trigger targeted or inventory
+  `UpdateScene` requests within budgets, with composite targeted-graph merging
+  and explicit carried-over provenance flags.
+- **Safe termination:** optional configured retreat/home motion is authorized
+  only when safety/monitor states are fresh and nominal (never while e-stop is
+  latched), a fresh usable planning scene exists, remaining budget suffices and
+  policy authorizes the action; the motion is planned/validated/executed through
+  the existing skill and deterministic motion stack. Otherwise the executive
+  stops and reports actual holding state.
+- **Cancellation:** accepted at every stage, propagated to active ROS
+  actions/operations, bounded by a cancellation timeout, invalidates late
+  results by token, and distinguishes cancellation acknowledgement latency
+  from action result/cessation and end-to-end task cancellation timing.
 
 ## 9. Verified vs planned summary
 
 | Area | Proposed | Implemented & verified |
 | --- | --- | --- |
-| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_skills` / `embodied_task_planning` / `embodied_bringup` / `embodied_eval` functional |
+| ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_skills` / `embodied_task_planning` / `embodied_executive` / `embodied_bringup` / `embodied_eval` functional |
 | Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, RGB-D, actions/services |
 | Cameras | Calibrated RGB-D | 640×480 calibrated EGL rendering, `rgb8`/`32FC1` ROS topics, ≤1.504 mm back-projection error |
 | Control | Joint trajectory + gripper actions | Feedback Hermite/smoothstep arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop, validation/execution client |
@@ -898,6 +1028,6 @@ future executive use; no executive node exists yet.
 | Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
 | Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); bounded live runtime qualification 1/1 episode `SUCCESS` with all evaluator-only physical checks true; frozen 80-episode full-family cohort not executed; full-system benchmarks NOT RUN |
 | Local symbolic planning | Deterministic grounding/ambiguity guards, local schema-constrained LLM planning, symbolic validation, bounded repair, `/planner/plan_task` | Implemented and validated: frozen 46-case/20-family development evaluation comparing two compact CPU models with independent evaluator metrics, calibration/tuning evidence, preserved failures/raw outputs, and real-model ROS action validation (success, busy, stale/scene-change rejection, cancellation, timeout, unavailable server/model, boundary audit); no plan execution in this subsystem; see README/TESTING/BENCHMARKS |
-| Executive | Behavior-tree execution and autonomous recovery | Planned; `embodied_executive` scaffold only |
+| Executive | Behavior-tree execution and autonomous recovery | Implemented and verified by deterministic unit/mock-ROS tests plus bounded genuine live qualification (real models/perception/MuJoCo and eval-only fault scenarios; exact completed outcomes in TESTING/BENCHMARKS); full randomized nominal and repeated-fault populations deferred to consolidated benchmarking |
 | Benchmarks | Profiles/splits/metrics | Defined; all results **NOT RUN** (motion studies are component validation, not full-system benchmarks) |
 | CI | GitHub Actions | CPU CI configured; rendering tests run locally |

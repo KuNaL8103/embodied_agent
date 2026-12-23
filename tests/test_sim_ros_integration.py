@@ -119,6 +119,7 @@ def test_simulation_topics_tf_clock_and_diagnostics(harness):
         "/safety/reset",
     } <= service_names
     assert "/sim_eval/get_ground_truth" not in service_names
+    assert "/sim_eval/inject_fault" not in service_names
     assert not any(name.startswith("/sim_eval") for name in topic_names)
     joint = messages["joint"][-1]
     assert list(joint.name)[:7] == JOINT_NAMES

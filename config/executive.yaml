@@ -1,0 +1,157 @@
+# Reactive behavior-tree executive configuration.
+# The executive coordinates validated symbolic plans, scene observations and
+# catalogued manipulation skills through existing ROS 2 actions/services. It
+# never writes actuators, generates joint trajectories, accesses privileged
+# simulator state, or disables safety/validation/freshness gates.
+executive:
+  schema_version: 1
+
+  files:
+    catalog_file: skill_catalog.yaml
+    skills_config_file: skills.yaml
+    scene_config_file: scene.yaml
+    planning_config_file: planning.yaml
+    safety_config_file: safety.yaml
+    robot_config_file: robot.yaml
+
+  interfaces:
+    execute_instruction_action: /executive/execute_instruction
+    task_planner_action: /planner/plan_task
+    scene_update_action: /scene/update
+    scene_graph_topic: /scene/graph
+    scene_get_graph_service: /scene/get_graph
+    skill_action: /skills/execute
+    skill_state_service: /skills/get_state
+    safety_status_topic: /safety/status
+    safety_monitor_status_topic: /safety/monitor_status
+    diagnostics_topic: /diagnostics
+    status_topic: /executive/status
+    bt_snapshot_service: /bt/snapshot
+
+  options:
+    max_instruction_chars: 1000
+    allowed_scene_freshness: [CURRENT, STABLE_AGED]
+    require_planning_usable: true
+    reject_recorded_scene: true
+    default_resource_profile: cpu_only
+    allowed_resource_profiles: [cpu_only]
+    max_scene_observation_age_sim_s: 600.0
+    max_scene_observation_age_wall_s: 900.0
+    max_safety_status_age_s: 5.0
+    require_safety_monitor_status: true
+    max_skill_timeout_s: 600.0
+    max_planning_attempts: 3
+    max_initial_observation_attempts: 3
+    allow_perception_pose_motion: true
+    max_perception_pose_moves: 1
+    # CPU-only execution uses proprioceptive grasp verification (plus fresh
+    # post-placement and independent final goal verification) because a
+    # targeted visual check while holding an object takes tens of seconds.
+    # Set true to request catalog pick visual verification as well.
+    held_grasp_visual_verification: false
+
+  budgets:
+    task_wall_timeout_s: 1500.0
+    task_sim_time_limit_s: 900.0
+    max_executed_steps: 32
+    max_retries_per_step: 2
+    max_grasp_alternatives: 4
+    max_scene_refresh_requests: 8
+    max_motion_replans: 2
+    max_symbolic_replans: 2
+    max_total_recovery_actions: 12
+    action_cancel_timeout_s: 6.0
+    planning_timeout_s: 300.0
+    scene_refresh_timeout_s: 480.0
+    goal_verification_timeout_s: 480.0
+    tick_period_s: 0.02
+    max_bt_ticks: 200000
+    retry_backoff_s: 0.2
+
+  ablations:
+    recovery_enabled: true
+    closed_loop_verification: true
+    # Reserved: false is rejected at configuration load. An unvalidated plan
+    # is never permitted to reach robot execution.
+    validator_enabled: true
+
+  recovery:
+    fatal_outcomes:
+      - COLLISION_EVENT
+      - ESTOPPED
+      - SAFETY_NOT_NOMINAL
+      - SAFETY_STALE
+      - CANCELLED
+      - RESET_INVALIDATED
+    default_chain:
+      - SAFE_TERMINATE
+    chains:
+      OBJECT_NOT_FOUND: [REFRESH_SCENE_TARGETED, RETRY, CLARIFY]
+      OBJECT_MOVED: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      STALE_SCENE: [REFRESH_SCENE_TARGETED, RETRY, SYMBOLIC_REPLAN]
+      SCENE_CHANGED: [REFRESH_SCENE_INVENTORY, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      SCENE_NOT_USABLE: [REFRESH_SCENE_INVENTORY, SAFE_TERMINATE]
+      NO_GRASP_FEASIBLE: [REFRESH_SCENE_TARGETED, ALTERNATIVE_GRASP, SYMBOLIC_REPLAN]
+      GRASP_NO_CONTACT: [REFRESH_SCENE_TARGETED, ALTERNATIVE_GRASP, SYMBOLIC_REPLAN]
+      GRASP_SLIP: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      GRASP_UNCERTAIN: [REFRESH_SCENE_TARGETED, RETRY, SAFE_TERMINATE]
+      LIFT_INSUFFICIENT: [REFRESH_SCENE_TARGETED, ALTERNATIVE_GRASP, SYMBOLIC_REPLAN]
+      MOTION_PLAN_FAILED: [REFRESH_SCENE_TARGETED, MOTION_REPLAN, SYMBOLIC_REPLAN]
+      UNREACHABLE: [REFRESH_SCENE_TARGETED, ALTERNATIVE_GRASP, SYMBOLIC_REPLAN]
+      DESTINATION_UNREACHABLE: [REFRESH_SCENE_TARGETED, MOTION_REPLAN, SYMBOLIC_REPLAN]
+      PLACE_UNSTABLE: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      INSUFFICIENT_GEOMETRY: [REFRESH_SCENE_TARGETED, RETRY, SAFE_TERMINATE]
+      INSUFFICIENT_SUPPORT: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN]
+      NO_PLACEMENT_FEASIBLE: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN]
+      INCOMPATIBLE_CONTAINER: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN]
+      PUSH_UNSATISFIED: [REFRESH_SCENE_TARGETED, MOTION_REPLAN, SYMBOLIC_REPLAN]
+      PUSH_UNSAFE: [REFRESH_SCENE_TARGETED, SAFE_TERMINATE]
+      VERIFICATION_INCONCLUSIVE: [REFRESH_SCENE_TARGETED, RETRY, SAFE_TERMINATE]
+      IDENTITY_UNCERTAIN: [REFRESH_SCENE_TARGETED, SAFE_TERMINATE]
+      TIMEOUT: [SAFE_TERMINATE]
+      RETREAT_UNSAFE: [SAFE_TERMINATE]
+      GRIPPER_FAULT: [SAFE_TERMINATE]
+      INVALID_STATE: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      INVALID_PARAMETERS: [SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      UNKNOWN_SKILL: [SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      BUSY: [RETRY, SAFE_TERMINATE]
+      EXECUTION_FAILED: [REFRESH_SCENE_TARGETED, RETRY, SAFE_TERMINATE]
+      REVALIDATION_FAILED: [REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      PRECONDITION_FAILED: [REFRESH_SCENE_TARGETED, REFRESH_SCENE_TARGETED, SYMBOLIC_REPLAN, SAFE_TERMINATE]
+      CONSTRAINT_VIOLATED: [REFRESH_SCENE_INVENTORY, SAFE_TERMINATE]
+      SAFETY_STALE: [SAFE_TERMINATE]
+      DEADLINE_EXCEEDED: [SAFE_TERMINATE]
+
+  termination:
+    # Optional explicitly authorized retreat only when safe motion is provable.
+    authorized_actions: [retreat]
+    only_when_holding: true
+    require_nominal_safety: true
+    require_fresh_scene: true
+    max_holding_fallback_retreats: 1
+
+  verification:
+    min_geometry_quality: 0.35
+    position_tolerance_m: 0.04
+    relationship_tolerance_m: 0.04
+    lift_min_vertical_m: 0.025
+    protected_object_displacement_tolerance_m: 0.03
+    region_containment_min_fraction: 0.55
+    container_inside_min_fraction: 0.5
+    support_overlap_min_fraction: 0.35
+    stack_height_tolerance_m: 0.035
+    max_final_refresh_attempts: 2
+    fresh_scene_required: true
+    require_both_safety_statuses: true
+
+  tracing:
+    enabled: true
+    directory: artifacts/executive/traces
+    snapshot_directory: artifacts/executive/snapshots
+
+  node:
+    tick_period_s: 0.02
+    service_call_timeout_s: 5.0
+    scene_fetch_timeout_s: 5.0
+    status_publish_period_s: 0.5
+    shutdown_timeout_s: 5.0

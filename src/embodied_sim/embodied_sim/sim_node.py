@@ -254,8 +254,9 @@ class SimNode(Node):
         )
         self.ground_truth_srv = None
         self._ground_truth_provider = None
+        self.inject_fault_srv = None
         if self.eval_mode:
-            from embodied_interfaces.srv import GetGroundTruth
+            from embodied_interfaces.srv import GetGroundTruth, InjectSimFault
             from embodied_sim.privileged import GroundTruthProvider
 
             self._ground_truth_provider = GroundTruthProvider(
@@ -267,8 +268,16 @@ class SimNode(Node):
                 self._handle_get_ground_truth,
                 callback_group=self._service_group,
             )
+            self.inject_fault_srv = self.create_service(
+                InjectSimFault,
+                self.world.sim_cfg.inject_fault_service,
+                self._handle_inject_sim_fault,
+                callback_group=self._service_group,
+            )
             self.get_logger().info(
-                f"evaluation mode enabled: {self.world.sim_cfg.get_ground_truth_service} available"
+                "evaluation mode enabled: "
+                f"{self.world.sim_cfg.get_ground_truth_service} and "
+                f"{self.world.sim_cfg.inject_fault_service} available"
             )
         else:
             self.get_logger().info(
@@ -820,6 +829,68 @@ class SimNode(Node):
             f"config_hash={report['config_hash']} sim_time_s={report['sim_time_s']:.6f} "
             f"safety_state={report['safety_state']}"
         )
+        return response
+
+    def _handle_inject_sim_fault(self, request: Any, response: Any) -> Any:
+        if not self.eval_mode:
+            response.success = False
+            response.message = "evaluation fault injection interface is disabled"
+            return response
+        fault_type = str(request.fault_type or "").strip().lower()
+        try:
+            if fault_type == "displace_object":
+                orientation = (
+                    [float(v) for v in request.orientation_xyzw]
+                    if len(request.orientation_xyzw) in (0, 4)
+                    and len(request.orientation_xyzw) != 0
+                    else None
+                )
+                if len(request.orientation_xyzw) not in (0, 4):
+                    raise ValueError("orientation_xyzw must be empty or have 4 values")
+                details = self.world.eval_displace_object(
+                    str(request.object_id),
+                    [float(v) for v in request.position_m],
+                    orientation,
+                )
+            elif fault_type == "set_object_velocity":
+                linear = (
+                    [float(v) for v in request.linear_velocity_m_s]
+                    if request.linear_velocity_m_s
+                    else None
+                )
+                angular = (
+                    [float(v) for v in request.angular_velocity_rad_s]
+                    if request.angular_velocity_rad_s
+                    else None
+                )
+                if linear is not None and len(linear) != 3:
+                    raise ValueError("linear_velocity_m_s must have 3 values")
+                if angular is not None and len(angular) != 3:
+                    raise ValueError("angular_velocity_rad_s must have 3 values")
+                details = self.world.eval_set_object_velocity(
+                    str(request.object_id),
+                    linear_velocity_m_s=linear,
+                    angular_velocity_rad_s=angular,
+                )
+            elif fault_type == "open_gripper":
+                duration = float(request.duration_s) if float(request.duration_s) > 0.0 else 0.6
+                details = self.world.eval_request_gripper_release(duration_s=duration)
+            else:
+                raise ValueError(f"unsupported evaluation fault_type {request.fault_type!r}")
+        except Exception as exc:  # noqa: BLE001
+            response.success = False
+            response.message = f"evaluation fault injection failed: {type(exc).__name__}: {exc}"
+            response.reset_generation = int(self.world.reset_generation)
+            response.sim_time_s = float(self.world.sim_time_s)
+            response.details_json = "{}"
+            return response
+        response.success = True
+        response.message = (
+            f"evaluation fault {fault_type!r} applied: reason={str(request.reason)[:160]!r}"
+        )
+        response.reset_generation = int(self.world.reset_generation)
+        response.sim_time_s = float(self.world.sim_time_s)
+        response.details_json = json.dumps(details, sort_keys=True, default=str)
         return response
 
     def _handle_get_ground_truth(self, request: Any, response: Any) -> Any:

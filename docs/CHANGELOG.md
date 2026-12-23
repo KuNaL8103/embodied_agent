@@ -2,6 +2,149 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Reactive behavior-tree executive and bounded recovery
+
+### Added
+
+- **Implemented `embodied_executive`:** ROS-independent `py_trees` behavior-tree
+  core and thin non-blocking ROS 2 `executive_node` exposing
+  `/executive/execute_instruction` (`ExecuteInstruction`), `/bt/snapshot`
+  (`GetBehaviorTreeSnapshot`), `/executive/status` (`TaskStatus`),
+  feedback, structured results and JSONL traces/snapshots. Because
+  `py_trees_ros` is not installed, custom asynchronous `rclpy` adapters drive
+  action/service polling, cancellation, deadlines and late-result token
+  invalidation without blocking physics, safety or cancellation. Extended
+  `ExecuteInstruction.action`; added `GetBehaviorTreeSnapshot.srv`,
+  `GetSkillState.srv`, and `InjectSimFault.srv`.
+- **Deterministic execution and runtime revalidation:** behavior trees are built
+  only from independently validated symbolic plans; per-step subtrees check
+  fresh `NOMINAL` simulator and independent-monitor safety, preconditions,
+  scene freshness/usability/reset generation, deterministic step revalidation
+  (catalog, parameters, observed object existence/geometry/reachability,
+  holding consistency, protected-object drift, preserved constraints), dispatch
+  existing catalog skills through `/skills/execute`, verify postconditions from
+  fresh observations without blindly repeating completed physical actions, and
+  update execution context. A parallel supervisor guard reacts to cancellation,
+  wall/simulation deadlines, safety degradation/staleness and reset-generation
+  inconsistencies. Holding/scene reconciliation uses the new read-only
+  `/skills/get_state` (`GetSkillState`) service on `skill_server_node`.
+- **Bounded recovery policy engine and safe termination:** configured ordered
+  failure-to-action chains with global wall/simulation budgets that persist
+  across tree rebuilds: bounded retries, targeted/inventory scene refresh,
+  alternative grasp candidates, motion replanning, high-level symbolic `REPAIR`
+  re-planning preserving original goals/constraints/completed steps with
+  independent revalidation, clarification propagation, explicitly authorized
+  safe-termination gates and structured failure. Fatal safety outcomes attempt
+  no automatic motion recovery; e-stops are never auto-cleared. Safe termination
+  checks fresh safety/monitor status, latch state, usable planning scene,
+  budgets, holding policy and explicit policy authorization before dispatching
+  only through the existing deterministic skill/motion pipeline; otherwise it
+  stops and reports actual holding state.
+- **Executive–planner/skill integration refinements:** the executive requests
+  one independently validated `PLAN` directly (no `EXTRACT_QUERIES` pre-pass;
+  standalone extraction mode remains available); CPU-only execution defaults
+  to `held_grasp_visual_verification: false`, injects `visual_verification:
+  false` for pick, and verifies pick holding state from proprioceptive evidence
+  when no fresh graph update exists while keeping fresh post-placement/final
+  verification mandatory; placement release waits boundedly for the measured
+  post-command gripper width; bounded recovery handles transient observation
+  retries and `PRECONDITION_FAILED` with two ordered targeted refreshes before
+  symbolic replanning/safe termination.
+- **Independent goal verification and ablations:** final success requires
+  independent evaluation of original goal predicates/constraints from fresh
+  perception-derived scene geometry and reconciled holding state; unavailable or
+  carried-over observations remain uncertain and `do_not_move` is never claimed
+  from unobserved stationarity. `recovery_enabled=false` disables recovery
+  chains while retaining mandatory safety; `closed_loop_verification=false`
+  labels results `SKIPPED_UNVERIFIED`; `validator_enabled=false` is rejected.
+- **Configuration/launch/bringup:** added `config/executive.yaml`,
+  `executive.launch.py`, configuration validation, package entry points and
+  metadata; `config/simulation.yaml` declares the evaluation-only fault service.
+- **Evaluation-only fault injection:** added `embodied_eval.fault_injection`
+  with 11 documented injection types and expected recovery descriptions,
+  evaluator JSONL metadata recording, deterministic request triggers,
+  action proxies for temporary `DetectObjects` failure, corrupted `PlanTask`
+  responses preserving outer success claims, stale/obstacle-mutated
+  `GetSceneGraph` responses, plan/scene corruption helpers, and a client for the
+  new eval_mode-only `/sim_eval/inject_fault` simulator service
+  (`displace_object`, `set_object_velocity`, `open_gripper`). Simulator hooks are
+  exposed only when `sim_node` starts with `eval_mode=true`; autonomous packages
+  never import the evaluator or call `/sim_eval/*`.
+- **Validation and documentation:** added deterministic core/recovery/
+  verification/budget/cancellation tests, fault-injection metadata tests,
+  static boundary tests, mock-ROS integration tests, and resumable bounded live
+  qualification runner `scripts/validation/executive_qualification.py` with
+  preserved attempts and resource sampling; updated README, architecture,
+  interfaces, setup, testing, benchmarks, roadmap, troubleshooting and
+  changelog.
+
+### Validated
+
+- **Final local verification change set:** `ruff check .`/`ruff format --check .`
+  PASS (271 files); **430 unit passed** (71 deselected, 46.09 s); **43
+  architecture passed** (12.46 s); **16 non-render simulation/controlled skills
+  passed** (55.61 s); **8 render passed** (24.18 s); **45 non-render
+  non-model integration passed** together (252.65 s) including 6 executive
+  mock-ROS tests; full `colcon build --symlink-install` **10 packages** (70 s);
+  `colcon test`/`test-result --verbose` **22 tests, 0 errors/failures/skipped**
+  (44.7 s). The first integration run exposed and fixed a missing node spin in
+  `SimFaultInjectionClient.call` (now matches `GroundTruthClient` optional spin
+  behavior) and a host-pause diagnostics timeout; both passed on isolated and
+  clean full-suite reruns without weakened assertions. Real perception-model
+  tests were not rerun (inference path unchanged; historical clean 2 passed).
+- **Bounded genuine executive qualification (real local `qwen2.5:1.5b-instruct`,
+  digest verified, development seeds only, CPU-only):** **13/13 current cases
+  PASS** (2 nominal real-model `SUCCESS` + 11 evaluation-only fault scenarios,
+  0 failed/not run), with 43 attempt snapshots preserved including 30
+  superseded/failed earlier attempts and fixed harness defects. Nominal seed
+  1012 pick/place container `SUCCESS` in 363.4 s (2/2 steps, zero recoveries,
+  fresh observation scene v2 independently verified `inside`); nominal seed
+  1049 relative `left_of` placement `SUCCESS` in 418.5 s (2/2 steps, fresh
+  scene v2 `left_of` verified; execution 0 stopped safely `ESTOPPED` on a
+  pre-completion host-pause latch with zero skill dispatches and was recovered
+  only by the disclosed bounded operator reset; execution 1 completed cleanly).
+  All 11 fault scenarios passed their scenario criteria with evaluator JSONL
+  injection metadata: corrupted plan rejected before skill execution then valid
+  re-plan success; temporary perception failure recovered through bounded
+  observation retry; stale scene rejected `SCENE_NOT_USABLE` before motion with
+  inventory refresh recovery; occluded and unreachable targets ended explicit
+  safe `PERCEPTION_NEEDED`/`INFEASIBLE` with zero skill dispatch; schema-valid
+  synthetic obstacle drove `NO_GRASP_FEASIBLE` with ordered refresh →
+  alternative-grasp → symbolic-replan recovery; plan-response target
+  displacement caused `GRASP_NO_CONTACT` and bounded terminal failure;
+  plan-response container displacement caused `SCENE_CHANGED` with
+  inventory/targeted refresh and independently rejected symbolic replan;
+  controlled lift gripper opening caused genuine measured width slip
+  (`0.0456 m`) with bounded refresh/replan and successful re-grasp before safe
+  terminal failure; physical displacement into world-space `panda_link5`
+  produced genuine `robot_object_contact` safety degradation and immediate
+  `SAFETY_NOT_NOMINAL` stop with `estop_auto_cleared=false`; active-skill
+  cancellation returned `CANCELLED` with 0.0432 s ack, 5.7041 s request-to-
+  result, 2 late results discarded and 0.0 rad/s post-cancel joint velocity.
+  Fault-case wall times were 106.1–236.4 s; minimum system available memory
+  was 3,139 MiB, peak load1 15.26, CPU thermal telemetry unavailable in WSL2;
+  committed config hashes and disclosed harness overrides are recorded in each
+  case JSON under gitignored `artifacts/executive/qualification/`. Frozen
+  full-family manipulation cohort, randomized/repeated populations and all
+  full-system benchmark profiles/ablations remain **NOT RUN**; held-out seeds
+  9001–9100 remain untouched.
+
+### Known limitations
+
+- Recovery is deterministic and bounded; it does not guarantee recovery from
+  arbitrary failures or unreachable/unsafe scenes, and safe termination stops
+  without motion when required safety/freshness/budget/authorization gates fail.
+- `py_trees_ros` is unavailable; the ROS bridge is a thin custom non-blocking
+  `rclpy` adapter. CPU-only perception and local LLM latency dominate instruction
+  wall time. Bounded live qualification is not a full randomized population or
+  full-system benchmark; full live manipulation-family validation and integrated
+  benchmarking remain outstanding, and held-out benchmark seeds are untouched.
+- Closed-loop verification depends on fresh perception observations; disabling
+  it yields an explicitly unverified diagnostic result. Fault-injection
+  scenarios exercise evaluation-only transport boundaries and simulated
+  physical faults, not hardware faults. Simulation safety is not hardware
+  certification.
+
 ## [Unreleased] — Local LLM symbolic planning and deterministic validation
 
 ### Added

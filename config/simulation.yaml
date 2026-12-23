@@ -52,6 +52,7 @@ simulation:
     trigger_estop: /safety/trigger_estop
     reset_safety: /safety/reset
     get_ground_truth: /sim_eval/get_ground_truth
+    inject_fault: /sim_eval/inject_fault
   reset:
     preserve_monotonic_clock: true
     increment_generation: true

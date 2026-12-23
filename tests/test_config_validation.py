@@ -31,6 +31,7 @@ def test_all_repository_configs_are_valid():
         "perception.yaml": "valid",
         "scene.yaml": "valid",
         "planning.yaml": "valid",
+        "executive.yaml": "valid",
         "profiles/cpu_only.yaml": "valid",
         "profiles/gpu_split.yaml": "valid",
         "profiles/gpu_full.yaml": "valid",

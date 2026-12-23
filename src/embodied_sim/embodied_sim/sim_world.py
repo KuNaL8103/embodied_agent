@@ -146,6 +146,8 @@ class SimWorld:
         self._last_contact_summary = ContactSummary()
         self._last_arm_output: ArmControlOutput | None = None
         self._last_gripper_output: GripperControlOutput | None = None
+        self._eval_gripper_release_until_sim_s: float = -1.0
+        self._eval_gripper_release_width_m: float = 0.08
         self._estop_request_monotonic: float | None = None
         self._cancel_request_monotonic: dict[str, float] = {}
         self._goal_counter = 0
@@ -568,7 +570,12 @@ class SimWorld:
                 float(self.data.actuator_force[self.robot_map.gripper_actuator_id]),
                 gripper_contact=gripper_contact,
             )
-            self._write_actuators(arm_out.arm_ctrl, grip_out.gripper_ctrl)
+            gripper_ctrl = float(grip_out.gripper_ctrl)
+            if now <= self._eval_gripper_release_until_sim_s:
+                gripper_ctrl = width_to_ctrl(
+                    float(self._eval_gripper_release_width_m), self.robot_cfg
+                )
+            self._write_actuators(arm_out.arm_ctrl, gripper_ctrl)
             if (
                 self._estop_request_monotonic is not None
                 and self._metrics.estop_latency_s is None
@@ -961,6 +968,8 @@ class SimWorld:
         increment_generation: bool = True,
     ) -> dict[str, Any]:
         with self._lock:
+            self._eval_gripper_release_until_sim_s = -1.0
+            self._eval_gripper_release_width_m = 0.08
             old_time = float(self.data.time)
             old_generation = int(self._reset_generation)
             old_model_version = int(self._model_version)
@@ -1033,6 +1042,145 @@ class SimWorld:
                 "estop_latched": self.safety.estop_latched,
             }
             return dict(self._last_reset_report)
+
+    # -------------------------------------------- evaluation-only fault hooks
+    def _movable_object(self, object_id: str) -> tuple[Any, int, int, int]:
+        target = str(object_id)
+        for obj in self.scenario.objects:
+            if obj.object_id != target:
+                continue
+            if obj.static:
+                raise ValueError(f"object {target!r} is static and cannot be displaced")
+            body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, target)
+            if body_id < 0:
+                raise ValueError(f"object body {target!r} missing from model")
+            joint_start = int(self.model.body_jntadr[body_id])
+            joint_count = int(self.model.body_jntnum[body_id])
+            for joint in range(joint_start, joint_start + joint_count):
+                if int(self.model.jnt_type[joint]) == int(mujoco.mjtJoint.mjJNT_FREE):
+                    return (
+                        obj,
+                        int(self.model.jnt_qposadr[joint]),
+                        int(self.model.jnt_dofadr[joint]),
+                        body_id,
+                    )
+            raise ValueError(f"object {target!r} has no free joint")
+        raise ValueError(f"unknown scenario object {target!r}")
+
+    def eval_displace_object(
+        self,
+        object_id: str,
+        position_m: Any,
+        orientation_xyzw: Any | None = None,
+    ) -> dict[str, Any]:
+        """Evaluation-only physical displacement; never used by autonomous paths."""
+
+        position = [float(v) for v in position_m]
+        if len(position) != 3 or any(not math.isfinite(v) for v in position):
+            raise ValueError("position_m must contain three finite values")
+        with self._lock:
+            obj, qpos_adr, dof_adr, body_id = self._movable_object(object_id)
+            orientation_xyzw_out = list(orientation_xyzw) if orientation_xyzw is not None else None
+            if orientation_xyzw_out is not None:
+                if len(orientation_xyzw_out) != 4 or any(
+                    not math.isfinite(float(v)) for v in orientation_xyzw_out
+                ):
+                    raise ValueError("orientation_xyzw must contain four finite values")
+                x, y, z, w = (float(v) for v in orientation_xyzw_out)
+                norm = math.sqrt(x * x + y * y + z * z + w * w)
+                if norm <= 1e-12:
+                    raise ValueError("orientation_xyzw must be non-zero")
+                x, y, z, w = x / norm, y / norm, z / norm, w / norm
+                self.data.qpos[qpos_adr + 3 : qpos_adr + 7] = np.asarray([w, x, y, z], dtype=float)
+            else:
+                quat_wxyz = self.data.qpos[qpos_adr + 3 : qpos_adr + 7].copy()
+                w, x, y, z = (float(v) for v in quat_wxyz)
+                orientation_xyzw_out = [x, y, z, w]
+            self.data.qpos[qpos_adr : qpos_adr + 3] = np.asarray(position, dtype=float)
+            self.data.qvel[dof_adr : dof_adr + 6] = 0.0
+            mujoco.mj_forward(self.model, self.data)
+            self._log_event(
+                "eval_displace_object",
+                {"object_id": str(object_id), "position_m": position},
+            )
+            return {
+                "object_id": str(object_id),
+                "position_m": [float(v) for v in self.data.qpos[qpos_adr : qpos_adr + 3]],
+                "orientation_xyzw": [float(v) for v in orientation_xyzw_out],
+                "sim_time_s": float(self.data.time),
+                "reset_generation": int(self._reset_generation),
+            }
+
+    def eval_set_object_velocity(
+        self,
+        object_id: str,
+        *,
+        linear_velocity_m_s: Any | None = None,
+        angular_velocity_rad_s: Any | None = None,
+    ) -> dict[str, Any]:
+        """Evaluation-only velocity disturbance for a free-joint object."""
+
+        with self._lock:
+            _obj, _qpos_adr, dof_adr, body_id = self._movable_object(object_id)
+            if linear_velocity_m_s is not None:
+                linear = [float(v) for v in linear_velocity_m_s]
+                if len(linear) != 3 or any(not math.isfinite(v) for v in linear):
+                    raise ValueError("linear_velocity_m_s must contain three finite values")
+                # MuJoCo free-joint qvel layout: first 3 angular, next 3 linear.
+                self.data.qvel[dof_adr + 3 : dof_adr + 6] = np.asarray(linear, dtype=float)
+            if angular_velocity_rad_s is not None:
+                angular = [float(v) for v in angular_velocity_rad_s]
+                if len(angular) != 3 or any(not math.isfinite(v) for v in angular):
+                    raise ValueError("angular_velocity_rad_s must contain three finite values")
+                self.data.qvel[dof_adr : dof_adr + 3] = np.asarray(angular, dtype=float)
+            velocity_world = np.zeros(6)
+            mujoco.mj_objectVelocity(
+                self.model,
+                self.data,
+                mujoco.mjtObj.mjOBJ_BODY,
+                body_id,
+                velocity_world,
+                0,
+            )
+            mujoco.mj_forward(self.model, self.data)
+            return {
+                "object_id": str(object_id),
+                "angular_velocity_rad_s": [float(v) for v in velocity_world[:3]],
+                "linear_velocity_m_s": [float(v) for v in velocity_world[3:]],
+                "sim_time_s": float(self.data.time),
+                "reset_generation": int(self._reset_generation),
+            }
+
+    def eval_request_gripper_release(
+        self, *, duration_s: float = 0.6, width_m: float = 0.08
+    ) -> dict[str, Any]:
+        """Evaluation-only temporary gripper-open override (controlled slip/contact loss)."""
+
+        duration = float(duration_s)
+        width = float(width_m)
+        if not math.isfinite(duration) or duration <= 0.0 or duration > 5.0:
+            raise ValueError("duration_s must be in (0, 5]")
+        if not math.isfinite(width) or width < 0.0 or width > self.robot_cfg.gripper_max_width:
+            raise ValueError("width_m is outside gripper range")
+        with self._lock:
+            self._eval_gripper_release_until_sim_s = float(self.data.time) + duration
+            self._eval_gripper_release_width_m = width
+            self._log_event(
+                "eval_gripper_release",
+                {"duration_s": duration, "width_m": width},
+            )
+            return {
+                "requested_duration_s": duration,
+                "width_m": width,
+                "until_sim_time_s": self._eval_gripper_release_until_sim_s,
+                "sim_time_s": float(self.data.time),
+                "reset_generation": int(self._reset_generation),
+            }
+
+    def clear_eval_fault_state(self) -> None:
+        with self._lock:
+            self._eval_gripper_release_until_sim_s = -1.0
+            self._eval_gripper_release_width_m = 0.08
 
     # --------------------------------------------------- privileged evaluation
     def ground_truth_snapshot(self, object_ids: list[str] | None = None) -> dict[str, Any]:

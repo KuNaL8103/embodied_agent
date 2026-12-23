@@ -1,16 +1,18 @@
 # ROS 2 Interfaces — embodied_agent
 
 **Status:** `embodied_sim`, `embodied_perception`, `embodied_scene`,
-`embodied_motion`, `embodied_skills`, and `embodied_task_planning` expose the
-implemented simulation, perception, scene-understanding, motion,
-manipulation-skill, and local symbolic-planning interfaces described in this
-document. Custom `embodied_interfaces` messages/services/actions remain
-provisional v0 definitions. Behavior-tree execution and the full evaluation
-node are not yet implemented; their rows are marked planned. Motion services
-require explicit collision-object inputs and do not query privileged simulator
-state. Perception, scene understanding, manipulation skills, and local
-symbolic planning use camera-derived observations, TF/joint state, scene
-graphs, and perception outputs only and contain no privileged-service clients.
+`embodied_motion`, `embodied_skills`, `embodied_task_planning`, and
+`embodied_executive` expose the implemented simulation, perception,
+scene-understanding, motion, manipulation-skill, local symbolic-planning, and
+behavior-tree executive interfaces described in this document. Custom
+`embodied_interfaces` messages/services/actions remain provisional v0
+definitions. The full evaluation node/runner is not yet implemented. Motion
+services require explicit collision-object inputs and do not query privileged
+simulator state. Perception, scene understanding, manipulation skills, local
+symbolic planning, and the executive use camera-derived observations,
+TF/joint state, scene graphs, and perception outputs only and contain no
+privileged-service clients (`eval_mode`-only evaluation interfaces are
+documented separately).
 
 ## 1. Implemented custom interfaces (`embodied_interfaces`)
 
@@ -36,7 +38,7 @@ build` and `colcon test`.
 | `UpdateScene` | `reason`, `force_refresh`, `mode` (`INVENTORY`/`TARGETED`; empty uses configured default), `queries[]`, `manipulation_hint_json` | `success`, `SceneGraph graph`, `error_message`, `completion_status` (`SUCCESS`/`FAILED`/`CANCELLED`/`STALE_OBSERVATION`), `failure_code`, `graph_json` (schema-validated full JSON), `collision_scene_json` (motion `UpdatePlanningScene`-compatible payload), `metadata_json`, `llm_view_json` | `phase` (`CAPTURING_OBSERVATION`, `REQUESTING_PERCEPTION`, qualitative labels; `progress` 0.0) |
 | `ExecuteSkill` | `skill_name` (catalog only: `reach`, `grasp`, `pick`, `place`, `push`, `stack`, `release`, `retreat`, `move_to_perception_pose`, `move_home`), `target_object_id`, `reference_object_id`, `placement_relation`, `target_pose`, `use_target_pose`, `parameters_json` (Pydantic-validated parameters), `expected_scene_version`, `expected_reset_generation`, `require_reset_generation`, `timeout_s`, `grasp_candidate_index`, `allow_scene_refresh` | `success`, `skill_name`, `message`, `outcome` (typed outcome code), `details_json`, `holding_state_json`, `scene_version`, `reset_generation`, `effects_json`, `trace_id`, `trace_path`, `stage_timings_json`, `final_observation_id` | `phase`, `progress`, `target_object_id`, `status`, `failure_information` |
 | `PlanTask` | `mode` (`EXTRACT_QUERIES`/`PLAN`/`REPAIR`), `instruction`, `scene_graph_json`, `previous_plan_json`, `failure_context`, `holding_state_json`, `scene_reference`, `request_id`, `expected_scene_version`, `expected_reset_generation`, `require_reset_generation`, `allow_clarification_request`, `timeout_s` | `success`, `mode`, `result_json` (schema-validated JSON; never executable code/commands), `error_message`, `outcome` (`PLAN`/`NEEDS_CLARIFICATION`/`PERCEPTION_NEEDED`/`INFEASIBLE`/`PLANNING_FAILED`/`CANCELLED`/`ERROR`), `plan_json` (validated plan only when `outcome == PLAN`), `queries_json`, `clarification_json`, `validation_report_json`, `error_code`, `repair_count`, `model_id`, `timing_json`, `trace_id`, `request_id` | `phase`, `progress`, `instruction`, `allow_clarification_request`, `request_id`, `status` |
-| `ExecuteInstruction` | `instruction`, `allow_clarification_request` | `success`, `task_id`, `message`, `clarification_question` | `state`, `current_skill`, `progress` |
+| `ExecuteInstruction` | `instruction`, `instruction_id`, `allow_clarification_request`, `resource_profile`, `execution_options_json` (strict optional overrides: `recovery_enabled`, `closed_loop_verification`, `max_task_wall_s`; safety/validation-disabling or reserved `validator_enabled=false` overrides rejected), `timeout_s` | `success`, `task_id`, `instruction_id`, `status` (`SUCCESS`/`NEEDS_CLARIFICATION`/`INFEASIBLE`/`PERCEPTION_NEEDED`/`FAILED`/`TIMEOUT`/`CANCELLED`/`ESTOPPED`/`SCENE_CHANGED`), `error_code`, `message`, `clarification_question`, `clarification_json`, `plan_json`, `steps_json`, `goal_verification_json`, `safety_outcome_json`, `timing_json`, `recovery_summary_json`, `completed_steps`, `failed_steps`, `recovery_attempts`, `trace_id`, `trace_path` | `state` (`RUNNING`/`RECOVERING`/`COMPLETED`), `stage`, `bt_status`, `current_skill`, `step_index`, `recovery_action`, `progress`, `failure_reason`, `message` |
 
 ### Services
 
@@ -49,6 +51,9 @@ build` and `colcon test`.
 | `PlanJointPath` | `start_joint_positions[]`, `goal_joint_positions[]`, `timeout_sec`, `target_pose`, `frame_id`, `use_pose_goal`, `planning_backend`, `expected_scene_version` | `success`, `trajectory_msgs/JointTrajectory trajectory`, `message`, `failure_reason`, `planning_backend`, `scene_version`, `reset_generation`, `planning_time_sec`, `timed_trajectory`, `waypoint_count`, `path_length`, `min_sampled_clearance_m`, `geometric_path[]` | Implemented on `motion_service_node`; joint or pose goal (`rrt_connect` or `direct_interpolation`), returns timed trajectory + flattened geometric path; `expected_scene_version=0` skips exact-version check |
 | `UpdatePlanningScene` | `scene_graph_json`, `remove_missing` | `success`, `message`, `scene_version` | Implemented on `motion_service_node`; atomic validated update of isolated planning scene (D4); accepts `UpdateScene` `collision_scene_json` payloads and rejects `source_mode="offline_artifact_replay"` as non-authoritative live planning input |
 | `GetSceneGraph` | `request_id`, `require_planning_usable` | `available`, `SceneGraph graph`, `message`, `graph_json`, `planning_usable`, `freshness_state`, `scene_version`, `reset_generation` | Implemented on `scene_node`; returns latest graph (including reset-invalidated graphs with `planning_usable=false`), supports requiring planning-usable freshness |
+| `GetBehaviorTreeSnapshot` | `task_id` (empty returns active/latest snapshot) | `available`, `task_id`, `tree_status`, `snapshot_text`, `snapshot_json`, `context_json` (public bounded context summary), `trace_id`, `message` | Implemented on `executive_node` at `/bt/snapshot`; read-only behavior-tree text/JSON snapshot and public execution-context view; no mutable internal state |
+| `GetSkillState` | `request_id` | `available`, `holding_state_json`, `scene_version`, `reset_generation`, `busy`, `active_skill`, `message` | Implemented on `skill_server_node` at `/skills/get_state`; read-only skill holding/scene-session reconciliation state used by the executive before planning and between steps |
+| `InjectSimFault` | `fault_type` (`displace_object`, `set_object_velocity`, `open_gripper`), `object_id`, `position_m[]`, `orientation_xyzw[]`, `linear_velocity_m_s[]`, `angular_velocity_rad_s[]`, `duration_s`, `reason` | `success`, `message`, `reset_generation`, `sim_time_s`, `details_json` | Implemented on `sim_node` **only when `eval_mode=true`** at `/sim_eval/inject_fault`; evaluation-only physical fault injection (displacement/velocity disturbance/controlled gripper release). Autonomous packages never reference or call it; evaluation tooling records separate injection metadata |
 | `GetGroundTruth` | `object_ids[]`, optional exact `image_stamp` + `reset_generation`, `include_instance_masks` | `success`, `object_ids[]`, `labels[]`, `geometry_msgs/Pose[] poses`, `categories[]`, `colors[]`, `visibility_groups[]`, `visible_fraction[]`, `border_truncated[]`, `mask_rle_offsets[]`, `mask_rle_counts[]`, `mask_width`, `mask_height`, `stamp`, `frame_id`, `reset_generation`, `message`, `object_metadata_json[]`, `target_regions_json[]` | Implemented on `sim_node` **only when `eval_mode=true`**; absent by default; privileged evaluation only. Legacy `object_ids[]`-only calls preserve pose-list behavior and populate category/color plus evaluation metadata (static flag, geometry, world velocity); mask-capable calls render instance masks from the exact cached observation snapshot (`stamp` + `reset_generation`) and include marked-region entries. Target-region geometry (name, center, size, color) is returned for independent physical evaluation |
 
 ## 2. Implemented `sim_node` interfaces
@@ -474,6 +479,52 @@ and bounded repair with no execution or motion clients.
   `trace_enabled`. Defaults come from `config/planning.yaml` (local loopback
   Ollama endpoint, selected model digest, and prompt/catalog hashes).
 
+### Implemented behavior-tree executive interfaces
+
+- **`executive_node` (`embodied_executive`):** thin ROS 2 wrapper over the
+  ROS-independent py_trees executive core.
+  - Action `/executive/execute_instruction` (`ExecuteInstruction`): one active
+    instruction at a time; conflicting concurrent goals receive a structured
+    `FAILED`/`BUSY` result. Validates instruction length, strict options,
+    resource profile (`cpu_only` verified), and fresh `NOMINAL` simulator and
+    independent-monitor safety states before starting. Feedback reports
+    stage/state/tree status/current skill/step/recovery/progress/failure.
+    Results carry the structured status listed above, validated plan metadata,
+    step records, recovery summary, independent goal verification, safety
+    outcome (including actual holding state and safe-termination result),
+    measured timings/counters/cancellation metrics, trace id/path and error code.
+  - Service `/bt/snapshot` (`GetBehaviorTreeSnapshot`): active/latest
+    behavior-tree text and JSON snapshots plus public bounded context summary.
+  - Topic `/executive/status` (`TaskStatus`): `IDLE`/`RUNNING`/`RECOVERING`/
+    `SUCCEEDED`/`FAILED`/`CANCELED` progress status with task id/current skill/
+    progress/message.
+  - Consumes `/planner/plan_task`, `/scene/update`, `/scene/graph`,
+    `/scene/get_graph`, `/skills/execute`, `/skills/get_state`,
+    `/safety/status`, `/safety/monitor_status`, `/diagnostics`; no actuator,
+    motion, simulator, or `/sim_eval` clients.
+  - Configuration `config/executive.yaml` defines interfaces, scene freshness/
+    age limits, wall/simulation deadlines, budgets, ordered recovery chains,
+    safe-termination authorization, verification tolerances, ablation switches
+    (`recovery_enabled`, `closed_loop_verification`, reserved `validator_enabled`
+    which must remain true), trace/snapshot directories and node timings.
+  - Launch: `ros2 launch embodied_bringup executive.launch.py` launches only
+    `executive_node`; combine with the simulation/perception/scene/motion/
+    skills and planning launch files for a complete system. Launch arguments
+    override config/action/topic/service names, tick/status periods, and trace
+    enablement.
+- **Skill state query:** `skill_server_node` also serves `/skills/get_state`
+  (`GetSkillState`) with read-only holding state, scene version, reset
+  generation, busy/active skill flags for executive reconciliation.
+- **Evaluation-only fault injection boundary:** `embodied_eval.fault_injection`
+  provides evaluator-side transport proxies for temporary `DetectObjects`
+  failures, corrupted `PlanTask` responses (malformed JSON/unsupported
+  action/unknown object while preserving outer success claims), stale/obstacle-
+  mutated `GetSceneGraph` responses, and a client for the eval_mode-gated
+  `/sim_eval/inject_fault` simulator service. Injection metadata is recorded
+  separately in evaluator JSONL files; the executive infers failures only from
+  ordinary action results/observations. Autonomous packages never import
+  `embodied_eval`.
+
 ### `motion.launch.py`
 
 `ros2 launch embodied_bringup motion.launch.py` launches `sim_node`,
@@ -486,12 +537,11 @@ existing arguments and adds `config_dir` for explicit configuration roots.
 
 ### Planned nodes and interfaces
 
-Planned nodes: `executive_node` (`embodied_executive`) and `eval_node`
-(`embodied_eval`). Planned topics/actions/services not listed above include
-`/executive/execute_instruction`, `/executive/status`, and `/bt/snapshot`.
-Scene graphs and perception-derived object geometry are implemented in
-`scene_node` and must never be populated from privileged simulator ground truth
-in autonomous paths.
+Planned node: `eval_node`/benchmark runner (`embodied_eval`). Scene graphs and
+perception-derived object geometry are implemented in `scene_node` and must
+never be populated from privileged simulator ground truth in autonomous paths.
+The evaluation-only simulator fault service is documented above and exists
+only when `eval_mode=true`; it is never used by autonomous decision-making.
 
 ## 4. Coordinate and sensor conventions
 

@@ -1,11 +1,40 @@
+# Natural-language instruction execution request for the behavior-tree executive.
+# The executive coordinates existing planner, scene and skill interfaces; it
+# never generates executable code or raw actuator commands and cannot override
+# deterministic validation, safety or freshness gates.
 string instruction
+string instruction_id              # Optional client instruction identifier; empty generates one
 bool allow_clarification_request
+string resource_profile           # Empty uses configured verified profile (cpu_only)
+string execution_options_json     # Optional strict JSON overrides (recovery_enabled, closed_loop_verification, max_task_wall_s)
+float64 timeout_s                 # 0 uses configured task wall-clock budget; bounded by config
 ---
 bool success
 string task_id
+string instruction_id
+string status                     # SUCCESS | NEEDS_CLARIFICATION | INFEASIBLE | PERCEPTION_NEEDED | FAILED | TIMEOUT | CANCELLED | ESTOPPED | SCENE_CHANGED
+string error_code
 string message
 string clarification_question
+string clarification_json
+string plan_json                  # Validated symbolic plan metadata JSON (never executable code)
+string steps_json                 # Completed/failed step records JSON
+string goal_verification_json
+string safety_outcome_json
+string timing_json
+string recovery_summary_json
+uint32 completed_steps
+uint32 failed_steps
+uint32 recovery_attempts
+string trace_id
+string trace_path
 ---
-string state             # IDLE | RUNNING | SUCCEEDED | FAILED | CANCELED | RECOVERING
+string state                     # RUNNING | RECOVERING | COMPLETED | CANCELLED
+string stage                     # VALIDATING_INSTRUCTION | EXTRACTING_QUERIES | OBSERVING | PLANNING | BUILDING_BEHAVIOR_TREE | EXECUTING | RECOVERING | VERIFYING_GOAL | COMPLETED
+string bt_status                 # Behavior-tree root status label
 string current_skill
+int32 step_index
+string recovery_action
 float32 progress
+string failure_reason
+string message

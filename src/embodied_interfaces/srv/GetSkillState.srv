@@ -1,0 +1,11 @@
+# Read-only skill-server holding/scene session state query for executive reconciliation.
+# Exposes only legitimate skill bookkeeping; no simulator or privileged state.
+string request_id
+---
+bool available
+string holding_state_json
+uint64 scene_version
+uint64 reset_generation
+bool busy
+string active_skill
+string message

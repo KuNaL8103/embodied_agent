@@ -1038,6 +1038,10 @@ class SceneNode:
                 completion_status="TIMEOUT",
             )
         wrapped = result_future.result()
+        self.log.info(
+            f"perception result received observation_id={context.observation_id} "
+            f"request_mode={mode or self.config.perception_interface.mode}"
+        )
         result = wrapped.result if hasattr(wrapped, "result") else wrapped
         perception_input, metadata = parse_perception_result_message(
             result, perception_config_hash=self.perception_config.config_hash
@@ -1206,6 +1210,10 @@ class SceneNode:
         try:
             force_refresh = bool(request.force_refresh)
             reason = str(request.reason or "")
+            self.log.info(
+                f"scene update accepted request_id={request_id} reason={reason!r} "
+                f"force_refresh={force_refresh}"
+            )
             # Reuse an existing very recent graph when explicitly allowed.
             reuse_result = self._try_reuse_recent_graph(force_refresh, goal_handle)
             if reuse_result is not None:
@@ -1555,6 +1563,9 @@ class SceneNode:
         with self._state_lock:
             self._latest_failure_code = str(error.code)
             self._last_failure_count += 1
+        self.log.warning(
+            f"scene update failed request_id={request_id} code={error.code} message={error.message}"
+        )
         self._finish_goal(
             goal_handle, "CANCELED" if error.completion_status == "CANCELLED" else "ABORT"
         )
@@ -1687,8 +1698,11 @@ def main(args: list[str] | None = None) -> None:
         def _spin_executor() -> None:
             try:
                 executor.spin()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                import traceback
+
+                print(f"scene_node executor spin ended: {type(exc).__name__}: {exc}", flush=True)
+                print(traceback.format_exc(), flush=True)
 
         spin_thread = threading.Thread(
             target=_spin_executor, name="scene_node_ros_spin", daemon=True

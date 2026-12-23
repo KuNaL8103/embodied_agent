@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 import numpy as np
@@ -1001,6 +1002,22 @@ def _execute_place_sequence(
             ),
         )
         snapshot = context.robot_snapshot()
+        if feedback.accepted and feedback.status in ("reached", "stalled"):
+            # The action result is published before the corresponding joint-state
+            # sample is necessarily processed by this node's monitor callback.
+            # Wait boundedly for an updated measured width so release verification
+            # is based on the post-command sampling instant, not the stale closed
+            # width (host scheduling pauses can widen that publication gap).
+            wait_deadline = time.monotonic() + 3.0
+            min_increment = float(context.config.place.release_min_measured_increment_m)
+            while time.monotonic() < wait_deadline:
+                if (
+                    snapshot.valid
+                    and snapshot.gripper_width_m > measured_closed_width + min_increment
+                ):
+                    break
+                time.sleep(0.02)
+                snapshot = context.robot_snapshot()
         return {
             "feedback": feedback.as_dict(),
             "measured_width_m": float(snapshot.gripper_width_m) if snapshot.valid else None,

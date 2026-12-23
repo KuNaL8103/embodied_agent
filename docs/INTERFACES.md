@@ -585,12 +585,17 @@ only when `eval_mode=true`; it is never used by autonomous decision-making.
 default), `model_root` (empty resolves via `EMBODIED_MODEL_DIR`/config),
 `resource_profile` (`cpu_only`), `planner_model` (`qwen2.5:1.5b-instruct`),
 `planner_expected_digest` (empty uses committed digest),
-`planner_timeout_s` (`300.0`), `planner_keep_alive` (`0`), `planner_num_thread`
-(`-1`), `perception_timeout` (`420.0`), `scene_timeout` (`420.0`),
-`observation_wait_timeout` (`60.0`), `action_result_timeout_margin_s` (`10.0`),
-`enable_trace` (`true`), `executive_tick_period_s` (`0.02`),
-`held_grasp_visual_verification` (`config` meaning committed config value
-`false`), `auxiliary_nice` (`10`), `readiness_timeout_s` (`120.0`),
+`planner_timeout_s` (`300.0`), `planner_keep_alive` (`0s` duration string for
+immediate model unload), `planner_num_thread` (`-1`), `perception_timeout`
+(`420.0`), `scene_timeout` (`420.0`), `observation_wait_timeout` (`60.0`),
+`action_result_timeout_margin_s` (`10.0`), `enable_trace` (`true`),
+`executive_tick_period_s` (`0.02`), `held_grasp_visual_verification` (`config`
+meaning committed config value `false`), `auxiliary_nice` (`10`),
+`auxiliary_cpus` (auto-derived remaining CPUs on hosts with ≥8 logical CPUs
+when `taskset` is available; empty disables pinning), `safety_core_placement`
+(`auto` reserves the lowest allowed CPU for simulator physics/state and the
+independent monitor with rendering on the other CPUs; an explicit logical CPU
+value or `disabled` is also accepted), `readiness_timeout_s` (`120.0`),
 `readiness_settle_s` (`1.5`), optional interface-name overrides
 `planner_node_action_name`/`scene_detect_action`/`scene_get_graph_service`
 (empty uses configured defaults), and `rviz` (default `false`). Existing
@@ -604,7 +609,7 @@ standard `std_msgs` topics only:
 | Topic | Type | QoS | Payload |
 | --- | --- | --- | --- |
 | `/system/ready` | `std_msgs/msg/Bool` | Reliable, transient-local, depth 1 | `true` after all required action servers/services are ready, safety/monitor status fresh and nominal (monitor may be `WARNING`), joint states are received, and the settle interval elapsed; returns `false` if a required interface/stream degrades |
-| `/system/readiness_status` | `std_msgs/msg/String` | Reliable, transient-local, depth 1 | JSON check breakdown: action/service readiness maps, safety/monitor states, joint-state count, elapsed/readiness timeout and evaluation-boundary note |
+| `/system/readiness_status` | `std_msgs/msg/String` | Reliable, transient-local, depth 1 | JSON check breakdown: action/service readiness maps, missing interfaces/blocking reasons, safety/monitor states and messages/active faults, safety-latch flag, failure-category hint, joint-state count, elapsed/readiness timeout and evaluation-boundary note |
 
 ### Instruction CLI exit codes (`scripts/instruction_cli.py`)
 
@@ -638,25 +643,47 @@ execution-option JSON; the goal sends `execution_options_json=""` and
 ### Benchmark manifests, runner and evaluator
 
 `benchmarks/manifests/*.json` are validated by
-`embodied_eval.benchmark_manifest` (JSON schema version 2; deterministic
-canonical SHA-256 `manifest_hash`; hash-bound software/config maps; episode
-fields covering identifier/suite/profile/family/split/seed/scenario/
-configuration/instruction-or-target/experimental conditions/evaluation
-criteria/deadline/retry policy/artifact location/case kind). The runner CLI
-`scripts/validation/system_benchmark_runner.py` exposes `list`, `run`, and
-`summary` subcommands with `--manifest`, `--run-root`, `--execution-mode`,
-`--profile`, `--suite`, `--family`, `--episode-id`, `--max-episodes`/`--batch-size`
-(1–3, default 1), `--dry-run`, `--list-pending`, `--resume`/`--no-resume`,
-`--retry-failed`, `--force`, `--skip-live-hash-check`, `--ros-domain-id` and
-`--startup-timeout-s`. It writes JSON attempt records under
-`<run-root>/attempts/<episode_id>__attempt_NN.json`, latest case copies under
-`<run-root>/cases/<episode_id>.json`, unique per-attempt run directories
+`embodied_eval.benchmark_manifest` and `scripts/validation/benchmark_manifests.py`
+(JSON schema version 2; deterministic canonical SHA-256 `manifest_hash`;
+hash-bound software/config maps; episode identifier/suite/profile/family/split/
+seed/scenario/configuration/instruction-or-target/experimental conditions/
+evaluation criteria/deadline/retry policy/artifact location/case kind). The
+qualification manifest requires `eval_mode=false` and
+`independent_evaluation_mode=public_scene_graph_fresh_observation`; validation
+rejects qualification configurations that request privileged ground truth on
+the autonomous path. Held-out seeds `9001`–`9100` remain reserved and rejected
+in development execution mode; Standard (`9001`–`9050`) is a nested subset of
+Extended (`9001`–`9100`).
+
+The runner CLI `scripts/validation/system_benchmark_runner.py` exposes `list`,
+`summary`, `preflight` (`--canary-s`) and `run` with `--manifest`, `--run-root`,
+`--execution-mode`, `--profile`, `--suite`, `--family`, `--episode-id`,
+`--max-episodes`/`--batch-size` (1–3, default 1), `--dry-run`,
+`--list-pending`, `--resume`/`--no-resume`, `--retry-failed`, `--force`
+(explicit requalification of incompatible prior records while preserving older
+attempts), `--skip-live-hash-check`, `--ros-domain-id`, `--startup-timeout-s`,
+`--qualification-mode`, `--auxiliary-cpus`, `--safety-core-placement`,
+`--ollama-cpus`, `--ollama-nice`, `--preflight-canary-s` and
+`--allow-startup-operator-reset` (qualification mode only: at most one explicit
+operator safety reset during startup readiness before instruction submission
+after a verified host-pause monitor latch, with recorded idle/stationary
+preconditions and never during active motion). It writes JSON attempt records
+under `<run-root>/attempts/<episode_id>__attempt_NN.json`, latest case copies
+under `<run-root>/cases/<episode_id>.json`, unique per-attempt run directories
 `<run-root>/attempt_runs/<episode_id>/attempt_NN_<timestamp>_<suffix>/` and
-`summary.json`; aggregate records include independent evaluator fields
-(`embodied_eval.system_metrics`) with explicit denominators, separate
-first-attempt/retry/final accounting, explicit operator-reset records and
-evaluation-only fault-injection metadata. Held-out episodes require
-`--execution-mode held_out_evaluation`; conflicting/incompatible records become
-`requalification_required`. `scripts/validation/system_qualification.py` adds
+`summary.json`. Attempt records include host preflight checks, runtime tuning,
+scheduler-gap monitor evidence, readiness history and categorized failure
+(`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`, `READINESS_TIMEOUT`,
+`STARTUP_RACE`, `CODE_FAILURE`, `OTHER`).
+
+`embodied_eval.system_metrics` supports evaluator-only `GetGroundTruth`
+snapshots in explicit `eval_mode=true` and a `public_scene_graph_fresh_observation`
+mode for `eval_mode=false` using a fresh post-instruction public scene graph
+(or evaluator-requested public `/scene/update` fallback) with geometry and
+`inside` relation checks; records explicitly mark `evidence_source` and
+`privileged_ground_truth_used` so evidence modes are never conflated. Aggregate
+records include explicit denominators, separate first-attempt/retry/final
+accounting, explicit operator-reset records and evaluation-only fault-injection
+metadata. `scripts/validation/system_qualification.py` adds `preflight`,
 `startup-audit`, `run-qualification` and `summarize` helpers. These tools are
 separate from normal runtime launch and never run inside autonomous nodes.

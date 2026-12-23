@@ -64,6 +64,8 @@ def test_system_launch_declares_required_arguments_and_safe_defaults():
         "executive_tick_period_s",
         "held_grasp_visual_verification",
         "auxiliary_nice",
+        "auxiliary_cpus",
+        "safety_core_placement",
         "readiness_timeout_s",
         "readiness_settle_s",
         "rviz",
@@ -81,7 +83,7 @@ def test_system_launch_declares_required_arguments_and_safe_defaults():
     assert _simple_default(args["resource_profile"]) == "cpu_only"
     assert _simple_default(args["planner_model"]) == "qwen2.5:1.5b-instruct"
     assert _simple_default(args["planner_timeout_s"]) == "300.0"
-    assert _simple_default(args["planner_keep_alive"]) == "0"
+    assert _simple_default(args["planner_keep_alive"]) == "0s"
     assert _simple_default(args["perception_timeout"]) == "420.0"
     assert _simple_default(args["scene_timeout"]) == "420.0"
     assert _simple_default(args["observation_wait_timeout"]) == "60.0"
@@ -89,7 +91,10 @@ def test_system_launch_declares_required_arguments_and_safe_defaults():
     assert _simple_default(args["executive_tick_period_s"]) == "0.02"
     assert _simple_default(args["held_grasp_visual_verification"]) == "config"
     assert _simple_default(args["auxiliary_nice"]) == "10"
+    assert _simple_default(args["safety_core_placement"]) == "auto"
     assert _simple_default(args["rviz"]) == "false"
+    # Auxiliary pinning is auto-derived only on >=8-CPU hosts with taskset.
+    assert _simple_default(args["auxiliary_cpus"]) is not None
     assert "FindPackageShare" in repr(args["config_dir"])
     assert "embodied_bringup" in repr(args["config_dir"])
     assert "config" in repr(args["config_dir"])
@@ -122,6 +127,9 @@ def test_system_launch_composes_all_validated_nodes_and_optional_rviz():
     assert all(condition is False for key, condition in nodes.items() if key[0] != "rviz2")
     source = SYSTEM_LAUNCH.read_text(encoding="utf-8")
     assert "eval_mode" in source and 'default_value="false"' in source
+    assert "planner_keep_alive" in source and 'default_value="0s"' in source
+    assert "auxiliary_cpus" in source and "taskset -c" in source
+    assert "EMBODIED_SAFETY_CPU" in source
     assert "fault_injection" not in source
     assert "/sim_eval" not in source
     assert "embodied_eval" not in source

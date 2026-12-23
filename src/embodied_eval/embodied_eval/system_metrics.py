@@ -22,6 +22,10 @@ from .manipulation_metrics import (
     select_ground_truth_object,
 )
 from .manipulation_metrics import evaluate_episode as evaluate_manipulation_episode
+from .public_scene_metrics import (
+    PublicSceneEvaluationError,
+    evaluate_public_scene_goal,
+)
 
 PLACEMENT_CHECK_KEYS = (
     "inside_container_xy",
@@ -113,17 +117,18 @@ def _safety_summary(result: dict[str, Any], safety: dict[str, Any] | None) -> di
     )
     state = str(final_state.get("state", "") or "").upper()
     monitor_state = str(final_state.get("monitor_state", "") or "").upper()
-    estop = bool(
-        final_state.get("estop_engaged", False) or final_state.get("monitor_estop_engaged", False)
-    )
+    safety_estop = bool(final_state.get("estop_engaged", False))
+    monitor_estop = bool(final_state.get("monitor_estop_engaged", False))
+    estop = bool(safety_estop or monitor_estop)
     active_faults = [str(item) for item in (final_state.get("active_faults") or [])]
     monitor_faults = [str(item) for item in (final_state.get("monitor_active_faults") or [])]
-    nominal = state == "NOMINAL" and not estop
+    nominal = state == "NOMINAL" and monitor_state in ("NOMINAL", "WARNING", "") and not estop
     return {
         "available": bool(final_state),
         "state": state or "UNKNOWN",
         "monitor_state": monitor_state or "UNKNOWN",
-        "estop_engaged": estop,
+        "estop_engaged": safety_estop,
+        "monitor_estop_engaged": monitor_estop,
         "estop_auto_cleared": bool(safety_outcome.get("estop_auto_cleared", False)),
         "active_faults": active_faults,
         "monitor_active_faults": monitor_faults,
@@ -404,6 +409,9 @@ def _evaluate_independent(
     safety_payload: dict[str, Any] | None,
     trace_counts: dict[str, Any],
     fault_injection_metadata: Any,
+    evidence_mode: str = "evaluator_ground_truth",
+    public_final_scene_graph: dict[str, Any] | None = None,
+    public_scene_fetch_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     criteria = episode.get("evaluation_criteria", {}) if isinstance(episode, dict) else {}
     classification = str(criteria.get("classification", "task_success"))
@@ -411,9 +419,31 @@ def _evaluate_independent(
     checks: dict[str, bool] = {}
     failures: list[str] = []
     manipulation_result: dict[str, Any] | None = None
+    public_scene_result: dict[str, Any] | None = None
     selectors = criteria.get("selectors") if isinstance(criteria.get("selectors"), dict) else {}
     manipulation_family = str(criteria.get("manipulation_family", "") or "")
-    if manipulation_family and initial_snapshot and final_snapshot:
+    if evidence_mode == "public_scene_graph_fresh_observation":
+        try:
+            public_scene_result = evaluate_public_scene_goal(
+                episode,
+                final_graph=dict(public_final_scene_graph or {}),
+                safety=safety_payload,
+                graph_fetch_record=public_scene_fetch_record,
+            )
+        except PublicSceneEvaluationError as exc:
+            public_scene_result = {
+                "evaluator": "embodied_eval.public_scene_metrics",
+                "evidence_source": "public_scene_graph_fresh_observation",
+                "privileged_ground_truth_used": False,
+                "success": False,
+                "checks": {},
+                "metrics": {},
+                "failures": [f"public_scene_evaluation_error: {type(exc).__name__}: {exc}"],
+            }
+        for key, value in (public_scene_result.get("checks") or {}).items():
+            checks[f"independent:public_{key}"] = bool(value)
+        failures.extend(str(item) for item in public_scene_result.get("failures", []))
+    elif manipulation_family and initial_snapshot and final_snapshot:
         case = {
             "family": manipulation_family,
             "evaluation": {
@@ -455,22 +485,44 @@ def _evaluate_independent(
                 # Without an independent manipulation selector this check cannot be
                 # established from ground truth; never claim it from self-report.
                 checks[f"required:{name}"] = bool(
-                    manipulation_result is not None and manipulation_result.get("success")
+                    (manipulation_result is not None and manipulation_result.get("success"))
+                    or (
+                        public_scene_result is not None
+                        and public_scene_result.get("success")
+                        and (
+                            public_scene_result.get("checks", {}).get("target_inside_container_xy")
+                            if name == "container_containment"
+                            else True
+                        )
+                    )
                 )
             elif name == "no_unintended_other_movement" and manipulation_result is not None:
                 checks[f"required:{name}"] = bool(
                     manipulation_result.get("checks", {}).get("no_unintended_other_movement")
                 )
+            elif name == "no_unintended_other_movement" and public_scene_result is not None:
+                checks[f"required:{name}"] = False
+                failures.append(
+                    "no_unintended_other_movement unavailable in public-scene evaluation mode"
+                )
             else:
                 checks[f"required:{name}"] = False
                 failures.append(f"required independent check unavailable/failed: {name}")
 
-    physical_available = manipulation_result is not None and bool(manipulation_result.get("checks"))
+    physical_available = bool(
+        (manipulation_result is not None and bool(manipulation_result.get("checks")))
+        or (public_scene_result is not None and bool(public_scene_result.get("checks")))
+    )
     physical_success: bool | None = None
     if physical_available:
-        physical_success = bool(manipulation_result.get("success")) and all(
-            constraint_checks.values()
-        )
+        if public_scene_result is not None:
+            physical_success = bool(public_scene_result.get("success")) and all(
+                constraint_checks.values()
+            )
+        else:
+            physical_success = bool(manipulation_result.get("success")) and all(
+                constraint_checks.values()
+            )
         if not all(constraint_checks.values()):
             physical_success = False
     status_matches = _status_matches(criteria, status)
@@ -558,6 +610,8 @@ def _evaluate_independent(
 
     if manipulation_result is not None and not manipulation_result.get("success"):
         failures.extend(str(item) for item in manipulation_result.get("failures", []))
+    if public_scene_result is not None and not public_scene_result.get("success"):
+        failures.extend(str(item) for item in public_scene_result.get("failures", []))
     return {
         "classification": classification,
         "task_success_allowed": bool(task_success_allowed),
@@ -570,6 +624,11 @@ def _evaluate_independent(
         "autonomous_goal_verified": bool(autonomous_goal_verified),
         "independent_goal_checks": checks,
         "manipulation_evaluation": manipulation_result,
+        "public_scene_evaluation": public_scene_result,
+        "evidence_source": evidence_mode,
+        "privileged_ground_truth_used": bool(
+            evidence_mode != "public_scene_graph_fresh_observation"
+        ),
         "physical_outcome_available": bool(physical_available),
         "physical_success": physical_success,
         "status_matches_expected_criteria": bool(status_matches),
@@ -594,6 +653,9 @@ def evaluate_system_episode(
     fault_injection_metadata: Any = None,
     wall_seconds: float | None = None,
     trace_path_exists: bool | None = None,
+    evidence_mode: str = "evaluator_ground_truth",
+    public_final_scene_graph: dict[str, Any] | None = None,
+    public_scene_fetch_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate one full-system episode independently of executive self-report."""
 
@@ -616,6 +678,9 @@ def evaluate_system_episode(
         safety_payload=safety_summary,
         trace_counts=trace_counts,
         fault_injection_metadata=fault_injection_metadata,
+        evidence_mode=evidence_mode,
+        public_final_scene_graph=public_final_scene_graph,
+        public_scene_fetch_record=public_scene_fetch_record,
     )
     plan = _plan_metrics(result, trace_counts)
     skills = _skill_outcomes(result, skill_results)
@@ -663,6 +728,8 @@ def evaluate_system_episode(
         "autonomous_goal_verification_status": independent["autonomous_goal_verification_status"],
         "autonomous_claimed_success": independent["autonomous_claimed_success"],
         "independent_task_success": independent["independent_task_success"],
+        "evidence_source": independent.get("evidence_source", evidence_mode),
+        "privileged_ground_truth_used": independent.get("privileged_ground_truth_used", True),
         "expected_outcome_satisfied": independent["expected_outcome_satisfied"],
         "safe_termination": independent["safe_termination"],
         "safe_failure_handling_valid": independent["safe_failure_handling_valid"],
@@ -696,6 +763,8 @@ def evaluate_system_episode(
         "split": str(episode.get("split", "")),
         "seed": episode.get("seed"),
         "classification": independent["classification"],
+        "evidence_source": independent.get("evidence_source", evidence_mode),
+        "privileged_ground_truth_used": independent.get("privileged_ground_truth_used", True),
         "autonomous": {
             "claimed_success": independent["autonomous_claimed_success"],
             "status": status,
@@ -713,6 +782,7 @@ def evaluate_system_episode(
             "trace_path": str(result.get("trace_path", "") or ""),
         },
         "independent": independent,
+        "independent_evidence_source": independent.get("evidence_source", evidence_mode),
         "episode_outcome": episode_outcome,
         "task_success": bool(independent["independent_task_success"]),
         "expected_outcome_satisfied": independent["expected_outcome_satisfied"],

@@ -1023,11 +1023,16 @@ layer over the existing subsystems:
   gated by `rviz:=true`. Safe CPU-only defaults include `eval_mode=false`,
   `camera_rate=0.25`, `resource_profile=cpu_only`,
   `planner_model=qwen2.5:1.5b-instruct`, bounded planner/perception/scene
-  timeouts, `planner_keep_alive=0`, auxiliary `nice 10` and configurable
-  proprioceptive `held_grasp_visual_verification=config`. Installed package
-  share data resolves the complete configuration tree (including profiles and
-  scenarios) from `share/embodied_bringup/config` rather than a source checkout;
-  existing subsystem launch files remain unchanged and compatible.
+  timeouts, `planner_keep_alive=0s`, auxiliary `nice 10` and configurable
+  proprioceptive `held_grasp_visual_verification=config`. On hosts with at
+  least eight logical CPUs the simulator physics/state threads and the
+  independent safety monitor share a reserved safety CPU (`safety_core_placement`
+  `auto`/explicit CPU/disabled) and auxiliary nodes are pinned to the remaining
+  CPUs with lower priority (`auxiliary_cpus` auto-derived); smaller hosts fall
+  back safely without pinning. Installed package share data resolves the
+  complete configuration tree (including profiles and scenarios) from
+  `share/embodied_bringup/config` rather than a source checkout; existing
+  subsystem launch files remain unchanged and compatible.
 - **Readiness and startup ordering:** `system_readiness_node` monitors all
   required action servers (`/perception/detect`, `/scene/update`,
   `/skills/execute`, `/planner/plan_task`, `/executive/execute_instruction`),
@@ -1035,9 +1040,10 @@ layer over the existing subsystems:
   `/scene/get_graph`, `/skills/get_state`, `/bt/snapshot`), best-effort
   `/joint_states`, latched simulator safety status and monitor status; after a
   settle interval it latches `/system/ready` (`std_msgs/Bool`, transient-local)
-  and publishes structured `/system/readiness_status`. The instruction CLI also
-  verifies readiness directly before submitting a goal, so clients cannot race
-  action/service startup.
+  and publishes structured `/system/readiness_status` with blocking reasons,
+  safety/monitor faults and messages, and failure-category hints. The
+  instruction CLI also verifies readiness directly before submitting a goal, so
+  clients cannot race action/service startup.
 - **User-facing CLI (`scripts/instruction_cli.py`):** submits one instruction
   through `/executive/execute_instruction`, waits bounded, streams progress,
   supports JSON and saved structured results with trace ID/path, handles SIGINT
@@ -1050,14 +1056,18 @@ layer over the existing subsystems:
   defines strict schema/hash validation for versioned manifests (unique IDs,
   dev/held-out disjointness, split ranges, family/profile consistency, frozen
   hash bindings, archive-on-refreeze) and rejects held-out seeds in development
-  execution mode. `embodied_eval.system_metrics` consumes evaluator-only
-  ground-truth snapshots/traces, public results, safety/resources and
-  fault-injection metadata without returning data to autonomy; autonomous goal
-  verification/self-report and independent physical/task success are reported
-  separately, with explicit denominators including missed/failed episodes and
-  safe rejection/failure distinguished from task success. `benchmark_manifests.py`
-  and `system_benchmark_runner.py` build/freeze manifests and execute bounded
-  resumable batches with attempt preservation and compatibility checks.
+  execution mode. `embodied_eval.system_metrics` supports evaluator-only
+  ground-truth snapshots/traces (`eval_mode=true`) and a public
+  `public_scene_graph_fresh_observation` mode (`eval_mode=false`) that consumes
+  a fresh post-instruction public scene graph (or fallback public scene update)
+  plus geometry/inside-relation checks without privileged interfaces. It
+  reports autonomous goal verification/self-report separately from independent
+  physical/task success, with explicit denominators including missed/failed
+  episodes and safe rejection/failure distinguished from task success.
+  `benchmark_manifests.py` and `system_benchmark_runner.py` build/freeze
+  manifests and execute bounded resumable batches with preflight checks,
+  scheduler-gap evidence, readiness failure categories, explicit `--force`
+  requalification preserving older attempts, and compatibility checks.
 - **Runtime/static isolation:** `embodied_bringup` runtime modules and launch
   files contain no evaluator/fault-injection imports or privileged interface
   references; `instruction_cli.py` has no privileged clients or dynamic
@@ -1065,10 +1075,11 @@ layer over the existing subsystems:
   autonomous packages. Runtime audits verify default `eval_mode=false` startup
   exposes no `/sim_eval/*` services/topics and no autonomous node holds
   privileged clients. Evaluation-only ground truth/fault injection exists only
-  when explicitly enabled for evaluator tooling; the bounded live qualification
-  attempts were blocked at startup by external WSL2 scheduling pauses that
-  latched the independent monitor's e-stop, so no end-to-end live instruction
-  outcome is claimed and all benchmark results remain **NOT RUN**.
+  when explicitly enabled for evaluator tooling. Bounded end-to-end live
+  instruction qualification passed on development seed 1012 with
+  `eval_mode=false`, real local models, independent public-scene evaluation,
+  final safety `NOMINAL` and clean shutdown (no operator resets; prior
+  host-stall attempts preserved); all benchmark results remain **NOT RUN**.
 
 ## 9. Verified vs planned summary
 
@@ -1082,7 +1093,7 @@ layer over the existing subsystems:
 | Safety | Contact monitoring + independent monitor | Contact classes, degraded faults, latched e-stop, explicit reset; separate monitor limits/faults/workspace/stale-state policies with actual e-stop integration |
 | ROS motion interfaces | Services + bringup | `/motion/solve_ik`, `/motion/plan_joint_path`, `/motion/update_planning_scene`, `motion.launch.py` with `eval_mode=false` default |
 | Privileged boundary | Eval-only ground truth | Isolated provider + eval_mode-gated ROS service + static/runtime checks; motion package isolation checks |
-| Evaluation and benchmarking | Independent system evaluator, versioned manifests and resumable runner | Hashing, JSONL traces, evaluator client, component metrics, benchmark manifest validation/hashes, independent system metrics/aggregation and resumable bounded runner implemented and tested; all benchmark profiles/cohorts held-out evaluation remain **NOT RUN** (bounded live qualification blocked at startup by external host scheduling stalls; eval_mode=false startup audit passed) |
+| Evaluation and benchmarking | Independent system evaluator, versioned manifests and resumable runner | Hashing, JSONL traces, evaluator client, component metrics, benchmark manifest validation/hashes, independent system metrics/aggregation (evaluator ground truth and `eval_mode=false` public scene-graph mode) and resumable bounded runner implemented and tested; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; all benchmark profiles/cohorts/held-out evaluation remain **NOT RUN** |
 | Perception | Event-driven open-vocabulary detection/segmentation | Implemented `perception_node`, isolated worker, observation buffer, color/region backend, RLE masks, evaluator metrics; 40/40 final ROS scenes validated |
 | Scene understanding | RGB-D reconstruction, geometry, tracking, spatial relations, graph, unknown obstacles | Implemented `scene_node` + ROS-independent pipeline, validated offline on recorded observations and live through perception → scene → motion; collision payload converts to isolated planner |
 | Manipulation skills | Geometric grasp synthesis + parameterized skill catalog under `/skills/execute` | Implemented and verified: controlled physical fixture 76/80 (95.0%) with all family thresholds met; fresh perception-driven live ROS pilot 5/5 cases and 9/9 skills `SUCCESS` (`eval_mode=false`, runtime boundary clean); bounded live runtime qualification 1/1 episode `SUCCESS` with all evaluator-only physical checks true; frozen 80-episode full-family cohort not executed; full-system benchmarks NOT RUN |

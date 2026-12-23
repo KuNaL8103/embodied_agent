@@ -322,6 +322,113 @@ def test_runner_resume_retry_accounting_and_attempt_preservation(tmp_path):
     assert first_path.is_file()
 
 
+def test_force_requalifies_incompatible_manifest_and_preserves_old_attempt(tmp_path):
+    manifest = builder.build_qualification_manifest(builder.hash_bindings())
+    run_root = tmp_path / "runs"
+    episode_id = manifest["episodes"][0]["episode_id"]
+    old = _fake_attempt(manifest, episode_id, attempt=1, status="error", task_success=False)
+    old["manifest_hash"] = "0" * 64
+    runner._write_json(runner._attempt_path(run_root, episode_id, 1), old)
+    runner._write_json(runner._case_path(run_root, episode_id), old)
+    assert runner.episode_state(manifest, run_root, episode_id)["status"] == (
+        "requalification_required"
+    )
+    selected, skipped = runner.select_episodes(manifest, run_root)
+    assert selected == []
+    assert any(item["status"] == "requalification_required" for item in skipped)
+    selected_force, _ = runner.select_episodes(manifest, run_root, force=True)
+    assert [item["episode_id"] for item in selected_force] == [episode_id]
+    assert runner.next_attempt_index(run_root, episode_id) == 2
+    stored = json.loads(runner._attempt_path(run_root, episode_id, 1).read_text(encoding="utf-8"))
+    assert stored["manifest_hash"] == "0" * 64
+
+
+def test_episode_failure_classification_distinguishes_host_pause_safety_and_other():
+    stalled = {
+        "status": "ESTOPPED",
+        "error_code": "ESTOPPED",
+        "message": "emergency stop latched: controller aborted",
+    }
+    safety = {
+        "estop_engaged": True,
+        "monitor_estop_engaged": True,
+        "message": "joint_state_stale: joint state age 4.14 s wall",
+        "monitor_message": "monitor state=ESTOP",
+        "active_faults": [],
+        "monitor_active_faults": ["monitor_estop_request"],
+    }
+    category, secondary = runner._classify_episode_failure(
+        result_payload=stalled,
+        final_safety=safety,
+        stall_evidence={"host_stall_detected": False},
+    )
+    assert category == "HOST_SCHEDULING_STALL"
+    assert secondary == ["SAFETY_LATCHED"]
+
+    category, secondary = runner._classify_episode_failure(
+        result_payload={"status": "ESTOPPED", "message": "contact latch"},
+        final_safety={
+            "estop_engaged": True,
+            "monitor_estop_engaged": False,
+            "message": "emergency stop latched: robot_object_contact",
+            "monitor_message": "",
+            "active_faults": [],
+            "monitor_active_faults": [],
+        },
+        stall_evidence={"host_stall_detected": False},
+    )
+    assert category == "SAFETY_LATCHED"
+    assert secondary == []
+
+    category, secondary = runner._classify_episode_failure(
+        result_payload={"status": "FAILED", "error_code": "PRECONDITION_FAILED"},
+        final_safety={"state": "NOMINAL"},
+        stall_evidence={"host_stall_detected": False},
+    )
+    assert category == "OTHER"
+    assert secondary == []
+
+
+def test_host_preflight_assessment_blocks_low_memory_load_stray_and_canary(tmp_path):
+    base = {
+        "mem_available_mib": 6000.0,
+        "swap_total_mib": 4096.0,
+        "swap_free_mib": 3000.0,
+        "load_average": {"1m": 1.0},
+        "logical_cpus": 8,
+        "runnable_processes": "1/500",
+        "cpu_pressure": {"some_avg10": 1.0},
+        "autonomy_processes": [],
+        "ollama_loaded_models": {"ok": True, "models": []},
+        "scheduler_canary": {"max_gap_s": 0.1},
+        "thermal": {"available": False},
+    }
+    blockers, warnings = runner._preflight_assessment(base)
+    assert blockers == []
+    assert any("thermal" in item for item in warnings)
+
+    low_memory = dict(base, mem_available_mib=1000.0)
+    blockers, _ = runner._preflight_assessment(low_memory)
+    assert any(item.startswith("available_memory_low") for item in blockers)
+
+    high_load = dict(base, load_average={"1m": 9.0}, runnable_processes="8/900")
+    blockers, _ = runner._preflight_assessment(high_load)
+    assert any(item.startswith("host_load_high") for item in blockers)
+    assert any(item.startswith("host_runqueue_high") for item in blockers)
+
+    stray = dict(
+        base,
+        autonomy_processes=[{"pid": 123, "cmdline": "sim_node"}],
+        ollama_loaded_models={"ok": True, "models": [{"name": "qwen2.5:1.5b-instruct"}]},
+        scheduler_canary={"max_gap_s": 1.2},
+    )
+    blockers, _ = runner._preflight_assessment(stray)
+    assert any(item.startswith("stray_autonomy_or_harness_processes") for item in blockers)
+    assert any(item.startswith("stray_loaded_ollama_models") for item in blockers)
+    assert any(item.startswith("host_scheduling_stall_canary") for item in blockers)
+    assert tmp_path.exists()
+
+
 def test_runner_summary_cli_and_manifest_tamper_rejection(tmp_path, capsys):
     manifest = builder.build_qualification_manifest(builder.hash_bindings())
     manifest_path = _write_manifest(tmp_path, manifest)

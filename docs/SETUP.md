@@ -450,7 +450,7 @@ ros2 launch embodied_bringup system.launch.py \
     camera_rate:=0.25 camera_width:=640 camera_height:=480 \
     resource_profile:=cpu_only \
     planner_model:=qwen2.5:1.5b-instruct planner_timeout_s:=300.0 \
-    planner_keep_alive:=0 enable_trace:=true rviz:=false
+    planner_keep_alive:=0s enable_trace:=true rviz:=false
 
 # In a second shell, wait for readiness and submit an instruction:
 python3 scripts/instruction_cli.py \
@@ -479,9 +479,14 @@ python3 scripts/validation/system_benchmark_runner.py run \
     --family single_object_pick_place --max-episodes 1 --dry-run
 # Bounded live qualification (single qualification episode; evidence under
 # artifacts/system_integration/qualification/):
+python3 scripts/validation/system_qualification.py preflight --canary-s 20
+python3 scripts/validation/system_qualification.py run-qualification \
+    --ros-domain-id 96 --startup-timeout-s 180
+# Equivalent direct runner invocation (qualification-only startup reset policy
+# is confined to the wrapper/qualification flags; normal runs never reset):
 python3 scripts/validation/system_benchmark_runner.py run \
     --manifest benchmarks/manifests/system_integration_qualification_v1.json \
-    --max-episodes 1 --qualification-mode --ros-domain-id 89
+    --max-episodes 1 --qualification-mode --ros-domain-id 96
 ```
 
 Notes and resource assumptions:
@@ -497,18 +502,27 @@ Notes and resource assumptions:
   local model snapshots. `model_root`/`EMBODIED_MODEL_DIR` can point at the local
   model snapshot directory.
 - Resource-friendly defaults: `camera_rate=0.25`, `resource_profile=cpu_only`,
-  simulator/safety core share a dedicated logical CPU on hosts with ≥8 CPUs
-  while auxiliary nodes run with `nice 10` (`auxiliary_nice`), planner timeout
-  `300 s`, immediate model unload (`planner_keep_alive=0`), proprioceptive
-  `held_grasp_visual_verification=config` (committed default `false`) while
-  fresh post-placement/final verification remains mandatory.
+  simulator/safety core share a reserved logical CPU on hosts with ≥8 CPUs
+  (`safety_core_placement=auto`) while auxiliary nodes are pinned to the
+  remaining CPUs (`auxiliary_cpus=auto`) with `nice 10` (`auxiliary_nice`);
+  smaller hosts safely fall back without pinning. Planner timeout is `300 s`,
+  immediate model unload uses the string duration `planner_keep_alive=0s`, and
+  proprioceptive `held_grasp_visual_verification=config` defaults to `false`
+  while fresh post-placement/final verification remains mandatory.
 - On WSL2, external host scheduling stalls of 1–4 s can trigger the
   conservative independent-monitor wall-stale e-stop during startup or long
   inference. Stop, verify the robot is stationary, use the existing explicit
   `/safety/reset` workflow for a new run (never auto-clear), and preserve failed
-  attempts/evidence. The bounded end-to-end unified-system qualification was
-  blocked this way during startup (no instruction submitted); the
-  `eval_mode=false` startup audit passed and benchmark results remain NOT RUN.
+  attempts/evidence. The qualification wrapper runs a bounded host preflight
+  (memory/swap/load/runqueue/pressure, stray processes, Ollama placement/
+  digest, thermal availability and per-CPU scheduler canary) and stops without
+  launching on clearly overloaded hosts; a bounded qualification-only startup
+  reset helper is available only for a verified host-pause startup latch
+  before instruction submission (never during active motion). The bounded
+  `eval_mode=false` qualification passed once on development seed 1012 with
+  independent public scene-graph evaluation and `NOMINAL` final safety after
+  preserving earlier host-stall attempts; all benchmark profiles/cohorts and
+  held-out evaluation remain NOT RUN.
 
 ### 3.14 Configuration files
 

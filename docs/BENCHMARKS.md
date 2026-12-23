@@ -387,16 +387,30 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `2df031e38b2ec8707aa066e94693950047e514d8702d0e4d16e4a6b0f120eb3d` |
-| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `229cb48e611650cb41b970d249099623fa66ada2939174fc569ac2afb1cee089` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (9001–9050), 11 families | `c2223f0f93b5575a1e74bbd0146c1e8796bbba161b6afac90f135c8443320f67` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (9001–9100), 11 families | `8d20f58fb1a032ae07ecf980fea0dbe6283d8a078442d566c346d25f66dd0a19` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `c85eaabf81a8183301b4752977c20a3ecd5c5cfa403ab40823b4ce309f37c86f` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `64c24a0a0b1e1730cd01416601f708202444a6ea119db819f6e3063a17bb318c` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `81af0bc245f361c059d6bbf98c06725d26a04b9ecacb692efe1469fb5c27d03a` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, max 1 attempt) | `04d7489ecd74b7adabdd0ebf368383ff4e5f980a910cb661ef811095a3ba5a4c` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `31393b63373540a2647c556af08952774312f8fd85beee0110a11b0e38a041c0` |
+| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `b94e15c4e0a65f2179e67f437ecd79d1e018251e9232f906d66ed13329218d51` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `937f081ffca4a138fb15194c6c067092bced4c2960e982daa16d9027b0a9a73c` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `2a697cf3f79313bec3bec757539df206f07b4a562f29e35b59410a1d010ef9dd` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `1ae4303a7dff9389936d898dffbc8d1ef2621ac3cb2e2dd3597ea19ff5cc3c12` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `a419bfce404a921faa66e831025ceb48bfd599aed3d86279c73b19131b1dd807` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `03a55da6bc90278b513065427effdf7e7ad04db45635da7d54a0cd989ee8cf16` |
 
-Earlier hashes from the pre-formatting refreeze are preserved in
+**Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
+episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
+subset of Extended: every Standard seed is present in Extended with the same
+family, instruction, scenario and configuration; Standard simply stops at
+`9050`. Both are separate frozen manifests with distinct manifest IDs/hashes
+and both are rejected in development execution mode. No held-out seed
+(`9001`–`9100`) has been executed or consumed by any run, artifact or manifest
+qualification; all held-out evaluation remains **NOT RUN**. The bounded
+unified-system qualification uses development seed `1012`
+(`basic_pick_place`, instruction "Pick up the red cube and place it inside the
+blue container.", `eval_mode=false`,
+`independent_evaluation_mode=public_scene_graph_fresh_observation`, committed
+planner model `qwen2.5:1.5b-instruct`).
+
+Earlier manifest hashes from each explicit refreeze are preserved in
 `benchmarks/manifests/archive/` and `manifest_history.jsonl`. Held-out seeds
 9001–9100 remain untouched/reserved; `full_system_instruction_standard_v1` and
 `extended_v1` are rejected in development execution mode and require explicit
@@ -411,7 +425,36 @@ selection, bounded batches (hard maximum 3, default 1), `--dry-run`,
 `--force`, config/software hash verification and compatibility checks on resume,
 unique attempt records/run directories under
 `artifacts/benchmarks/runs/<manifest_hash>/`, immediate checkpointing, and
-`list`/`summary`/`run` commands.
+`list`/`summary`/`run`/`preflight` commands. Explicit `--force` permits
+requalifying an incompatible old-manifest record under the current manifest
+while preserving every older attempt file.
+
+Before launching a live episode the runner records host preflight evidence
+(available/total RAM and swap, load/runqueue, `/proc/pressure/cpu`, stray
+autonomy/harness/ROS-daemon processes, local Ollama process placement and
+loaded models, thermal telemetry availability, and a bounded per-CPU scheduler
+canary) and stops without launching when the host is clearly overloaded.
+Runtime tuning is explicit via `--auxiliary-cpus`, `--safety-core-placement`
+(`auto`, explicit CPU or disabled), `--ollama-cpus` and `--ollama-nice`; the
+unified launch reserves a safety CPU for simulator physics/state and the
+independent monitor when at least eight logical CPUs are available, pins
+auxiliary nodes away from it and applies `nice` priority. A lightweight
+in-run scheduler-gap monitor records host-stall evidence; readiness failures
+are categorized (`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`,
+`READINESS_TIMEOUT`, `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`) and fail promptly
+on a safety latch with actual safety/monitor state, active faults and blocking
+reasons instead of waiting out the full timeout.
+
+Operator safety resets are never performed by the executive or ordinary
+benchmark runs. For the bounded unified-system qualification only, an explicit
+`--qualification-mode --allow-startup-operator-reset` invocation may use the
+qualification startup recovery helper for at most one explicit operator reset
+during startup readiness (before any instruction is submitted) after a
+verified external host-pause monitor latch, only after confirming the robot is
+stationary, the skill server is idle with an `EMPTY`/`RELEASED`/`LOST` holding
+state, and the executive has no active task. Every latch and reset is recorded
+in the attempt record; resets are never allowed during active instruction or
+motion.
 
 Accounting is explicit:
 
@@ -425,9 +468,10 @@ Accounting is explicit:
   `required_software_hash`, `required_config_hash` and
   `required_software_version` match the current manifest; otherwise the episode
   is marked `requalification_required` and skipped rather than silently mixed.
-- Operator reset events are recorded explicitly; the executive and runner never
-  auto-clear e-stops or perform operator resets, and operator resets never
-  silently improve the first-attempt success rate.
+- Operator reset events are recorded explicitly; the executive and ordinary
+  runner never auto-clear e-stops or perform operator resets, and any
+  qualification-only startup operator reset is recorded separately and never
+  silently improves the first-attempt success rate.
 - Evaluation-only fault-injection metadata is recorded separately from task
   success; safe rejection or explicit safe failure after fault injection is
   valid fault-handling behavior but is not counted as a successful
@@ -444,11 +488,24 @@ Commands: `python3 scripts/validation/system_benchmark_runner.py list --manifest
 
 ## 15. Independent system-level evaluator and metric denominators
 
-`embodied_eval.system_metrics.evaluate_system_episode` consumes
-evaluator-only `GetGroundTruth` snapshots, optional sampled ground-truth trace,
-public executive results/traces, skill outcomes, safety status, resource
-samples and fault-injection metadata; it never supplies data to autonomous
-nodes. It records separately:
+`embodied_eval.system_metrics.evaluate_system_episode` supports two independent
+evidence modes and never supplies data to autonomous nodes:
+
+- `evaluator_ground_truth` (explicit `eval_mode=true` tooling): consumes
+  evaluator-only `GetGroundTruth` snapshots, optional sampled ground-truth
+  trace, public executive results/traces, skill outcomes, safety status,
+  resource samples and fault-injection metadata;
+- `public_scene_graph_fresh_observation` (`eval_mode=false`): consumes a fresh
+  post-instruction public scene graph from `/scene/get_graph` (or a fallback
+  evaluator-requested public `/scene/update` if the latest graph is not fresh
+  or planning usable) and independently checks target/container selection,
+  geometry validity, target footprint containment in container interior,
+  on-floor height, `inside` relation assertion and final safety state via
+  `embodied_eval.public_scene_metrics`. Records explicitly mark
+  `privileged_ground_truth_used=false` and never create or query `/sim_eval/*`
+  interfaces.
+
+In both modes it records separately:
 
 - autonomous self-report: claimed success, terminal status/error code, goal
   verification status/verified flag, skill claimed success, trace ID/path;
@@ -508,22 +565,40 @@ unvalidated plans or exempt the privileged oracle from evaluator-only isolation.
 ## 17. Bounded integration audit and qualification status (not benchmark results)
 
 - Unified startup audit (`scripts/validation/system_qualification.py
-  startup-audit --ros-domain-id 91`): **PASS** with default `eval_mode=false`.
-  All nine nodes present (`sim_node`, `safety_monitor_node`,
+  startup-audit`, default `eval_mode=false`, development seed 1013, ros domain
+  93): **PASS**. All nine nodes present (`sim_node`, `safety_monitor_node`,
   `motion_service_node`, `perception_node`, `scene_node`, `skill_server_node`,
   `task_planner_node`, `executive_node`, `system_readiness_node`);
-  `/system/ready` latched (18.3 s to readiness; 26.3 s total audit wall);
-  safety/monitor `NOMINAL`; zero privileged services or topics and zero
-  autonomous privileged clients; clean shutdown and zero remaining autonomy
-  processes.
+  `/system/ready` latched (20.4 s from preflight start including the 5 s
+  scheduler canary; 27.2 s total audit wall); safety/monitor `NOMINAL`;
+  zero privileged services/topics and zero autonomous privileged clients; clean
+  shutdown and zero remaining autonomy processes.
 - Bounded end-to-end instruction qualification using the unified launch and
-  instruction CLI: **BLOCKED during startup by external WSL2 host scheduling
-  stalls** (two preserved attempts, development seed 1012, real local model
-  preflight/digest verified). Simulator state publication stalled 1.7–4.0 s
-  during startup, the independent monitor conservatively latched `ESTOP`, and
-  readiness was not achieved within the bounded startup timeout; no instruction
-  was submitted, no operator reset was performed and no safety threshold was
-  weakened. Attempt records/logs are preserved under gitignored
-  `artifacts/system_integration/qualification/`. These are **not** benchmark
-  episodes/results; all benchmark profiles, cohorts, deferred populations,
-  ablations and held-out evaluations remain **NOT RUN**.
+  instruction CLI: **COMPLETE / PASS** on development seed 1012,
+  `basic_pick_place`, real local `qwen2.5:1.5b-instruct`, `eval_mode=false`,
+  manifest hash `03a55da6…` (1 authoritative fresh attempt, 461.5 s episode
+  wall, 404.9 s CLI wall). All qualification checks passed: readiness nominal
+  with no operator resets or startup latches; autonomous status `SUCCESS` with
+  verified fresh goal (`inside(scene_obj_0004->scene_obj_0003)`, scene version
+  2, `STABLE_AGED`, planning-usable); independent evaluation from the fresh
+  post-instruction public scene graph (`privileged_ground_truth_used=false`,
+  `public_scene_graph_usable=true`, target footprint inside container interior
+  within `10 mm`, target bottom within configured container floor tolerance,
+  `inside` relation `ASSERTED`); final safety `NOMINAL` with zero contact
+  faults; trace and `/bt/snapshot` present; zero fault-injection proxies; zero
+  privileged services/topics and zero autonomous privileged clients before,
+  after and at final audit; clean shutdown with no remaining autonomy
+  processes. Host scheduling stalls (per-CPU scheduler monitor max gap 3.68 s,
+  22 logged simulator slow/gap events) were recorded honestly but did not
+  cause a safety latch on the successful attempt. Prior bounded attempts are
+  preserved under gitignored `artifacts/system_integration/qualification/`:
+  attempts 1–2 timed out during startup after host-pause monitor latches, and
+  attempt 3 submitted the instruction but stopped safely (`ESTOPPED`) on a
+  host-pause `joint_state_stale` monitor latch during initial perception; its
+  independent public-scene evaluation correctly reported target not yet inside
+  container and non-nominal final safety. A preflight check blocked one noisy
+  host window before the successful attempt without launching or consuming an
+  attempt. These bounded qualification results are **not** benchmark episodes
+  or benchmark results; all benchmark profiles, cohorts, deferred populations,
+  ablations and held-out evaluations remain **NOT RUN**, and held-out seeds
+  9001–9100 remain untouched.

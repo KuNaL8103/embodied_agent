@@ -336,8 +336,24 @@ def _validate_episode(
     case_kind = _require_nonempty_string(item["case_kind"], f"{context}.case_kind")
     if case_kind not in ALLOWED_CASE_KINDS:
         raise ManifestError(f"{context}.case_kind {case_kind!r} is invalid")
-    if suite == "system_integration_qualification_v1" and case_kind != "qualification":
-        raise ManifestError(f"{context} qualification suite requires case_kind='qualification'")
+    if suite == "system_integration_qualification_v1":
+        if case_kind != "qualification":
+            raise ManifestError(f"{context} qualification suite requires case_kind='qualification'")
+        if configuration.get("eval_mode_for_independent_evaluation") is not False or (
+            "eval_mode" in configuration and configuration.get("eval_mode") is not False
+        ):
+            raise ManifestError(
+                f"{context} qualification suite requires eval_mode=false with no privileged "
+                "evaluation mode on the autonomous path"
+            )
+        if (
+            str(configuration.get("independent_evaluation_mode", ""))
+            != "public_scene_graph_fresh_observation"
+        ):
+            raise ManifestError(
+                f"{context} qualification suite requires independent_evaluation_mode="
+                "'public_scene_graph_fresh_observation'"
+            )
     if suite not in (
         "system_integration_qualification_v1",
         "physical_manipulation_consolidated_v2",

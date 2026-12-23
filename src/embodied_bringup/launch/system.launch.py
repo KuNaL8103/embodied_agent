@@ -9,12 +9,36 @@ absent; evaluation tooling must explicitly enable ``eval_mode:=true``.
 
 from __future__ import annotations
 
+import os
+import shutil
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+
+def _default_auxiliary_cpus() -> str:
+    """Reserve the lowest logical CPU for safety-critical nodes on >=8-CPU hosts.
+
+    Auxiliary nodes are pinned to the remaining CPUs when ``taskset`` is
+    available.  ``safety_core_placement`` accepts ``auto`` (lowest allowed
+    logical CPU with rendering moved to the other CPUs), ``disabled`` (no
+    pinning) or an explicit logical CPU number; when an explicit CPU is chosen,
+    pass matching ``auxiliary_cpus`` if automatic default placement would
+    overlap.  Smaller hosts keep the safe fallback of no auxiliary CPU pinning.
+    """
+    if shutil.which("taskset") is None:
+        return ""
+    try:
+        cpus = sorted(int(value) for value in os.sched_getaffinity(0))
+    except Exception:  # noqa: BLE001
+        return ""
+    if len(cpus) < 8:
+        return ""
+    return ",".join(str(cpu) for cpu in cpus[1:])
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -43,6 +67,8 @@ def generate_launch_description() -> LaunchDescription:
     executive_tick_period_s = LaunchConfiguration("executive_tick_period_s")
     held_grasp_visual_verification = LaunchConfiguration("held_grasp_visual_verification")
     auxiliary_nice = LaunchConfiguration("auxiliary_nice")
+    auxiliary_cpus = LaunchConfiguration("auxiliary_cpus")
+    safety_core_placement = LaunchConfiguration("safety_core_placement")
     readiness_timeout_s = LaunchConfiguration("readiness_timeout_s")
     readiness_settle_s = LaunchConfiguration("readiness_settle_s")
     planner_node_action_name = LaunchConfiguration("planner_node_action_name")
@@ -50,8 +76,29 @@ def generate_launch_description() -> LaunchDescription:
     scene_get_graph_service = LaunchConfiguration("scene_get_graph_service")
     rviz = LaunchConfiguration("rviz")
 
-    auxiliary_prefix = PythonExpression(["'nice -n ' + str(int('", auxiliary_nice, "'))"])
+    auxiliary_prefix = PythonExpression(
+        [
+            "('taskset -c ' + '",
+            auxiliary_cpus,
+            "' + ' ' if '",
+            auxiliary_cpus,
+            "' else '') + 'nice -n ' + str(int('",
+            auxiliary_nice,
+            "'))",
+        ]
+    )
+    safety_core_disabled = PythonExpression(
+        [
+            "'1' if str('",
+            safety_core_placement,
+            "').strip().lower() in ('disabled', 'off', 'false', 'none') else '0'",
+        ]
+    )
     shared_config_dir = PathJoinSubstitution([FindPackageShare("embodied_bringup"), "config"])
+    safety_core_env = {
+        "EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT": safety_core_disabled,
+        "EMBODIED_SAFETY_CPU": safety_core_placement,
+    }
 
     sim_node = Node(
         package="embodied_sim",
@@ -59,6 +106,7 @@ def generate_launch_description() -> LaunchDescription:
         name="sim_node",
         output="screen",
         emulate_tty=True,
+        additional_env=safety_core_env,
         parameters=[
             {
                 "scenario": scenario,
@@ -81,6 +129,7 @@ def generate_launch_description() -> LaunchDescription:
         name="safety_monitor_node",
         output="screen",
         emulate_tty=True,
+        additional_env=safety_core_env,
         parameters=[{"config_dir": config_dir, "use_sim_time": False}],
     )
     motion_service_node = Node(
@@ -227,7 +276,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("planner_model", default_value="qwen2.5:1.5b-instruct"),
         DeclareLaunchArgument("planner_expected_digest", default_value=""),
         DeclareLaunchArgument("planner_timeout_s", default_value="300.0"),
-        DeclareLaunchArgument("planner_keep_alive", default_value="0"),
+        DeclareLaunchArgument("planner_keep_alive", default_value="0s"),
         DeclareLaunchArgument("planner_num_thread", default_value="-1"),
         DeclareLaunchArgument("perception_timeout", default_value="420.0"),
         DeclareLaunchArgument("scene_timeout", default_value="420.0"),
@@ -237,6 +286,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("executive_tick_period_s", default_value="0.02"),
         DeclareLaunchArgument("held_grasp_visual_verification", default_value="config"),
         DeclareLaunchArgument("auxiliary_nice", default_value="10"),
+        DeclareLaunchArgument("auxiliary_cpus", default_value=_default_auxiliary_cpus()),
+        DeclareLaunchArgument("safety_core_placement", default_value="auto"),
         DeclareLaunchArgument("readiness_timeout_s", default_value="120.0"),
         DeclareLaunchArgument("readiness_settle_s", default_value="1.5"),
         DeclareLaunchArgument("planner_node_action_name", default_value=""),

@@ -325,11 +325,9 @@ def _configure_safety_core_affinity() -> dict[str, Any]:
     monitor to the same virtual CPU so host scheduling pauses affect both.
     """
     report: dict[str, Any] = {"enabled": False, "safety_cpu": None}
-    if os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    ):
+    disabled = os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower()
+    requested = os.environ.get("EMBODIED_SAFETY_CPU", "").strip().lower()
+    if disabled in ("1", "true", "yes") or requested in ("disabled", "off", "false", "none"):
         report["reason"] = "disabled by EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT"
         return report
     try:
@@ -340,12 +338,22 @@ def _configure_safety_core_affinity() -> dict[str, Any]:
     if len(cpus) < 8:
         report["reason"] = "fewer than eight logical CPUs available"
         return report
+    safety_cpu = cpus[0]
+    if requested not in ("", "auto"):
+        try:
+            candidate = int(requested)
+        except ValueError:
+            candidate = -1
+        if candidate not in cpus:
+            report["reason"] = f"EMBODIED_SAFETY_CPU={requested!r} is not an allowed CPU"
+            return report
+        safety_cpu = candidate
     try:
-        os.sched_setaffinity(0, {cpus[0]})
+        os.sched_setaffinity(0, {safety_cpu})
     except Exception as exc:  # noqa: BLE001
         report["reason"] = f"{type(exc).__name__}: {exc}"
         return report
-    report.update({"enabled": True, "safety_cpu": cpus[0]})
+    report.update({"enabled": True, "safety_cpu": safety_cpu})
     return report
 
 

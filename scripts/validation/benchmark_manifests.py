@@ -1218,6 +1218,16 @@ def build_qualification_manifest(bindings: dict[str, Any]) -> dict[str, Any]:
             "target": {"category": "cube", "color": "red"},
             "destination": {"category": "container", "color": "blue"},
         },
+        "tolerances": {
+            "container_xy_tolerance_m": 0.010,
+            "container_floor_lower_m": 0.015,
+            "container_floor_upper_m": 0.040,
+        },
+        "required_independent_checks": [
+            "safety_nominal",
+            "goal_predicates_verified",
+            "container_containment",
+        ],
         "expected_statuses": ["SUCCESS"],
         "fresh_scene_goal_verification_required": True,
     }
@@ -1233,7 +1243,9 @@ def build_qualification_manifest(bindings: dict[str, Any]) -> dict[str, Any]:
             "scenario": "basic_pick_place",
             "seed": 1012,
             "resource_profile": "cpu_only",
-            "eval_mode_for_independent_evaluation": True,
+            "eval_mode": False,
+            "eval_mode_for_independent_evaluation": False,
+            "independent_evaluation_mode": "public_scene_graph_fresh_observation",
             "planner_model": "qwen2.5:1.5b-instruct",
             "full_system_bringup": "embodied_bringup/system.launch.py",
             "instruction_cli": "scripts/instruction_cli.py",
@@ -1261,9 +1273,10 @@ def build_qualification_manifest(bindings: dict[str, Any]) -> dict[str, Any]:
         title="Bounded unified bringup and instruction CLI integration qualification",
         description=(
             "Single bounded development-seed qualification case exercising the unified system "
-            "launch and instruction CLI with real local models, perception, planning, "
-            "behavior-tree execution, skills and independent evaluator-only ground truth. "
-            "Not a benchmark profile."
+            "launch and instruction CLI with eval_mode=false, real local models, perception, "
+            "planning, behavior-tree execution, skills and independent evaluation from a fresh "
+            "post-instruction public scene-graph observation (no privileged interfaces or "
+            "ground truth on the autonomous path). Not a benchmark profile."
         ),
         families=[
             {

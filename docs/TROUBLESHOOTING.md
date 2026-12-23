@@ -812,12 +812,22 @@ dependency validation** from **potential issues** for future work.
   for launch and client (source `scripts/env.sh` in both shells; runner/audit
   scripts propagate the explicit domain internally). Inspect launch logs for
   node failures, `/safety/status` and `/safety/monitor_status`, and
-  `/system/readiness_status`. On a latched e-stop verify the robot is stationary
-  and use the explicit `/safety/reset` workflow for a new run; never auto-clear
-  or raise stale thresholds. Under WSL2 host stalls (simulator state publication
-  delayed 1–4 s), the independent monitor conservatively latches e-stop during
-  startup; preserve the failed attempt/logs, cool down, and retry as a fresh
-  bounded attempt rather than bypassing safety.
+  `/system/readiness_status` (which now includes blocking reasons, safety/
+  monitor faults/messages and a failure-category hint; startup logs print
+  distinct `SYSTEM_SAFETY_LATCHED` and periodic `SYSTEM_NOT_READY` reasons).
+  During qualification, runner/audit readiness failures fail promptly with
+  categorized evidence (`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`,
+  `READINESS_TIMEOUT`, `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`) instead of
+  waiting out the timeout on a latch. On a latched e-stop verify the robot is
+  stationary and use the explicit `/safety/reset` workflow for a new run; never
+  auto-clear or raise stale thresholds. Under WSL2 host stalls (simulator state
+  publication delayed 1–4 s), the independent monitor conservatively latches
+  e-stop during startup or execution; preserve the failed attempt/logs, cool
+  down, run the bounded host preflight/scheduler canary, and retry as a fresh
+  bounded attempt rather than bypassing safety. Only the bounded qualification
+  wrapper path may perform one recorded explicit startup-only reset before
+  instruction submission (after confirming robot stationary, skill idle/empty
+  holding and executive idle), never during active instruction or motion.
 
 ### 55. Instruction CLI exits with 10 or 64, or JSON/trace fields are empty
 
@@ -853,10 +863,15 @@ dependency validation** from **potential issues** for future work.
   `python3 scripts/validation/benchmark_manifests.py write --replace` (archives
   the previous manifest under `benchmarks/manifests/archive/` and appends
   `manifest_history.jsonl`); verify with `verify`. Preserve earlier attempts and
-  legacy artifacts; never hand-edit manifests or delete failed attempts. Use
-  `--execution-mode held_out_evaluation` only for explicit held-out evaluation,
-  and never use held-out seeds for development/tuning. `--skip-live-hash-check`
-  is diagnostic only and should not be used to mix incompatible runs.
+  legacy artifacts; never hand-edit manifests or delete failed attempts.
+  Explicit `--force` requalifies an incompatible record under the new manifest
+  while keeping every old attempt file. Standard (seeds 9001–9050) is a nested
+  first-50 subset of Extended (9001–9100) with identical per-seed
+  family/instruction/scenario/configuration; no held-out seed has been
+  executed or consumed. Use `--execution-mode held_out_evaluation` only for
+  explicit held-out evaluation, and never use held-out seeds for
+  development/tuning. `--skip-live-hash-check` is diagnostic only and should not
+  be used to mix incompatible runs.
 
 ### 57. Runner reports `PARTIAL` or `COMPLETE` unexpectedly / partial run confusion
 
@@ -874,3 +889,19 @@ dependency validation** from **potential issues** for future work.
   explicitly for retries; inspect `attempts/`, `cases/`, `attempt_runs/` logs
   and `summary.json`. Do not report a partial run as a complete benchmark or
   replace difficult cases/seeds.
+
+### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
+
+- **Symptom:** launching `system.launch.py` with its default parameters (or
+  passing an integer-like `planner_keep_alive:=0`) fails in
+  `task_planner_node` with `Trying to set parameter 'keep_alive' to '0' of type
+  'INTEGER', expecting type 'STRING'`.
+- **Root cause:** launch defaults that look like bare integers can be parsed as
+  integer parameter values rather than duration strings expected by the
+  planner's Ollama `keep_alive` parameter.
+- **Resolution:** the launch default is now the duration string `0s`
+  (immediate model unload); pass a duration string such as `planner_keep_alive:=0s`
+  or `planner_keep_alive:=10m`. Also note auxiliary nodes are pinned off the
+  reserved safety CPU on ≥8-CPU hosts (`auxiliary_cpus=auto`,
+  `safety_core_placement=auto`); use explicit launch arguments only when you
+  have verified CPU affinity and priority for your host.

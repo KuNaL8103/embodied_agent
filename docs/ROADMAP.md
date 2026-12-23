@@ -25,7 +25,7 @@ genuine live qualification evidence (exact outcomes documented in
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
 | Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
-| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit passed; all benchmark profiles/cohorts/held-out NOT RUN; bounded end-to-end live instruction qualification blocked during startup by external WSL2 host scheduling stalls with preserved attempts) |
+| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; all benchmark profiles/cohorts/held-out NOT RUN) |
 | Release hardening and final documentation | Planned |
 
 ## Validated capabilities
@@ -447,25 +447,29 @@ and tests/build evidence were added; all full-system benchmark results remain
 - **Resumable bounded runner and independent system evaluator:**
   `scripts/validation/system_benchmark_runner.py` supports suite/profile/family/
   episode selection, bounded batches (1–3, default 1), pending listing,
-  dry-run, resume, explicit retry, unique preserved attempts, compatibility
-  checks on resume and first-attempt/retry/final aggregate accounting with
-  operator resets and fault-injection metadata disclosed separately.
+  dry-run, resume, explicit retry/force requalification preserving old attempts,
+  host preflight/scheduler canary and runtime tuning, unique preserved
+  attempts, readiness/host-stall failure categories, compatibility checks on
+  resume and first-attempt/retry/final aggregate accounting with operator
+  resets and fault-injection metadata disclosed separately.
   `embodied_eval.system_metrics` independently evaluates physical/task outcomes
-  from evaluator-only ground truth, separates autonomous self-report from
-  independent task success, treats safe rejection/failure as valid safe
-  handling but not task success, and aggregates explicit-denominator metrics
-  for manipulation, planning/repair, skills/recovery, safety/contacts,
-  constraints, latencies and resources without fabricating results.
+  from evaluator-only ground truth or a fresh post-instruction public scene
+  graph in `eval_mode=false` (geometry/inside-relation checks, no privileged
+  interfaces), separates autonomous self-report from independent task success,
+  treats safe rejection/failure as valid safe handling but not task success,
+  and aggregates explicit-denominator metrics for manipulation, planning/
+  repair, skills/recovery, safety/contacts, constraints, latencies and
+  resources without fabricating results.
 - **Verified boundary and bounded audit evidence:** architecture checks enforce
   privileged/evaluator/fault-injection isolation and held-out gating for new
   bringup/CLI/runner/manifest/evaluator components. The default `eval_mode=false`
   unified startup audit passed (all nine nodes, readiness, nominal safety, zero
   privileged services/topics/autonomous clients, clean shutdown, no orphan
-  processes). Two bounded end-to-end live instruction qualification attempts
-  were blocked during startup by external WSL2 host scheduling stalls that
-  conservatively latched the independent monitor e-stop before any instruction
-  submission; attempts/logs are preserved, no operator reset or threshold
-  weakening occurred, and all full-system benchmarks remain **NOT RUN**.
+  processes) and one bounded end-to-end live qualification episode passed on
+  development seed 1012 with real local models, fresh public scene-graph
+  independent evaluation, final `NOMINAL` safety and clean shutdown (prior
+  host-stall attempts preserved; no thresholds weakened). All full-system
+  benchmarks remain **NOT RUN** and held-out seeds 9001–9100 remain untouched.
 
 ## Planned capabilities
 
@@ -475,9 +479,8 @@ and tests/build evidence were added; all full-system benchmark results remain
   repeated fault populations, full-system Smoke/Standard/Extended instruction
   profiles and configured ablations with preserved failure evidence.
 - Complete held-out evaluation on reserved seeds 9001–9100 only in explicit
-  held-out evaluation mode, and complete bounded end-to-end unified-system
-  qualification when host scheduling/resource conditions permit with unchanged
-  safety thresholds.
+  held-out evaluation mode; Standard (seeds 9001–9050) is a nested first-50
+  subset of Extended (9001–9100).
 
 ### Release hardening and documentation
 

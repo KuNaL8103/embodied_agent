@@ -8,10 +8,14 @@ manifest/software/config compatibility on resume, and writes an aggregate
 report with explicit first-attempt/retry/final denominators.
 
 Live episodes use the unified ``embodied_bringup/system.launch.py`` bringup
-and the user-facing ``scripts/instruction_cli.py`` CLI.  Independent physical
-evaluation uses evaluator-only ground-truth snapshots in explicit evaluation
-mode; autonomous nodes never receive evaluator data.  Operator resets are
-never performed automatically by the executive or runner.
+and the user-facing ``scripts/instruction_cli.py`` CLI.  Independent evaluation
+supports evaluator-only ground-truth snapshots in explicit evaluation mode and,
+for ``eval_mode=false`` qualification, a fresh post-instruction public scene
+graph (no privileged interfaces or ground truth on the autonomous path).
+Autonomous nodes never receive evaluator data.  Operator resets are never
+performed automatically by the executive or ordinary benchmark runner; only
+the qualification-only startup recovery helper may perform one explicit
+startup reset before instruction submission under the documented policy.
 
 This runner never executes the large frozen cohorts by itself; bounded
 selection flags (``--max-episodes``, ``--episode-id``, ``--family``,
@@ -24,6 +28,7 @@ import argparse
 import json
 import math
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -68,10 +73,510 @@ RETRYABLE_STATUSES = ("failed", "timeout", "interrupted", "cancelled", "safety_s
 SUCCESS_STATUSES = ("success", "safe_termination")
 MAX_BATCH_SIZE = 3
 DEFAULT_BATCH_SIZE = 1
+FAILURE_CATEGORIES = (
+    "HOST_SCHEDULING_STALL",
+    "SAFETY_LATCHED",
+    "READINESS_TIMEOUT",
+    "STARTUP_RACE",
+    "CODE_FAILURE",
+    "OTHER",
+)
+
+
+class ReadinessFailure(RuntimeError):
+    """Structured readiness failure with actual safety state and category hints."""
+
+    def __init__(
+        self,
+        category: str,
+        message: str,
+        *,
+        status: dict[str, Any] | None = None,
+        history: list[dict[str, Any]] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.category = category if category in FAILURE_CATEGORIES else "OTHER"
+        self.status = dict(status or {})
+        self.history = list(history or [])
+
+
+class PreflightFailure(RuntimeError):
+    """Host preflight blocked before launching the unified stack."""
+
+    def __init__(self, category: str, message: str, *, preflight: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.category = category if category in FAILURE_CATEGORIES else "OTHER"
+        self.preflight = dict(preflight)
 
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _available_cpus() -> list[int]:
+    try:
+        return sorted(int(value) for value in os.sched_getaffinity(0))
+    except Exception:  # noqa: BLE001
+        return list(range(os.cpu_count() or 1))
+
+
+def _parse_cpu_list(spec: str) -> list[int]:
+    cpus: list[int] = []
+    for part in str(spec).split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            start, end = token.split("-", 1)
+            cpus.extend(range(int(start), int(end) + 1))
+        else:
+            cpus.append(int(token))
+    return sorted(set(cpus))
+
+
+def _resolve_cpu_spec(spec: str | None) -> list[int]:
+    """Resolve auto/off/explicit CPU list with a safe fallback on small hosts."""
+
+    available = _available_cpus()
+    text = str(spec if spec is not None else "auto").strip().lower()
+    if text in ("", "none", "off", "disabled"):
+        return []
+    if text == "auto":
+        return available[1:] if len(available) >= 8 else []
+    requested = _parse_cpu_list(text)
+    invalid = [cpu for cpu in requested if cpu not in available]
+    if invalid or not requested:
+        raise ValueError(f"requested CPUs {spec!r} are not available; allowed CPUs: {available}")
+    return requested
+
+
+def _cpu_arg(cpus: list[int]) -> str:
+    return ",".join(str(cpu) for cpu in cpus)
+
+
+def shlex_quote(value: str) -> str:
+    return shlex.quote(value)
+
+
+def _memory_info_mib() -> dict[str, float | None]:
+    values: dict[str, float | None] = {
+        "mem_total_mib": None,
+        "mem_available_mib": None,
+        "swap_total_mib": None,
+        "swap_free_mib": None,
+    }
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            key = parts[0].rstrip(":")
+            value = float(parts[1]) / 1024.0
+            if key == "MemTotal":
+                values["mem_total_mib"] = round(value, 2)
+            elif key == "MemAvailable":
+                values["mem_available_mib"] = round(value, 2)
+            elif key == "SwapTotal":
+                values["swap_total_mib"] = round(value, 2)
+            elif key == "SwapFree":
+                values["swap_free_mib"] = round(value, 2)
+    except Exception:  # noqa: BLE001
+        pass
+    return values
+
+
+def _cpu_pressure() -> dict[str, float] | None:
+    try:
+        lines = Path("/proc/pressure/cpu").read_text(encoding="utf-8").splitlines()
+    except Exception:  # noqa: BLE001
+        return None
+    result: dict[str, float] = {}
+    for line in lines:
+        parts = line.split()
+        if not parts:
+            continue
+        kind = parts[0]
+        values = dict(part.split("=", 1) for part in parts[1:] if "=" in part)
+        for key in ("avg10", "avg60", "avg300"):
+            if key in values:
+                result[f"{kind}_{key}"] = round(float(values[key]), 3)
+    return result or None
+
+
+def _process_rows(tokens: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Return current-user processes whose command line matches any token."""
+
+    rows: list[dict[str, Any]] = []
+    try:
+        import psutil
+
+        excluded = {os.getpid()}
+        try:
+            excluded.update(int(parent.pid) for parent in psutil.Process(os.getpid()).parents())
+        except Exception:  # noqa: BLE001
+            excluded.add(os.getppid())
+        for proc in psutil.process_iter(["pid", "cmdline", "name"]):
+            try:
+                pid = int(proc.info["pid"])
+                if pid in excluded:
+                    continue
+                cmdline = " ".join(proc.info.get("cmdline") or [])
+                name = str(proc.info.get("name") or "")
+            except Exception:  # noqa: BLE001
+                continue
+            lowered = cmdline.lower()
+            if not any(
+                token.lower() in lowered or token.lower() == name.lower() for token in tokens
+            ):
+                continue
+            try:
+                nice = int(proc.nice())
+            except Exception:  # noqa: BLE001
+                nice = None
+            try:
+                affinity = sorted(int(v) for v in proc.cpu_affinity())
+            except Exception:  # noqa: BLE001
+                affinity = []
+            rows.append(
+                {
+                    "pid": pid,
+                    "name": name,
+                    "nice": nice,
+                    "affinity": affinity,
+                    "cmdline": cmdline[:300],
+                }
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(rows, key=lambda item: int(item["pid"]))
+
+
+_AUTONOMY_PATTERNS = (
+    "embodied_sim/lib/embodied_sim/sim_node",
+    "embodied_motion/lib/embodied_motion/safety_monitor_node",
+    "embodied_motion/lib/embodied_motion/motion_service_node",
+    "embodied_perception/lib/embodied_perception/perception_node",
+    "embodied_scene/lib/embodied_scene/scene_node",
+    "embodied_skills/lib/embodied_skills/skill_server_node",
+    "embodied_task_planning/lib/embodied_task_planning/task_planner_node",
+    "embodied_executive/lib/embodied_executive/executive_node",
+    "embodied_bringup/lib/embodied_bringup/system_readiness_probe",
+)
+_HARNESS_PATTERNS = (
+    "scripts/instruction_cli.py",
+    "scripts/validation/system_benchmark_runner.py",
+    "scripts/validation/system_qualification.py",
+    "ros2 launch embodied_bringup",
+)
+_OLLAMA_PATTERNS = ("ollama serve", "ollama runner", "/ollama")
+
+
+def _autonomy_processes() -> list[dict[str, Any]]:
+    rows = _process_rows(_AUTONOMY_PATTERNS + _HARNESS_PATTERNS)
+    return sorted(rows, key=lambda item: int(item["pid"]))
+
+
+def _ollama_processes() -> list[dict[str, Any]]:
+    return _process_rows(_OLLAMA_PATTERNS)
+
+
+def _apply_ollama_placement(cpus: list[int], nice_level: int) -> dict[str, Any]:
+    """Apply documented CPU affinity/priority tuning to the local Ollama server threads."""
+
+    report: dict[str, Any] = {
+        "enabled": bool(cpus or nice_level > 0),
+        "requested_cpus": list(cpus),
+        "requested_nice": int(nice_level),
+        "processes_before": _ollama_processes(),
+        "applied": [],
+        "errors": [],
+    }
+    if not cpus and nice_level <= 0:
+        return report
+    try:
+        import psutil
+
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                pid = int(proc.info["pid"])
+                if pid in (os.getpid(), os.getppid()):
+                    continue
+                cmdline = " ".join(proc.info.get("cmdline") or []).lower()
+                name = str(proc.info.get("name") or "").lower()
+                if not (
+                    name.startswith("ollama")
+                    or "ollama serve" in cmdline
+                    or "ollama runner" in cmdline
+                ):
+                    continue
+                targets = [pid]
+                try:
+                    targets.extend(int(thread.id) for thread in proc.threads())
+                except Exception:  # noqa: BLE001
+                    pass
+                targets = sorted(set(targets))
+                applied_threads = 0
+                for tid in targets:
+                    try:
+                        if cpus:
+                            os.sched_setaffinity(tid, set(cpus))
+                        if nice_level > 0:
+                            os.setpriority(os.PRIO_PROCESS, tid, int(nice_level))
+                        applied_threads += 1
+                    except Exception as exc:  # noqa: BLE001
+                        report["errors"].append(
+                            {"pid": pid, "tid": tid, "error": f"{type(exc).__name__}: {exc}"}
+                        )
+                report["applied"].append(
+                    {"pid": pid, "name": name, "threads_updated": applied_threads}
+                )
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception as exc:  # noqa: BLE001
+        report["errors"].append({"error": f"{type(exc).__name__}: {exc}"})
+    report["processes_after"] = _ollama_processes()
+    return report
+
+
+def _ollama_loaded_models() -> dict[str, Any]:
+    try:
+        import urllib.request
+
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/ps", timeout=4.0) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        models = [
+            {
+                "name": str(item.get("name", "") or item.get("model", "")),
+                "size_vram": item.get("size_vram"),
+                "size": item.get("size"),
+                "expires_at": item.get("expires_at"),
+            }
+            for item in payload.get("models", [])
+            if isinstance(item, dict)
+        ]
+        return {"ok": True, "models": models, "raw": payload}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "models": [], "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _unload_loaded_ollama_models(loaded: dict[str, Any]) -> dict[str, Any]:
+    actions: list[dict[str, Any]] = []
+    for item in list(loaded.get("models", []) or []):
+        name = str(item.get("name", "") or "")
+        if not name:
+            continue
+        started = time.monotonic()
+        try:
+            completed = subprocess.run(
+                ["ollama", "stop", name],
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                check=False,
+            )
+            actions.append(
+                {
+                    "model": name,
+                    "returncode": int(completed.returncode),
+                    "stderr": completed.stderr.strip()[:300],
+                    "wall_s": round(time.monotonic() - started, 3),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            actions.append({"model": name, "error": f"{type(exc).__name__}: {exc}"})
+    return {
+        "actions": actions,
+        "loaded_after": _ollama_loaded_models(),
+    }
+
+
+class _HostSchedulerMonitor:
+    """Per-CPU wall-clock scheduler-gap monitor for bounded host-stall evidence."""
+
+    def __init__(self, period_s: float = 0.02, gap_threshold_s: float = 0.25) -> None:
+        self.period_s = float(period_s)
+        self.gap_threshold_s = float(gap_threshold_s)
+        self.periods: dict[int, list[float]] = {}
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._lock = threading.Lock()
+        self.started_at: float | None = None
+        self.stopped_at: float | None = None
+
+    def _worker(self, cpu: int) -> None:
+        try:
+            os.sched_setaffinity(threading.get_native_id(), {int(cpu)})
+        except Exception:  # noqa: BLE001
+            pass
+        last = time.monotonic()
+        periods: list[float] = []
+        while not self._stop.wait(self.period_s):
+            now = time.monotonic()
+            periods.append(max(0.0, now - last))
+            last = now
+        with self._lock:
+            self.periods[int(cpu)] = periods
+
+    def start(self) -> None:
+        self.started_at = time.monotonic()
+        for cpu in _available_cpus():
+            thread = threading.Thread(
+                target=self._worker,
+                args=(int(cpu),),
+                name=f"host_scheduler_monitor_cpu{cpu}",
+                daemon=True,
+            )
+            self._threads.append(thread)
+            thread.start()
+
+    def stop(self) -> dict[str, Any]:
+        self._stop.set()
+        for thread in self._threads:
+            thread.join(timeout=2.0)
+        self.stopped_at = time.monotonic()
+        max_by_cpu: dict[str, float] = {}
+        gaps_by_cpu: dict[str, list[float]] = {}
+        all_gaps: list[float] = []
+        for cpu, periods in sorted(self.periods.items()):
+            values = [round(float(v), 4) for v in periods]
+            gaps = [
+                {
+                    "elapsed_offset_s": round(float(sum(periods[:index])), 4),
+                    "gap_s": round(float(g), 4),
+                }
+                for index, g in enumerate(periods)
+                if g >= self.gap_threshold_s
+            ]
+            max_by_cpu[str(cpu)] = round(max(values), 4) if values else 0.0
+            gaps_by_cpu[str(cpu)] = gaps[-50:]
+            all_gaps.extend(periods)
+        max_gap = round(max(all_gaps), 4) if all_gaps else 0.0
+        return {
+            "period_s": self.period_s,
+            "gap_threshold_s": self.gap_threshold_s,
+            "wall_s": round(
+                (self.stopped_at or time.monotonic())
+                - (self.started_at or (self.stopped_at or time.monotonic())),
+                3,
+            ),
+            "samples": len(all_gaps),
+            "max_gap_s": max_gap,
+            "max_gap_by_cpu_s": max_by_cpu,
+            "gaps_over_threshold": {cpu: gaps for cpu, gaps in gaps_by_cpu.items() if gaps},
+            "global_stall_detected": bool(max_gap >= 0.5),
+        }
+
+
+def _canary_scheduler(duration_s: float) -> dict[str, Any]:
+    monitor = _HostSchedulerMonitor()
+    monitor.start()
+    time.sleep(max(0.2, float(duration_s)))
+    return monitor.stop()
+
+
+def _preflight_assessment(
+    preflight: dict[str, Any],
+) -> tuple[list[str], list[str]]:
+    """Return (blocking_reasons, warnings) from a host preflight snapshot."""
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    memory = preflight.get("mem_available_mib")
+    if memory is not None and float(memory) < 2500.0:
+        blockers.append(f"available_memory_low:{float(memory):.0f}MiB<2500MiB")
+    swap_free = preflight.get("swap_free_mib")
+    swap_total = preflight.get("swap_total_mib")
+    if (
+        swap_free is not None
+        and swap_total is not None
+        and float(swap_total) > 0.0
+        and float(swap_free) < 256.0
+    ):
+        blockers.append(f"swap_free_low:{float(swap_free):.0f}MiB<256MiB")
+    load1 = float((preflight.get("load_average") or {}).get("1m", 0.0) or 0.0)
+    cpus = max(1, int(preflight.get("logical_cpus") or 1))
+    if load1 > max(6.0, 0.75 * cpus):
+        blockers.append(f"host_load_high:load1={load1:.2f}>{max(6.0, 0.75 * cpus):.2f}")
+    runnable = preflight.get("runnable_processes")
+    runnable_count = None
+    if isinstance(runnable, str) and "/" in runnable:
+        try:
+            runnable_count = int(runnable.split("/", 1)[0])
+        except ValueError:
+            runnable_count = None
+    if runnable_count is not None and runnable_count > max(3, cpus // 2):
+        blockers.append(f"host_runqueue_high:runnable={runnable_count}>{max(3, cpus // 2)}")
+    pressure = preflight.get("cpu_pressure") or {}
+    if isinstance(pressure, dict):
+        some_avg10 = pressure.get("some_avg10")
+        if some_avg10 is not None and float(some_avg10) > 35.0:
+            blockers.append(f"cpu_pressure_high:some_avg10={float(some_avg10):.1f}")
+    if preflight.get("autonomy_processes"):
+        blockers.append(
+            "stray_autonomy_or_harness_processes:"
+            + ",".join(str(item.get("pid")) for item in preflight["autonomy_processes"])
+        )
+    loaded = preflight.get("ollama_loaded_models") or {}
+    if loaded.get("ok") and loaded.get("models"):
+        blockers.append(
+            "stray_loaded_ollama_models:"
+            + ",".join(str(item.get("name")) for item in loaded["models"])
+        )
+    canary = preflight.get("scheduler_canary") or {}
+    if canary and float(canary.get("max_gap_s", 0.0) or 0.0) >= 0.75:
+        blockers.append(f"host_scheduling_stall_canary:max_gap={canary['max_gap_s']}s")
+    elif canary and float(canary.get("max_gap_s", 0.0) or 0.0) >= 0.5:
+        warnings.append(f"host_scheduling_gap_canary:max_gap={canary['max_gap_s']}s")
+    if not preflight.get("thermal", {}).get("available", False):
+        warnings.append("cpu_thermal_telemetry_unavailable_in_wsl2")
+    return blockers, warnings
+
+
+def _host_preflight(*, canary_s: float = 0.0) -> dict[str, Any]:
+    load1, load5, load15 = os.getloadavg()
+    runnable = None
+    try:
+        fields = Path("/proc/loadavg").read_text(encoding="utf-8").split()
+        runnable = str(fields[3]) if len(fields) > 3 else None
+    except Exception:  # noqa: BLE001
+        pass
+    memory = _memory_info_mib()
+    autonomy = _autonomy_processes()
+    ollama = _ollama_processes()
+    daemons = _process_rows(("ros2cli.daemon.daemonize",))
+    loaded_models = _ollama_loaded_models()
+    preflight: dict[str, Any] = {
+        "timestamp_utc": _utc_now(),
+        "logical_cpus": os.cpu_count(),
+        "available_cpus": _available_cpus(),
+        **memory,
+        "load_average": {
+            "1m": round(float(load1), 3),
+            "5m": round(float(load5), 3),
+            "15m": round(float(load15), 3),
+        },
+        "runnable_processes": runnable,
+        "cpu_pressure": _cpu_pressure(),
+        "autonomy_processes": autonomy,
+        "previous_stacks_clean": not autonomy,
+        "ollama_processes": ollama,
+        "ollama_loaded_models": loaded_models,
+        "ros2_daemon_processes": [
+            {"pid": row["pid"], "cmdline": row["cmdline"]} for row in daemons
+        ],
+        "thermal": _thermal_status(),
+        "gpu": "not_used_cpu_only",
+    }
+    if loaded_models.get("models"):
+        preflight["ollama_loaded_models_cleanup"] = _unload_loaded_ollama_models(loaded_models)
+        preflight["ollama_loaded_models"] = _ollama_loaded_models()
+    if float(canary_s) > 0.0:
+        preflight["scheduler_canary"] = _canary_scheduler(float(canary_s))
+    blockers, warnings = _preflight_assessment(preflight)
+    preflight["blocking_reasons"] = blockers
+    preflight["warnings"] = warnings
+    preflight["ok"] = not blockers
+    return preflight
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -273,13 +778,18 @@ def select_episodes(
         state = episode_state(manifest, run_root, episode_id)
         status = state["status"]
         if status == "requalification_required":
-            skipped.append(
-                {
-                    "episode_id": episode_id,
-                    "reason": f"requalification_required: {state.get('requalification_reason')}",
-                    "status": status,
-                }
-            )
+            if force:
+                # An explicit force run requalifies an episode under the new
+                # manifest while preserving every older attempt file.
+                selected.append(episode)
+            else:
+                skipped.append(
+                    {
+                        "episode_id": episode_id,
+                        "reason": f"requalification_required: {state.get('requalification_reason')}",
+                        "status": status,
+                    }
+                )
             continue
         if not resume and state["attempt_count"] > 0 and not force:
             skipped.append(
@@ -607,8 +1117,14 @@ class RosSystemClient:
         from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 
         from embodied_eval.client import GroundTruthClient
+        from embodied_interfaces.action import UpdateScene
         from embodied_interfaces.msg import SafetyStatus
-        from embodied_interfaces.srv import GetBehaviorTreeSnapshot, InjectSimFault
+        from embodied_interfaces.srv import (
+            GetBehaviorTreeSnapshot,
+            GetSceneGraph,
+            GetSkillState,
+            InjectSimFault,
+        )
 
         self.initialized_rclpy = False
         if not rclpy.ok():
@@ -626,6 +1142,10 @@ class RosSystemClient:
         self.latest_monitor: Any = None
         self.system_ready = False
         self.joint_states_received = 0
+        self.latest_joint_positions: list[float] = []
+        self.latest_joint_velocities: list[float] = []
+        self.latest_joint_velocity_max = 0.0
+        self._joint_lock = threading.Lock()
         self.node.create_subscription(
             SafetyStatus, "/safety/status", lambda msg: setattr(self, "latest_safety", msg), latched
         )
@@ -657,16 +1177,21 @@ class RosSystemClient:
             if self.create_eval_clients
             else None
         )
-        self.snapshot_client = (
-            self.node.create_client(GetBehaviorTreeSnapshot, "/bt/snapshot")
-            if self.create_eval_clients
-            else None
-        )
+        # Public/system interfaces are available in both eval_mode=false and
+        # explicit evaluation mode; only gt/fault clients are eval-mode gated.
+        from rclpy.action import ActionClient
+
+        self.snapshot_client = self.node.create_client(GetBehaviorTreeSnapshot, "/bt/snapshot")
+        self.get_graph_client = self.node.create_client(GetSceneGraph, "/scene/get_graph")
+        self.skill_state_client = self.node.create_client(GetSkillState, "/skills/get_state")
+        self.update_scene_client = ActionClient(self.node, UpdateScene, "/scene/update")
+        self._UpdateScene = UpdateScene
         self.fault_client = (
             self.node.create_client(InjectSimFault, "/sim_eval/inject_fault")
             if self.create_eval_clients
             else None
         )
+        self.last_readiness_history: list[dict[str, Any]] = []
         self.feedback_callback: Any = None
         try:
             from embodied_interfaces.action._execute_skill import ExecuteSkill_FeedbackMessage
@@ -705,8 +1230,18 @@ class RosSystemClient:
                     break
                 time.sleep(0.01)
 
-    def _on_joint_state(self, _message: Any) -> None:
+    def _on_joint_state(self, message: Any) -> None:
         self.joint_states_received += 1
+        try:
+            positions = [float(v) for v in message.position]
+            velocities = [float(v) for v in message.velocity]
+            max_velocity = max((abs(v) for v in velocities), default=0.0)
+            with self._joint_lock:
+                self.latest_joint_positions = positions
+                self.latest_joint_velocities = velocities
+                self.latest_joint_velocity_max = max_velocity
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_skill_feedback(self, message: Any) -> None:
         callback = self.feedback_callback
@@ -726,32 +1261,127 @@ class RosSystemClient:
     def readiness(self) -> dict[str, Any]:
         safety_state = str(getattr(self.latest_safety, "state", "UNKNOWN") or "UNKNOWN")
         monitor_state = str(getattr(self.latest_monitor, "state", "UNKNOWN") or "UNKNOWN")
+        safety_estop = bool(getattr(self.latest_safety, "estop_engaged", False))
+        monitor_estop = bool(getattr(self.latest_monitor, "estop_engaged", False))
+        safety_faults = [str(v) for v in getattr(self.latest_safety, "active_faults", []) or []]
+        monitor_faults = [str(v) for v in getattr(self.latest_monitor, "active_faults", []) or []]
         return {
             "system_ready": bool(self.system_ready),
             "safety_state": safety_state,
             "monitor_state": monitor_state,
+            "safety_estop_engaged": safety_estop,
+            "monitor_estop_engaged": monitor_estop,
+            "safety_active_faults": safety_faults,
+            "monitor_active_faults": monitor_faults,
+            "safety_message": str(getattr(self.latest_safety, "message", "") or ""),
+            "monitor_message": str(getattr(self.latest_monitor, "message", "") or ""),
+            "safety_latched": bool(
+                safety_estop
+                or monitor_estop
+                or safety_state in ("ESTOP", "FAULT")
+                or monitor_state in ("ESTOP", "FAULT")
+            ),
             "joint_states_received": int(self.joint_states_received),
             "ground_truth_available": bool(
                 self.gt_client.available(timeout_s=0.2) if self.gt_client is not None else False
             ),
         }
 
-    def wait_ready(self, timeout_s: float) -> dict[str, Any]:
-        deadline = time.monotonic() + float(timeout_s)
+    def wait_ready(
+        self,
+        timeout_s: float,
+        *,
+        require_ground_truth: bool | None = None,
+        launch_process: Any = None,
+    ) -> dict[str, Any]:
+        if require_ground_truth is None:
+            require_ground_truth = bool(self.create_eval_clients)
+        started = time.monotonic()
+        deadline = started + float(timeout_s)
+        history: list[dict[str, Any]] = []
+        last_signature: tuple[Any, ...] | None = None
+        last_history_wall = 0.0
         last: dict[str, Any] = {}
         while time.monotonic() < deadline:
             last = self.readiness()
+            now = time.monotonic()
+            signature = (
+                last["system_ready"],
+                last["safety_state"],
+                last["monitor_state"],
+                last["safety_estop_engaged"],
+                last["monitor_estop_engaged"],
+                last["joint_states_received"] > 0,
+                last["ground_truth_available"],
+            )
+            if (
+                signature != last_signature
+                or last_history_wall == 0.0
+                or now - last_history_wall >= 1.0
+            ):
+                history.append(
+                    {
+                        "elapsed_s": round(now - started, 3),
+                        "system_ready": last["system_ready"],
+                        "safety_state": last["safety_state"],
+                        "monitor_state": last["monitor_state"],
+                        "safety_estop_engaged": last["safety_estop_engaged"],
+                        "monitor_estop_engaged": last["monitor_estop_engaged"],
+                        "safety_active_faults": list(last["safety_active_faults"]),
+                        "monitor_active_faults": list(last["monitor_active_faults"]),
+                        "joint_states_received": last["joint_states_received"],
+                        "ground_truth_available": last["ground_truth_available"],
+                    }
+                )
+                last_signature = signature
+                last_history_wall = now
+            if launch_process is not None:
+                proc = getattr(launch_process, "system_process", None)
+                if proc is not None and proc.poll() is not None:
+                    self.last_readiness_history = history
+                    raise ReadinessFailure(
+                        "CODE_FAILURE",
+                        f"system launch exited early with code {proc.returncode}",
+                        status=last,
+                        history=history,
+                    )
+            if bool(last.get("safety_latched")):
+                self.last_readiness_history = history
+                raise ReadinessFailure(
+                    "SAFETY_LATCHED",
+                    "independent safety latch during readiness: "
+                    f"safety={last['safety_state']} estop={last['safety_estop_engaged']} "
+                    f"faults={last['safety_active_faults']} message={last['safety_message']!r}; "
+                    f"monitor={last['monitor_state']} estop={last['monitor_estop_engaged']} "
+                    f"faults={last['monitor_active_faults']}",
+                    status=last,
+                    history=history,
+                )
             if (
                 last["system_ready"]
                 and last["safety_state"] == "NOMINAL"
                 and last["monitor_state"] in ("NOMINAL", "WARNING")
+                and not last["safety_estop_engaged"]
+                and not last["monitor_estop_engaged"]
                 and last["joint_states_received"] > 0
-                and last["ground_truth_available"]
+                and (not require_ground_truth or last["ground_truth_available"])
             ):
+                last["readiness_history"] = history
+                self.last_readiness_history = history
                 return last
             time.sleep(0.1)
-        raise TimeoutError(
-            f"unified system did not become ready: {json.dumps(last, sort_keys=True)}"
+        self.last_readiness_history = history
+        category = (
+            "STARTUP_RACE"
+            if any(item.get("system_ready") for item in history)
+            else ("READINESS_TIMEOUT")
+        )
+        raise ReadinessFailure(
+            category,
+            f"unified system did not become ready within {timeout_s:.1f} s: "
+            f"{json.dumps(last, sort_keys=True)}",
+            status=last,
+            history=history,
         )
 
     def snapshot(self, timeout_s: float = 5.0) -> dict[str, Any]:
@@ -767,10 +1397,233 @@ class RosSystemClient:
             "state": str(getattr(safety, "state", "UNKNOWN") or "UNKNOWN"),
             "estop_engaged": bool(getattr(safety, "estop_engaged", False)),
             "active_faults": [str(item) for item in getattr(safety, "active_faults", [])],
+            "message": str(getattr(safety, "message", "") or ""),
             "monitor_state": str(getattr(monitor, "state", "UNKNOWN") or "UNKNOWN"),
             "monitor_estop_engaged": bool(getattr(monitor, "estop_engaged", False)),
             "monitor_active_faults": [str(item) for item in getattr(monitor, "active_faults", [])],
+            "monitor_message": str(getattr(monitor, "message", "") or ""),
+            "joint_states_received": int(self.joint_states_received),
+            "latest_joint_velocity_max_rad_s": round(float(self.latest_joint_velocity_max), 5),
         }
+
+    def get_scene_graph(self, *, timeout_s: float = 5.0) -> dict[str, Any]:
+        from embodied_interfaces.srv import GetSceneGraph
+
+        if not self.get_graph_client.wait_for_service(timeout_sec=min(3.0, timeout_s)):
+            return {"success": False, "message": "scene get_graph service unavailable", "graph": {}}
+        request = GetSceneGraph.Request()
+        request.request_id = f"eval-graph-{uuid.uuid4().hex[:8]}"
+        request.require_planning_usable = False
+        future = self.get_graph_client.call_async(request)
+        deadline = time.monotonic() + float(timeout_s)
+        while not future.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if not future.done():
+            return {"success": False, "message": "scene get_graph service timeout", "graph": {}}
+        response = future.result()
+        graph: dict[str, Any] = {}
+        raw = str(getattr(response, "graph_json", "") or "")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    graph = parsed
+            except json.JSONDecodeError:
+                graph = {}
+        return {
+            "success": bool(response.available) and bool(graph),
+            "message": str(response.message),
+            "available": bool(response.available),
+            "planning_usable": bool(getattr(response, "planning_usable", False)),
+            "freshness_state": str(getattr(response, "freshness_state", "") or ""),
+            "scene_version": int(getattr(response, "scene_version", 0) or 0),
+            "reset_generation": int(getattr(response, "reset_generation", 0) or 0),
+            "graph": graph,
+        }
+
+    def update_scene(
+        self,
+        *,
+        reason: str,
+        mode: str = "",
+        queries: list[str] | None = None,
+        force_refresh: bool = True,
+        timeout_s: float = 420.0,
+    ) -> dict[str, Any]:
+        if not self.update_scene_client.wait_for_server(timeout_sec=5.0):
+            return {
+                "record": {
+                    "success": False,
+                    "completion_status": "FAILED",
+                    "failure_code": "SCENE_ACTION_UNAVAILABLE",
+                    "error_message": "scene/update action unavailable",
+                },
+                "graph": {},
+            }
+        goal = self._UpdateScene.Goal()
+        goal.reason = str(reason)
+        goal.force_refresh = bool(force_refresh)
+        goal.mode = str(mode or "")
+        goal.queries = [str(q) for q in (queries or [])]
+        started = time.monotonic()
+        send_future = self.update_scene_client.send_goal_async(goal)
+        while not send_future.done() and time.monotonic() - started < 10.0:
+            time.sleep(0.02)
+        if not send_future.done():
+            return {
+                "record": {
+                    "success": False,
+                    "completion_status": "FAILED",
+                    "failure_code": "GOAL_NOT_ACCEPTED",
+                    "error_message": "scene update goal acceptance timeout",
+                },
+                "graph": {},
+            }
+        handle = send_future.result()
+        if handle is None or not bool(handle.accepted):
+            return {
+                "record": {
+                    "success": False,
+                    "completion_status": "FAILED",
+                    "failure_code": "GOAL_REJECTED",
+                    "error_message": "scene update goal rejected",
+                },
+                "graph": {},
+            }
+        result_future = handle.get_result_async()
+        while not result_future.done():
+            if time.monotonic() - started > float(timeout_s):
+                try:
+                    handle.cancel_goal_async()
+                except Exception:  # noqa: BLE001
+                    pass
+                return {
+                    "record": {
+                        "success": False,
+                        "completion_status": "TIMEOUT",
+                        "failure_code": "SCENE_UPDATE_TIMEOUT",
+                        "error_message": f"scene update timed out after {timeout_s}s",
+                        "wall_latency_s": round(time.monotonic() - started, 3),
+                    },
+                    "graph": {},
+                }
+            time.sleep(0.02)
+        wrapped = result_future.result()
+        result = wrapped.result
+        wall = round(time.monotonic() - started, 3)
+        graph: dict[str, Any] = {}
+        raw = str(getattr(result, "graph_json", "") or "")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    graph = parsed
+            except json.JSONDecodeError:
+                graph = {}
+        metadata = graph.get("metadata", {}) if isinstance(graph.get("metadata"), dict) else {}
+        return {
+            "record": {
+                "success": bool(result.success),
+                "completion_status": str(result.completion_status),
+                "failure_code": str(result.failure_code),
+                "error_message": str(result.error_message),
+                "wall_latency_s": wall,
+                "scene_version": metadata.get("scene_version"),
+                "reset_generation": metadata.get("reset_generation"),
+                "observation_id": metadata.get("observation_id"),
+                "freshness_state": metadata.get("scene_freshness"),
+                "planning_usable": bool(metadata.get("planning_usable", False)),
+                "processing_status": metadata.get("processing_status"),
+                "source_mode": metadata.get("source_mode"),
+                "warnings": metadata.get("warnings", []),
+                "stage_timings_s": metadata.get("stage_timings_s", {}),
+            },
+            "graph": graph,
+        }
+
+    def get_skill_state(self, timeout_s: float = 5.0) -> dict[str, Any]:
+        from embodied_interfaces.srv import GetSkillState
+
+        if not self.skill_state_client.wait_for_service(timeout_sec=min(3.0, timeout_s)):
+            return {
+                "available": False,
+                "busy": True,
+                "holding_state": {},
+                "message": "skill state service unavailable",
+            }
+        request = GetSkillState.Request()
+        request.request_id = f"eval-state-{uuid.uuid4().hex[:8]}"
+        future = self.skill_state_client.call_async(request)
+        deadline = time.monotonic() + float(timeout_s)
+        while not future.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if not future.done():
+            return {
+                "available": False,
+                "busy": True,
+                "holding_state": {},
+                "message": "skill state service timeout",
+            }
+        response = future.result()
+        holding: dict[str, Any] = {}
+        raw = str(getattr(response, "holding_state_json", "") or "")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    holding = parsed
+            except json.JSONDecodeError:
+                holding = {}
+        return {
+            "available": bool(getattr(response, "available", False)),
+            "busy": bool(getattr(response, "busy", False)),
+            "active_skill": str(getattr(response, "active_skill", "") or ""),
+            "holding_state": holding,
+            "state": str(holding.get("state", "UNKNOWN") or "UNKNOWN").upper(),
+            "scene_version": int(getattr(response, "scene_version", 0) or 0),
+            "reset_generation": int(getattr(response, "reset_generation", 0) or 0),
+            "message": str(getattr(response, "message", "") or ""),
+        }
+
+    def robot_stationary(
+        self,
+        *,
+        window_s: float = 0.2,
+        tolerance_rad: float = 0.01,
+        max_velocity_rad_s: float = 0.05,
+    ) -> dict[str, Any]:
+        with self._joint_lock:
+            first = list(self.latest_joint_positions)
+        if not first:
+            return {"stationary": False, "reason": "no_joint_state", "max_delta_rad": None}
+        time.sleep(float(window_s))
+        with self._joint_lock:
+            second = list(self.latest_joint_positions)
+            velocity = float(self.latest_joint_velocity_max)
+        if not second or len(second) != len(first):
+            return {"stationary": False, "reason": "joint_state_unavailable", "max_delta_rad": None}
+        max_delta = max(abs(a - b) for a, b in zip(first, second, strict=False))
+        stationary = bool(max_delta <= tolerance_rad and velocity <= max_velocity_rad_s)
+        return {
+            "stationary": stationary,
+            "max_delta_rad": round(max_delta, 6),
+            "max_velocity_rad_s": round(velocity, 6),
+            "window_s": float(window_s),
+            "tolerance_rad": float(tolerance_rad),
+            "max_velocity_limit_rad_s": float(max_velocity_rad_s),
+        }
+
+    def executive_idle(self, timeout_s: float = 5.0) -> dict[str, Any]:
+        snapshot = self.call_snapshot("", timeout_s=timeout_s)
+        if not snapshot.get("available"):
+            return {
+                "idle": True,
+                "available": False,
+                "reason": snapshot.get("message", ""),
+            }
+        tree_status = str(snapshot.get("tree_status", "")).upper()
+        idle = tree_status in ("", "IDLE", "SUCCESS", "FAILURE", "INVALID")
+        return {"idle": idle, "available": True, "tree_status": tree_status}
 
     def call_snapshot(self, task_id: str = "", timeout_s: float = 5.0) -> dict[str, Any]:
         from embodied_interfaces.srv import GetBehaviorTreeSnapshot
@@ -998,13 +1851,22 @@ class SystemLaunchProcess:
         )
 
     def start(
-        self, *, eval_mode: bool, injection_metadata_path: Path, attempt_id: str
+        self,
+        *,
+        eval_mode: bool,
+        injection_metadata_path: Path,
+        attempt_id: str,
+        auxiliary_cpus: str | None = None,
+        safety_core_placement: str = "auto",
     ) -> dict[str, Any]:
         scenario = str(self.episode["scenario"])
         seed = int(self.episode["seed"])
         configuration = self.episode.get("configuration", {})
         fault = (self.episode.get("experimental_conditions") or {}).get("fault_injection")
         protocol = fault.get("protocol", {}) if isinstance(fault, dict) else {}
+        resolved_aux_cpus = (
+            _cpu_arg(_resolve_cpu_spec("auto")) if auxiliary_cpus is None else str(auxiliary_cpus)
+        )
         launch_args: dict[str, Any] = {
             "scenario": scenario,
             "seed": seed,
@@ -1026,6 +1888,8 @@ class SystemLaunchProcess:
             "enable_trace": "true",
             "executive_tick_period_s": 0.02,
             "auxiliary_nice": 10,
+            "auxiliary_cpus": resolved_aux_cpus,
+            "safety_core_placement": str(safety_core_placement or "auto"),
             "rviz": "false",
         }
         proxy_commands: list[tuple[str, str]] = []
@@ -1097,7 +1961,7 @@ class SystemLaunchProcess:
         if proxy_commands:
             time.sleep(0.6)
         arg_text = " ".join(
-            f"{key}:={str(value).lower() if isinstance(value, bool) else value}"
+            f"{key}:={shlex_quote(str(value).lower() if isinstance(value, bool) else str(value))}"
             for key, value in launch_args.items()
         )
         command = f"ros2 launch embodied_bringup system.launch.py {arg_text}"
@@ -1241,6 +2105,175 @@ def _clamp_xy(position: list[float], *, margin: float = 0.08) -> list[float]:
     ]
 
 
+def _read_text_tail(path: Path, max_chars: int = 200000) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text[-int(max_chars) :]
+
+
+def _extract_host_stall_evidence(log_text: str) -> dict[str, Any]:
+    import re
+
+    gaps = [float(match) for match in re.findall(r"scheduling gap observed: ([0-9.]+) s", log_text)]
+    slow_phases: list[dict[str, Any]] = []
+    for phase, value in re.findall(r"slow ROS/sim phase ([A-Za-z0-9_]+): ([0-9.]+) s", log_text):
+        slow_phases.append({"phase": phase, "elapsed_s": round(float(value), 3)})
+    max_gap = max(gaps) if gaps else 0.0
+    max_slow = max((item["elapsed_s"] for item in slow_phases), default=0.0)
+    stale_markers = (
+        "joint_state_stale",
+        "clock_stall",
+        "clock_stale",
+        "joint state age",
+        "clock age",
+    )
+    lowered = log_text.lower()
+    stale_marker_present = any(marker in lowered for marker in stale_markers)
+    host_stall_detected = bool(max_gap >= 0.5 or max_slow >= 0.5 or stale_marker_present)
+    return {
+        "host_stall_detected": host_stall_detected,
+        "max_scheduling_gap_s": max_gap,
+        "scheduling_gap_count": len(gaps),
+        "scheduling_gaps_s": gaps[:50],
+        "max_slow_phase_s": max_slow,
+        "slow_phase_events": slow_phases[:100],
+        "stale_marker_present": stale_marker_present,
+    }
+
+
+def _classify_readiness_failure(
+    exc: ReadinessFailure,
+    launch_process: SystemLaunchProcess | None,
+    log_text: str,
+    client: RosSystemClient | None = None,
+    scheduler_summary: dict[str, Any] | None = None,
+) -> tuple[str, list[str], dict[str, Any]]:
+    stall = _extract_host_stall_evidence(log_text)
+    if scheduler_summary:
+        stall["scheduler_monitor"] = scheduler_summary
+        if bool(scheduler_summary.get("global_stall_detected")):
+            stall["host_stall_detected"] = True
+        if float(scheduler_summary.get("max_gap_s", 0.0) or 0.0) > float(
+            stall.get("max_scheduling_gap_s", 0.0) or 0.0
+        ):
+            stall["max_scheduling_gap_s"] = float(scheduler_summary["max_gap_s"])
+    status = exc.status if isinstance(exc.status, dict) else {}
+    safety_active = list(status.get("safety_active_faults") or [])
+    monitor_active = list(status.get("monitor_active_faults") or [])
+    safety_message = str(status.get("safety_message", "") or "")
+    monitor_message = str(status.get("monitor_message", "") or "")
+    if client is not None:
+        if not safety_active:
+            safety_active = list(
+                getattr(getattr(client, "latest_safety", None), "active_faults", []) or []
+            )
+        if not monitor_active:
+            monitor_active = list(
+                getattr(getattr(client, "latest_monitor", None), "active_faults", []) or []
+            )
+        if not safety_message:
+            safety_message = str(
+                getattr(getattr(client, "latest_safety", None), "message", "") or ""
+            )
+        if not monitor_message:
+            monitor_message = str(
+                getattr(getattr(client, "latest_monitor", None), "message", "") or ""
+            )
+    combined_faults = safety_active + monitor_active
+    stale_latch = any(
+        token in " ".join(combined_faults + [safety_message, monitor_message]).lower()
+        for token in ("joint_state_stale", "clock_stall", "clock_stale", "stale")
+    )
+    if exc.category == "SAFETY_LATCHED":
+        if stall["host_stall_detected"] or stale_latch:
+            return "HOST_SCHEDULING_STALL", ["SAFETY_LATCHED"], stall
+        return "SAFETY_LATCHED", [], stall
+    proc = getattr(launch_process, "system_process", None) if launch_process is not None else None
+    if proc is not None and proc.poll() is not None:
+        return "CODE_FAILURE", [], stall
+    if exc.category in ("READINESS_TIMEOUT", "STARTUP_RACE"):
+        if stall["host_stall_detected"]:
+            return "READINESS_TIMEOUT", ["HOST_SCHEDULING_STALL"], stall
+        return exc.category, [], stall
+    return exc.category, [], stall
+
+
+def _classify_generic_failure(
+    exc: Exception,
+    launch_process: SystemLaunchProcess | None,
+    log_text: str,
+    scheduler_summary: dict[str, Any] | None = None,
+) -> tuple[str, list[str], dict[str, Any]]:
+    stall = _extract_host_stall_evidence(log_text)
+    if scheduler_summary:
+        stall["scheduler_monitor"] = scheduler_summary
+        if bool(scheduler_summary.get("global_stall_detected")):
+            stall["host_stall_detected"] = True
+        if float(scheduler_summary.get("max_gap_s", 0.0) or 0.0) > float(
+            stall.get("max_scheduling_gap_s", 0.0) or 0.0
+        ):
+            stall["max_scheduling_gap_s"] = float(scheduler_summary["max_gap_s"])
+    proc = getattr(launch_process, "system_process", None) if launch_process is not None else None
+    if proc is not None and proc.poll() not in (None, 0):
+        return "CODE_FAILURE", [], stall
+    message = str(exc).lower()
+    if "launch exited early" in message or "configuration" in message or "traceback" in message:
+        return "CODE_FAILURE", [], stall
+    if stall["host_stall_detected"]:
+        return "OTHER", ["HOST_SCHEDULING_STALL"], stall
+    return "OTHER", [], stall
+
+
+def _classify_episode_failure(
+    *,
+    result_payload: dict[str, Any],
+    final_safety: dict[str, Any],
+    stall_evidence: dict[str, Any],
+) -> tuple[str, list[str]]:
+    status = str(result_payload.get("status", "") or "").upper()
+    error_code = str(result_payload.get("error_code", "") or "").upper()
+    message = str(result_payload.get("message", "") or "")
+    safety_text = " ".join(
+        [
+            str(final_safety.get("message", "") or ""),
+            str(final_safety.get("monitor_message", "") or ""),
+            " ".join(str(item) for item in final_safety.get("active_faults", []) or []),
+            " ".join(str(item) for item in final_safety.get("monitor_active_faults", []) or []),
+            message,
+        ]
+    ).lower()
+    safety_latched = bool(
+        status == "ESTOPPED"
+        or error_code in ("ESTOPPED", "SAFETY_NOT_NOMINAL")
+        or final_safety.get("estop_engaged")
+        or final_safety.get("monitor_estop_engaged")
+        or "safety" in status.lower()
+    )
+    stale_marker = any(
+        token in safety_text
+        for token in (
+            "stale",
+            "clock_stall",
+            "clock has not advanced",
+            "monitor_estop",
+            "safety monitor",
+        )
+    )
+    if safety_latched:
+        if bool(stall_evidence.get("host_stall_detected")) or stale_marker:
+            return "HOST_SCHEDULING_STALL", ["SAFETY_LATCHED"]
+        return "SAFETY_LATCHED", []
+    if status in ("ERROR", "") and (
+        error_code in ("CLI_NO_RESULT", "CLI_RESULT_UNREADABLE", "CLI_WAIT_TIMEOUT")
+    ):
+        return "CODE_FAILURE", []
+    if bool(stall_evidence.get("host_stall_detected")):
+        return "OTHER", ["HOST_SCHEDULING_STALL"]
+    return "OTHER", []
+
+
 def _new_attempt_run_dir(run_root: Path, episode_id: str, attempt: int) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     unique = uuid.uuid4().hex[:8]
@@ -1259,6 +2292,12 @@ def execute_episode(
     ros_domain_id: int = 86,
     startup_timeout_s: float = 180.0,
     qualification_mode: bool = False,
+    auxiliary_cpus: str = "auto",
+    ollama_cpus: str = "auto",
+    ollama_nice: int = 10,
+    allow_startup_operator_reset: bool = False,
+    preflight_canary_s: float = 5.0,
+    safety_core_placement: str = "auto",
 ) -> dict[str, Any]:
     started = time.monotonic()
     episode_id = str(episode["episode_id"])
@@ -1267,6 +2306,18 @@ def execute_episode(
     injection_metadata_path = run_dir / "injection_metadata.jsonl"
     configuration = (
         episode.get("configuration", {}) if isinstance(episode.get("configuration"), dict) else {}
+    )
+    if "eval_mode" in configuration:
+        eval_mode = bool(configuration.get("eval_mode"))
+    elif "eval_mode_for_independent_evaluation" in configuration:
+        eval_mode = bool(configuration.get("eval_mode_for_independent_evaluation"))
+    else:
+        eval_mode = True
+    evidence_mode = str(
+        configuration.get(
+            "independent_evaluation_mode",
+            "evaluator_ground_truth" if eval_mode else "public_scene_graph_fresh_observation",
+        )
     )
     record: dict[str, Any] = {
         "validation_kind": "system_benchmark_episode_v1",
@@ -1294,8 +2345,9 @@ def execute_episode(
         "task_success": False,
         "independent_task_success": False,
         "expected_outcome_satisfied": None,
-        "evaluation_ground_truth_enabled": True,
-        "eval_mode": True,
+        "evaluation_ground_truth_enabled": eval_mode,
+        "eval_mode": eval_mode,
+        "evidence_mode": evidence_mode,
         "autonomous_packages_eval_mode": False,
         "planner_mode": "real_local_ollama_qwen2.5_1.5b_instruct",
         "resource_profile": str(configuration.get("resource_profile", "cpu_only")),
@@ -1304,7 +2356,8 @@ def execute_episode(
             "camera_rate_hz": 0.25,
             "camera_resolution": [640, 480],
             "rtf": 1.0,
-            "eval_mode_true_for_evaluator_only_ground_truth": True,
+            "eval_mode": eval_mode,
+            "evidence_mode": evidence_mode,
             "planner_timeout_s": 300.0,
             "planner_keep_alive": "10m",
             "perception_timeout_s": 420.0,
@@ -1315,23 +2368,87 @@ def execute_episode(
             "cpu_only": True,
             "model_unload_after_episode": True,
             "operator_resets_performed_by_runner": False,
+            "operator_startup_reset_policy": (
+                "qualification_only_bounded_startup_host_pause_before_instruction"
+                if qualification_mode and allow_startup_operator_reset
+                else "disabled"
+            ),
         },
         "operator_resets": [],
+        "startup_safety_latches": [],
+        "failure_category": None,
+        "secondary_failure_categories": [],
         "fault_injection": [],
         "failures": [],
+        "instruction_submitted": False,
     }
     launch_process: SystemLaunchProcess | None = None
     client: RosSystemClient | None = None
     trace_sampler: _GroundTruthTraceSampler | None = None
     resource_sampler: _ResourceSampler | None = None
+    scheduler_monitor: _HostSchedulerMonitor | None = None
+    scheduler_summary: dict[str, Any] | None = None
     cli_process: subprocess.Popen[str] | None = None
+
+    def _scheduler_stop() -> dict[str, Any] | None:
+        nonlocal scheduler_summary, scheduler_monitor
+        if scheduler_summary is None and scheduler_monitor is not None:
+            scheduler_summary = scheduler_monitor.stop()
+        return scheduler_summary
+
     try:
-        memory = _memory_available_mib()
+        host = _host_preflight(canary_s=float(preflight_canary_s))
+        record["preflight"]["host"] = host
+        memory = host.get("mem_available_mib")
         record["preflight"]["memory_available_mib"] = memory
-        if memory is not None and memory < 1800.0:
-            raise RuntimeError(f"insufficient available memory for live episode ({memory:.0f} MiB)")
-        record["preflight"]["thermal"] = _thermal_status()
+        record["preflight"]["blocking_reasons"] = list(host.get("blocking_reasons", []))
+        record["preflight"]["warnings"] = list(host.get("warnings", []))
+        record["preflight"]["thermal"] = host.get("thermal", _thermal_status())
+        if not host.get("ok", True):
+            category = (
+                "HOST_SCHEDULING_STALL"
+                if any(
+                    "scheduling_stall" in reason or "runqueue" in reason or "load" in reason
+                    for reason in host.get("blocking_reasons", [])
+                )
+                else "OTHER"
+            )
+            raise PreflightFailure(
+                category,
+                "host preflight blocked before launch: "
+                + "; ".join(host.get("blocking_reasons", [])),
+                preflight=host,
+            )
+        aux_list = _resolve_cpu_spec(auxiliary_cpus)
+        safety_text = str(safety_core_placement).strip().lower()
+        available_cpus_now = _available_cpus()
+        safety_cpu_selected: int | None = None
+        if safety_text == "auto":
+            safety_cpu_selected = available_cpus_now[0]
+        elif safety_text not in ("disabled", "off", "false", "none", ""):
+            try:
+                safety_cpu_selected = int(safety_text)
+            except ValueError:
+                safety_cpu_selected = None
+        if safety_cpu_selected is not None and aux_list:
+            aux_list = [cpu for cpu in aux_list if cpu != safety_cpu_selected]
+        aux_arg = _cpu_arg(aux_list) if aux_list else "off"
+        ollama_list = _resolve_cpu_spec(ollama_cpus)
+        record["preflight"]["runtime_tuning"] = {
+            "auxiliary_cpus": aux_arg,
+            "safety_core_placement": str(safety_core_placement),
+            "ollama_cpus": _cpu_arg(ollama_list) if ollama_list else "off",
+            "ollama_nice": int(ollama_nice),
+            "planner_num_thread_source": "committed config/planning.yaml",
+        }
+        record["harness_overrides"]["auxiliary_cpus"] = aux_arg
+        record["harness_overrides"]["safety_core_placement"] = str(safety_core_placement)
+        record["harness_overrides"]["ollama_cpus"] = _cpu_arg(ollama_list) if ollama_list else "off"
+        record["harness_overrides"]["ollama_nice"] = int(ollama_nice)
         uses_real_planner = not bool(configuration.get("non_executing_symbolic_boundary"))
+        if uses_real_planner and (ollama_list or int(ollama_nice) > 0):
+            placement = _apply_ollama_placement(ollama_list, int(ollama_nice))
+            record["preflight"]["ollama_placement"] = placement
         if uses_real_planner:
             ollama = _ollama_status()
             record["preflight"]["ollama"] = ollama
@@ -1343,25 +2460,120 @@ def execute_episode(
             record["preflight"]["ollama_warmup"] = warm
             if not warm.get("ok"):
                 raise RuntimeError(f"selected local Ollama model warmup failed: {warm}")
+            record["preflight"]["ollama_loaded_models_after_warmup"] = _ollama_loaded_models()
         if configuration.get("execute_robot_motion") is False:
             raise RuntimeError(
                 "non-executing ablation/symbolic episode encountered in live runner; "
                 "execute via dedicated symbolic/evaluator boundary tooling"
             )
+        safety_core_placement = str(safety_core_placement)
+        if safety_core_placement not in ("auto", "disabled", "off", "false", "none"):
+            try:
+                explicit = int(safety_core_placement)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"invalid safety_core_placement {safety_core_placement!r}"
+                ) from exc
+            if explicit not in _available_cpus():
+                raise RuntimeError(
+                    f"safety_core_placement CPU {explicit} not in allowed CPUs {_available_cpus()}"
+                )
+        scheduler_monitor = _HostSchedulerMonitor()
+        scheduler_monitor.start()
         launch_process = SystemLaunchProcess(
             episode=episode,
             run_dir=run_dir,
             ros_domain_id=int(ros_domain_id),
         )
-        client = RosSystemClient(label=attempt_uid, ros_domain_id=int(ros_domain_id))
+        client = RosSystemClient(
+            label=attempt_uid,
+            ros_domain_id=int(ros_domain_id),
+            create_eval_clients=eval_mode,
+        )
         launch_info = launch_process.start(
-            eval_mode=True,
+            eval_mode=eval_mode,
             injection_metadata_path=injection_metadata_path,
             attempt_id=attempt_uid,
+            auxiliary_cpus=aux_arg,
+            safety_core_placement=safety_core_placement,
         )
         record["launch"] = launch_info
-        client.wait_ready(float(startup_timeout_s))
-        record["readiness"] = client.readiness()
+        startup_reset_helper: Any = None
+        if qualification_mode and allow_startup_operator_reset:
+            from qualification_startup_reset import QualificationStartupReset
+
+            startup_reset_helper = QualificationStartupReset(client.node)
+        readiness_started = time.monotonic()
+        max_startup_cycles = 2 if qualification_mode and allow_startup_operator_reset else 1
+        readiness: dict[str, Any] | None = None
+        last_readiness_exc: ReadinessFailure | None = None
+        for startup_cycle in range(max_startup_cycles):
+            remaining = max(1.0, float(startup_timeout_s) - (time.monotonic() - readiness_started))
+            try:
+                readiness = client.wait_ready(
+                    remaining,
+                    require_ground_truth=eval_mode,
+                    launch_process=launch_process,
+                )
+                break
+            except ReadinessFailure as exc:
+                last_readiness_exc = exc
+                log_text = _read_text_tail(launch_process.system_log)
+                category, secondary, stall = _classify_readiness_failure(
+                    exc, launch_process, log_text, client, _scheduler_stop()
+                )
+                latch_details = {
+                    "category": exc.category,
+                    "message": str(exc),
+                    "status": exc.status,
+                    "readiness_history": exc.history,
+                    "host_stall_evidence": stall,
+                }
+                record["readiness_failure"] = latch_details
+                if (
+                    startup_cycle == 0
+                    and qualification_mode
+                    and allow_startup_operator_reset
+                    and startup_reset_helper is not None
+                    and exc.category == "SAFETY_LATCHED"
+                    and category == "HOST_SCHEDULING_STALL"
+                    and not record["instruction_submitted"]
+                ):
+                    reset_record = startup_reset_helper.attempt(
+                        client,
+                        reason=(
+                            "operator startup recovery after external host-pause monitor latch "
+                            "before instruction submission (qualification only)"
+                        ),
+                    )
+                    record["startup_safety_latches"].append(latch_details)
+                    record["operator_resets"].append(reset_record)
+                    if bool(reset_record.get("safe_to_reset")) and bool(
+                        reset_record.get("success")
+                    ):
+                        record["operator_reset_note"] = (
+                            "Explicit operator safety reset used only during startup readiness "
+                            "before any instruction submission after a verified external host-pause "
+                            "monitor latch; robot stationary, skill idle/empty and executive idle "
+                            "were confirmed first. The executive/CLI/readiness probe never resets "
+                            "e-stops; no reset is permitted during active instruction/motion."
+                        )
+                        last_readiness_exc = None
+                        # Restart host-gap monitoring for the remainder of the attempt.
+                        scheduler_monitor = _HostSchedulerMonitor()
+                        scheduler_monitor.start()
+                        scheduler_summary = None
+                        continue
+                record["failure_category"] = category
+                record["secondary_failure_categories"] = secondary
+                record["host_stall_evidence"] = stall
+                raise
+        if readiness is None:
+            # Should only be reachable if the bounded startup reset loop did not complete.
+            exc = last_readiness_exc or ReadinessFailure("READINESS_TIMEOUT", "readiness failed")
+            raise exc
+        record["readiness"] = readiness
+        record["readiness_history"] = readiness.get("readiness_history", [])
         record["runtime_boundary"] = client.runtime_boundary()
         boundary = record["runtime_boundary"]
         if boundary.get("privileged_topics_present"):
@@ -1373,21 +2585,36 @@ def execute_episode(
                 "autonomous privileged clients present: "
                 f"{boundary['autonomous_privileged_clients']}"
             )
-        if "/sim_eval/get_ground_truth" not in boundary.get("privileged_services_present", []):
-            raise RuntimeError("evaluation ground-truth service missing in eval_mode=true run")
-        initial_snapshot = client.snapshot(timeout_s=6.0)
-        if not initial_snapshot.get("success"):
+        if eval_mode:
+            if "/sim_eval/get_ground_truth" not in boundary.get("privileged_services_present", []):
+                raise RuntimeError("evaluation ground-truth service missing in eval_mode=true run")
+        elif boundary.get("privileged_services_present") or boundary.get(
+            "privileged_topics_present"
+        ):
             raise RuntimeError(
-                f"initial ground-truth snapshot unavailable: {initial_snapshot.get('message', '')}"
+                "privileged evaluation interfaces present in eval_mode=false run: "
+                f"{boundary.get('privileged_services_present')}"
             )
-        record["initial_snapshot"] = initial_snapshot
-        # Inject pre-instruction setup faults (evaluation-only).
+        initial_snapshot: dict[str, Any] | None = None
+        if eval_mode:
+            initial_snapshot = client.snapshot(timeout_s=6.0)
+            if not initial_snapshot.get("success"):
+                raise RuntimeError(
+                    f"initial ground-truth snapshot unavailable: "
+                    f"{initial_snapshot.get('message', '')}"
+                )
+            record["initial_snapshot"] = initial_snapshot
+        # Inject pre-instruction setup faults (evaluation-only; requires eval_mode).
         fault = (episode.get("experimental_conditions") or {}).get("fault_injection")
         protocol = fault.get("protocol", {}) if isinstance(fault, dict) else {}
         if isinstance(protocol, dict) and protocol.get("setup") in (
             "occlude_target",
             "unreachable_target",
         ):
+            if not eval_mode or initial_snapshot is None:
+                raise RuntimeError(
+                    "evaluation setup fault requires eval_mode=true evaluator ground truth"
+                )
             setup_kind = str(protocol["setup"])
             target = _find_gt_object(initial_snapshot, category="cube", color="red")
             container = _find_gt_object(initial_snapshot, category="container", color="blue")
@@ -1437,7 +2664,7 @@ def execute_episode(
         spare_object: dict[str, Any] | None = None
         if isinstance(protocol, dict) and protocol.get("monitor"):
             monitor_kind = str(protocol["monitor"])
-        if monitor_kind == "unexpected_collision":
+        if monitor_kind == "unexpected_collision" and initial_snapshot is not None:
             for item in initial_snapshot.get("objects", []) or []:
                 if str(item.get("category", "")).lower() == "cylinder":
                     spare_object = item
@@ -1527,8 +2754,25 @@ def execute_episode(
 
         if monitor_kind:
             client.feedback_callback = _on_feedback
-        trace_sampler = _GroundTruthTraceSampler(client, period_s=0.25)
-        trace_sampler.start()
+        if eval_mode:
+            trace_sampler = _GroundTruthTraceSampler(client, period_s=0.25)
+            trace_sampler.start()
+        else:
+            pre_graph = client.get_scene_graph(timeout_s=5.0)
+            pre_graph_data = pre_graph.get("graph") if isinstance(pre_graph, dict) else {}
+            pre_meta = (
+                pre_graph_data.get("metadata", {}) if isinstance(pre_graph_data, dict) else {}
+            )
+            record["pre_instruction_public_scene_graph"] = {
+                "success": bool(pre_graph.get("success")),
+                "available": bool(pre_graph.get("available")),
+                "message": str(pre_graph.get("message", "")),
+                "planning_usable": bool(pre_graph.get("planning_usable")),
+                "freshness_state": str(pre_graph.get("freshness_state", "")),
+                "scene_version": int(pre_graph.get("scene_version", 0) or 0),
+                "reset_generation": int(pre_graph.get("reset_generation", 0) or 0),
+                "observation_id": str(pre_meta.get("observation_id", "") or ""),
+            }
         if launch_process.system_process is not None:
             resource_sampler = _ResourceSampler(launch_process.pids(), period_s=1.0)
             resource_sampler.start()
@@ -1554,6 +2798,7 @@ def execute_episode(
             str(cli_result_path),
         ]
         cli_started = time.monotonic()
+        record["instruction_submitted"] = True
         with (
             cli_stdout_path.open("w", encoding="utf-8") as stdout_handle,
             cli_stderr_path.open("w", encoding="utf-8") as stderr_handle,
@@ -1627,26 +2872,149 @@ def execute_episode(
             str(result_payload.get("task_id", "") or ""), timeout_s=5.0
         )
         record["behavior_tree_snapshot"] = snapshot_payload
-        if trace_sampler is not None:
-            trace_sampler.stop()
-            trace_samples = list(trace_sampler.samples)
+        final_snapshot: dict[str, Any] | None = None
+        settled_snapshot: dict[str, Any] | None = None
+        trace_samples: list[dict[str, Any]] = []
+        public_scene_fetch: dict[str, Any] | None = None
+        public_scene_graph: dict[str, Any] | None = None
+        if eval_mode:
+            if trace_sampler is not None:
+                trace_sampler.stop()
+                trace_samples = list(trace_sampler.samples)
+            record["evaluator_trace_samples"] = len(trace_samples)
+            time.sleep(0.8)
+            final_snapshot = client.snapshot(timeout_s=6.0)
+            if not final_snapshot.get("success"):
+                raise RuntimeError(
+                    f"final ground-truth snapshot unavailable: {final_snapshot.get('message', '')}"
+                )
+            time.sleep(0.5)
+            settled_snapshot = client.snapshot(timeout_s=6.0)
+            if not settled_snapshot.get("success"):
+                raise RuntimeError(
+                    f"settled ground-truth snapshot unavailable: "
+                    f"{settled_snapshot.get('message', '')}"
+                )
+            record["final_snapshot"] = final_snapshot
+            record["settled_snapshot"] = settled_snapshot
         else:
-            trace_samples = []
-        record["evaluator_trace_samples"] = len(trace_samples)
-        time.sleep(0.8)
-        final_snapshot = client.snapshot(timeout_s=6.0)
-        if not final_snapshot.get("success"):
-            raise RuntimeError(
-                f"final ground-truth snapshot unavailable: {final_snapshot.get('message', '')}"
+            if trace_sampler is not None:
+                trace_sampler.stop()
+            pre_graph = record.get("pre_instruction_public_scene_graph") or {}
+            graph_fetch = client.get_scene_graph(timeout_s=8.0)
+            graph_after = (
+                dict(graph_fetch.get("graph", {}))
+                if isinstance(graph_fetch.get("graph"), dict)
+                else {}
             )
-        time.sleep(0.5)
-        settled_snapshot = client.snapshot(timeout_s=6.0)
-        if not settled_snapshot.get("success"):
-            raise RuntimeError(
-                f"settled ground-truth snapshot unavailable: {settled_snapshot.get('message', '')}"
+            after_metadata = (
+                graph_after.get("metadata", {}) if isinstance(graph_after, dict) else {}
             )
-        record["final_snapshot"] = final_snapshot
-        record["settled_snapshot"] = settled_snapshot
+            after_observation = str(after_metadata.get("observation_id", "") or "")
+            pre_observation = str(
+                (pre_graph.get("observation_id") if isinstance(pre_graph, dict) else "") or ""
+            )
+            after_version = int(after_metadata.get("scene_version", 0) or 0)
+            post_change_verified = bool(
+                graph_fetch.get("success")
+                and graph_after
+                and after_metadata
+                and (
+                    not bool(pre_graph.get("available"))
+                    or pre_observation != after_observation
+                    or int(pre_graph.get("scene_version", 0) or 0) != after_version
+                )
+            )
+            graph_fresh_usable = bool(
+                graph_fetch.get("success")
+                and graph_after
+                and after_metadata
+                and post_change_verified
+                and str(after_metadata.get("processing_status", "")) == "OK"
+                and bool(after_metadata.get("planning_usable", False))
+                and str(after_metadata.get("scene_freshness", "")) in ("CURRENT", "STABLE_AGED")
+                and str(after_metadata.get("source_mode", "")) == "live_ros"
+                and after_observation
+            )
+            update_record: dict[str, Any] = {}
+            update_graph: dict[str, Any] = {}
+            evaluator_requested_update = False
+            if graph_fresh_usable:
+                public_scene_graph = graph_after
+                fetch_success = True
+                fetch_message = (
+                    "latest post-instruction public scene graph is fresh and planning usable "
+                    f"(scene_version={after_version}, freshness={after_metadata.get('scene_freshness')})"
+                )
+                mechanism = "public_latest_post_instruction_scene_graph"
+            else:
+                evaluator_requested_update = True
+                update_result = client.update_scene(
+                    reason="independent_eval_final_public_observation",
+                    mode="",
+                    timeout_s=min(420.0, max(10.0, deadline_s * 0.4)),
+                    force_refresh=True,
+                )
+                update_record = update_result.get("record", {}) or {}
+                update_graph = (
+                    update_result.get("graph", {})
+                    if isinstance(update_result.get("graph"), dict)
+                    else {}
+                )
+                if update_record.get("success") and update_graph:
+                    public_scene_graph = update_graph
+                    fetch_success = True
+                    mechanism = "public_fresh_scene_update_after_instruction"
+                    fetch_message = (
+                        "fresh public scene update completed "
+                        f"({update_record.get('completion_status')})"
+                    )
+                    updated_meta = update_graph.get("metadata", {}) or {}
+                    post_change_verified = bool(
+                        updated_meta.get("planning_usable", False)
+                        and str(updated_meta.get("scene_freshness", ""))
+                        in ("CURRENT", "STABLE_AGED")
+                    )
+                else:
+                    public_scene_graph = {}
+                    fetch_success = False
+                    mechanism = "public_fresh_scene_update_after_instruction"
+                    fetch_message = (
+                        update_record.get("error_message")
+                        or update_record.get("failure_code")
+                        or update_record.get("completion_status")
+                        or "fresh public scene update failed"
+                    )
+            public_scene_fetch = {
+                "success": bool(fetch_success),
+                "message": str(fetch_message),
+                "mechanism": mechanism,
+                "post_instruction_change_verified": bool(post_change_verified),
+                "evaluator_requested_fresh_update": bool(evaluator_requested_update),
+                "fresh_update": update_record,
+                "initial_graph_service": {
+                    "success": bool(graph_fetch.get("success")),
+                    "message": str(graph_fetch.get("message", "")),
+                    "available": bool(graph_fetch.get("available")),
+                    "planning_usable": bool(graph_fetch.get("planning_usable")),
+                    "freshness_state": str(graph_fetch.get("freshness_state", "")),
+                    "scene_version": int(graph_fetch.get("scene_version", 0) or 0),
+                    "reset_generation": int(graph_fetch.get("reset_generation", 0) or 0),
+                    "metadata": {
+                        "scene_freshness": str(after_metadata.get("scene_freshness", "")),
+                        "planning_usable": bool(after_metadata.get("planning_usable", False)),
+                        "processing_status": str(after_metadata.get("processing_status", "")),
+                        "observation_id": after_observation,
+                    },
+                },
+                "privileged_ground_truth_used": False,
+            }
+            record["independent_public_scene_fetch"] = public_scene_fetch
+            record["independent_public_scene_graph_metadata"] = (
+                public_scene_graph.get("metadata", {})
+                if isinstance(public_scene_graph, dict)
+                else {}
+            )
         final_safety = client.safety_summary()
         record["final_safety"] = final_safety
         record["runtime_boundary_after"] = client.runtime_boundary()
@@ -1655,6 +3023,11 @@ def execute_episode(
             "autonomous_privileged_clients"
         ):
             record["failures"].append(f"runtime boundary violation after episode: {boundary_after}")
+        if not eval_mode and boundary_after.get("privileged_services_present"):
+            record["failures"].append(
+                "privileged services present after eval_mode=false episode: "
+                f"{boundary_after.get('privileged_services_present')}"
+            )
         if resource_sampler is not None:
             record["resources"] = resource_sampler.stop()
         fault_records = _load_injection_records(injection_metadata_path)
@@ -1666,7 +3039,7 @@ def execute_episode(
             initial_snapshot=initial_snapshot,
             final_snapshot=final_snapshot,
             settled_snapshot=settled_snapshot,
-            sample_trace=trace_samples,
+            sample_trace=trace_samples if eval_mode else None,
             skill_results=None,
             safety=final_safety,
             trace_events=record["trace_events"],
@@ -1674,8 +3047,13 @@ def execute_episode(
             fault_injection_metadata=injection_metadata,
             wall_seconds=cli_wall,
             trace_path_exists=trace_exists,
+            evidence_mode=evidence_mode,
+            public_final_scene_graph=public_scene_graph if not eval_mode else None,
+            public_scene_fetch_record=public_scene_fetch if not eval_mode else None,
         )
         record["evaluation"] = evaluation
+        _write_json(run_dir / "independent_evaluation.json", evaluation)
+        record["independent_evaluation_path"] = str(run_dir / "independent_evaluation.json")
         record["independent_evaluation_success"] = bool(evaluation.get("task_success"))
         record["independent_task_success"] = bool(evaluation.get("task_success"))
         record["expected_outcome_satisfied"] = evaluation.get("expected_outcome_satisfied")
@@ -1686,13 +3064,80 @@ def execute_episode(
             record["status"] = "failed"
         record["failures"] = list(record.get("failures", [])) + list(evaluation.get("failures", []))
         record["logs"] = launch_process.live_logs()
+        stalled_summary = _scheduler_stop()
+        if stalled_summary is not None:
+            record["scheduler_monitor"] = stalled_summary
+        stall_evidence = _extract_host_stall_evidence(_read_text_tail(launch_process.system_log))
+        if stalled_summary is not None:
+            stall_evidence["scheduler_monitor"] = stalled_summary
+            if bool(stalled_summary.get("global_stall_detected")):
+                stall_evidence["host_stall_detected"] = True
+            if float(stalled_summary.get("max_gap_s", 0.0) or 0.0) > float(
+                stall_evidence.get("max_scheduling_gap_s", 0.0) or 0.0
+            ):
+                stall_evidence["max_scheduling_gap_s"] = float(stalled_summary["max_gap_s"])
+        record["host_stall_evidence"] = stall_evidence
+        if record.get("status") in ("failed", "safety_stopped", "timeout", "cancelled", "error"):
+            category, secondary = _classify_episode_failure(
+                result_payload=result_payload,
+                final_safety=final_safety,
+                stall_evidence=stall_evidence,
+            )
+            record["failure_category"] = category
+            record["secondary_failure_categories"] = secondary
+        else:
+            record["failure_category"] = None
+            record["secondary_failure_categories"] = []
+    except ReadinessFailure as exc:
+        log_text = _read_text_tail(launch_process.system_log) if launch_process else ""
+        stalled_summary = _scheduler_stop()
+        if stalled_summary is not None:
+            record["scheduler_monitor"] = stalled_summary
+        category, secondary, stall = _classify_readiness_failure(
+            exc, launch_process, log_text, client, stalled_summary
+        )
+        record["readiness_failure"] = {
+            "category": exc.category,
+            "message": str(exc),
+            "status": exc.status,
+            "readiness_history": exc.history,
+            "host_stall_evidence": stall,
+        }
+        record["readiness_history"] = exc.history
+        record["failure_category"] = category
+        record["secondary_failure_categories"] = secondary
+        record["host_stall_evidence"] = stall
+        record["status"] = "error"
+        record["episode_outcome"] = "error"
+        record["error"] = f"{type(exc).__name__}: {exc}"
+        record["traceback"] = traceback.format_exc()[-4000:]
+        record["failures"].append(record["error"])
     except Exception as exc:  # noqa: BLE001
+        log_text = _read_text_tail(launch_process.system_log) if launch_process else ""
+        stalled_summary = _scheduler_stop()
+        if stalled_summary is not None:
+            record["scheduler_monitor"] = stalled_summary
+        category, secondary, stall = _classify_generic_failure(
+            exc, launch_process, log_text, stalled_summary
+        )
+        if isinstance(exc, PreflightFailure):
+            category = exc.category
+            record["preflight"]["host"] = exc.preflight
+        record["failure_category"] = category
+        record["secondary_failure_categories"] = secondary
+        record["host_stall_evidence"] = stall
         record["status"] = "error"
         record["episode_outcome"] = "error"
         record["error"] = f"{type(exc).__name__}: {exc}"
         record["traceback"] = traceback.format_exc()[-4000:]
         record["failures"].append(record["error"])
     finally:
+        try:
+            stalled_summary = _scheduler_stop()
+            if stalled_summary is not None and "scheduler_monitor" not in record:
+                record["scheduler_monitor"] = stalled_summary
+        except Exception:  # noqa: BLE001
+            pass
         if trace_sampler is not None:
             try:
                 trace_sampler.stop()
@@ -1830,6 +3275,11 @@ def build_parser() -> argparse.ArgumentParser:
     summary_parser = sub.add_parser("summary", parents=[common], help="Aggregate run summary")
     summary_parser.add_argument("--write", action="store_true")
 
+    preflight_parser = sub.add_parser(
+        "preflight", help="Inspect host readiness/overload before launching the unified stack"
+    )
+    preflight_parser.add_argument("--canary-s", type=float, default=10.0)
+
     run_parser = sub.add_parser("run", parents=[common], help="Run a bounded batch")
     run_parser.add_argument("--profile", default="")
     run_parser.add_argument("--suite", default="")
@@ -1857,6 +3307,19 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--ros-domain-id", type=int, default=86)
     run_parser.add_argument("--startup-timeout-s", type=float, default=180.0)
     run_parser.add_argument("--qualification-mode", action="store_true")
+    run_parser.add_argument("--auxiliary-cpus", default="auto")
+    run_parser.add_argument("--safety-core-placement", default="auto")
+    run_parser.add_argument("--ollama-cpus", default="auto")
+    run_parser.add_argument("--ollama-nice", type=int, default=10)
+    run_parser.add_argument("--preflight-canary-s", type=float, default=10.0)
+    run_parser.add_argument(
+        "--allow-startup-operator-reset",
+        action="store_true",
+        help=(
+            "Qualification-only: permit at most one explicit operator safety reset during "
+            "startup readiness after a verified host-pause latch before any instruction"
+        ),
+    )
     return parser
 
 
@@ -1921,9 +3384,25 @@ def main(argv: list[str] | None = None) -> int:
         except (ManifestError, ValueError, FileNotFoundError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+    if args.command == "preflight":
+        try:
+            preflight = _host_preflight(canary_s=float(args.canary_s))
+            _print_json(preflight)
+            return 0 if preflight.get("ok") else 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
     if args.command == "run":
         try:
             manifest = _load_manifest_for_cli(args, verify_live=not bool(args.skip_live_hash_check))
+            if bool(args.allow_startup_operator_reset) and (
+                not bool(args.qualification_mode)
+                or str(manifest.get("suite")) != "system_integration_qualification_v1"
+            ):
+                raise ValueError(
+                    "--allow-startup-operator-reset is restricted to qualification mode with "
+                    "the system_integration_qualification_v1 manifest"
+                )
             run_root = _resolve_run_root(manifest, args.run_root or None)
             families = _parse_csv_values(args.family)
             episode_ids = _parse_csv_values(args.episode_id)
@@ -1974,6 +3453,12 @@ def main(argv: list[str] | None = None) -> int:
                 ros_domain_id=int(args.ros_domain_id),
                 startup_timeout_s=float(args.startup_timeout_s),
                 qualification_mode=bool(args.qualification_mode),
+                auxiliary_cpus=str(args.auxiliary_cpus),
+                safety_core_placement=str(args.safety_core_placement),
+                ollama_cpus=str(args.ollama_cpus),
+                ollama_nice=int(args.ollama_nice),
+                allow_startup_operator_reset=bool(args.allow_startup_operator_reset),
+                preflight_canary_s=float(args.preflight_canary_s),
             )
             results.append(
                 {

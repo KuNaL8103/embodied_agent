@@ -35,11 +35,9 @@ def configure_safety_core_affinity() -> dict[str, Any]:
         "render_cpus": [],
         "reason": "",
     }
-    if os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    ):
+    disabled = os.environ.get("EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT", "").strip().lower()
+    requested = os.environ.get("EMBODIED_SAFETY_CPU", "").strip().lower()
+    if disabled in ("1", "true", "yes") or requested in ("disabled", "off", "false", "none"):
         report["reason"] = "disabled by EMBODIED_DISABLE_SAFETY_CORE_PLACEMENT"
         return report
     try:
@@ -54,7 +52,16 @@ def configure_safety_core_affinity() -> dict[str, Any]:
         )
         return report
     safety_cpu = cpus[0]
-    render_cpus = tuple(cpus[1:])
+    if requested not in ("", "auto"):
+        try:
+            candidate = int(requested)
+        except ValueError:
+            candidate = -1
+        if candidate not in cpus:
+            report["reason"] = f"EMBODIED_SAFETY_CPU={requested!r} is not an allowed CPU"
+            return report
+        safety_cpu = candidate
+    render_cpus = tuple(cpu for cpu in cpus if cpu != safety_cpu)
     try:
         os.sched_setaffinity(0, {safety_cpu})
     except Exception as exc:  # noqa: BLE001

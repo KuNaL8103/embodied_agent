@@ -12,15 +12,23 @@ All notable changes to `embodied_agent` are documented in this file.
   `executive_node`, readiness probe and optional RViz. Safe CPU-only defaults:
   `eval_mode=false`, camera 0.25 Hz 640×480, `resource_profile=cpu_only`,
   planner `qwen2.5:1.5b-instruct`, bounded planner/perception/scene timeouts,
-  `planner_keep_alive=0`, auxiliary `nice 10`, configurable
+  `planner_keep_alive=0s` (duration-string default fixing integer parameter
+  type failure in `task_planner_node`), auxiliary `nice 10`, configurable
   `held_grasp_visual_verification` (config default false) and trace control.
-  Installed `share/embodied_bringup/config` now includes the complete config
-  tree (`profiles/` and `scenarios/`), avoiding accidental source-tree
-  dependence; existing subsystem launch files remain compatible.
+  On hosts with ≥8 logical CPUs, simulator physics/state and the independent
+  monitor share a reserved safety CPU (`safety_core_placement=auto` or explicit
+  CPU/disabled) while auxiliary nodes are pinned away from it
+  (`auxiliary_cpus=auto`; smaller hosts safely fall back without pinning).
+  Installed `share/embodied_bringup/config` includes the complete config tree
+  (`profiles/` and `scenarios/`), avoiding source-tree dependence; existing
+  subsystem launch files remain compatible.
 - **Readiness probe (`system_readiness_probe`):** checks required action
   servers, services, best-effort `/joint_states`, latched safety/monitor status
   and a settle interval, then publishes latched `/system/ready` and structured
-  `/system/readiness_status`; prevents clients submitting before startup.
+  `/system/readiness_status`. Diagnostics now report missing interfaces,
+  blocking reasons, safety/monitor faults/messages, latch flags and
+  failure-category hints, logging immediate safety-latch warnings and periodic
+  progress while waiting.
 - **Instruction CLI (`scripts/instruction_cli.py`):** public-interface client
   with readiness wait, structured human/JSON output, saved result including
   trace ID/path, bounded timeout (default/max 1500 s), SIGINT cancellation and
@@ -30,73 +38,110 @@ All notable changes to `embodied_agent` are documented in this file.
   strict schema/hash/version validation and `scripts/validation/benchmark_manifests.py`
   builder/freezer/verifier with archive-on-refreeze/history. Eight versioned
   manifests under `benchmarks/manifests/`: consolidated 80-episode physical
-  manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched
-  and referenced; composition/seeds unchanged), full-system instruction Smoke
-  (12 development), Standard (50 held-out) and Extended (100 held-out across 11
-  families), deferred nominal 20, deferred repeated fault 33 (11 scenarios × 3)
-  and ablation suite (22 development episodes across recovery, closed-loop
-  verification, non-executing plan-validation boundary, evaluator-only
-  privileged oracle localization, motion-planning backend and development vs
-  held-out arrangement configurations). Validation rejects duplicate IDs,
-  missing fields, split/seed overlaps, invalid family/profile relationships,
-  tampered/incompatible hashes, unsafe ablation definitions and held-out use in
-  development mode.
+  manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched;
+  composition/seeds unchanged; current hash `31393b63…`), full-system
+  instruction Smoke 12 development, Standard 50 held-out (seeds 9001–9050,
+  nested first-50 subset of Extended with identical per-seed assignment) and
+  Extended 100 held-out (seeds 9001–9100, 11 families), deferred nominal 20,
+  deferred repeated fault 33 (11 scenarios × 3), ablation suite 22 across six
+  configurations/11 arms, and bounded qualification 1 (development seed 1012,
+  `basic_pick_place`, `eval_mode=false`,
+  `independent_evaluation_mode=public_scene_graph_fresh_observation`).
+  Validation rejects duplicate IDs, missing fields, split/seed overlaps,
+  invalid family/profile relationships, tampered/incompatible hashes, unsafe
+  ablation definitions, held-out use in development mode and qualification
+  configurations requesting privileged evaluation on the autonomous path.
 - **Resumable bounded runner:** `scripts/validation/system_benchmark_runner.py`
   with suite/profile/family/episode selection, bounded batches 1–3 (default 1),
   `--dry-run`, `--list-pending`, `--resume`/`--no-resume`, explicit
-  `--retry-failed`/`--force`, unique attempt records/run directories,
-  config/software compatibility checks/requalification marking, immediate
-  checkpointing and aggregate summary.
+  `--retry-failed`/`--force` (explicit requalification of incompatible prior
+  records while preserving all old attempts), unique attempt records/run
+  directories, config/software compatibility checks, immediate checkpointing,
+  `preflight` subcommand and aggregate summary. Live episodes can run with
+  explicit evaluator ground truth (`eval_mode=true`) or `eval_mode=false`
+  public scene-graph evaluation. Host preflight records RAM/swap, load/
+  runqueue, CPU pressure, stray autonomy/harness/ROS-daemon processes, Ollama
+  placement/digest/loaded models, thermal availability and a bounded per-CPU
+  scheduler canary, blocking clearly overloaded hosts; runtime tuning flags
+  cover auxiliary/safety/Ollama CPU affinity and priority. In-run per-CPU
+  scheduler-gap monitoring and simulator slow-phase logs provide host-stall
+  evidence; readiness/episode failures are categorized
+  (`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`, `READINESS_TIMEOUT`,
+  `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`). Ordinary benchmark runs and the
+  executive never reset e-stops; a qualification-only startup helper permits
+  at most one explicit recorded operator safety reset during startup readiness
+  before instruction submission after a verified host-pause monitor latch,
+  only when robot stationarity, idle/empty skill state and idle executive are
+  confirmed, and never during active instruction/motion.
 - **Independent system-level evaluator:** `embodied_eval.system_metrics` with
-  independent physical/task evaluation from evaluator-only ground truth,
+  independent physical/task evaluation from evaluator-only ground truth or an
+  `eval_mode=false` fresh post-instruction public scene graph (target/container
+  geometry, footprint containment, floor height and `inside` relation checks in
+  `embodied_eval.public_scene_metrics`, no privileged interfaces), explicit
+  `evidence_source`/`privileged_ground_truth_used` labeling,
   autonomous-vs-independent result distinction, safe refusal/fault-handling
   distinction from task success, protected-object constraints, explicit-
   denominator first-attempt/retry/final accounting, conditional manipulation/
   plan/skill/recovery/collision/constraint metrics, latency/resource statistics
   and NOT_RUN/NOT_MEASURED honesty.
-- **Bounded unified startup audit tooling:** `scripts/validation/system_qualification.py`
-  `startup-audit`, `run-qualification`, `summarize`; default `eval_mode=false`
-  startup audit verifies all nine nodes, readiness, nominal safety, zero
-  privileged services/topics/autonomous clients and clean shutdown/no orphans.
-- **Tests/docs:** unit tests for bringup/resource/argument validation, CLI
-  parsing/status mapping/result handling, manifest schema/hash/split gating,
-  runner dry-run/resume/retry/accounting, system evaluator/denominators; new
-  architecture boundary checks for bringup/CLI/runner/manifest/evaluator
-  isolation and oracle/fault-injection gating; updated README, architecture,
-  interfaces, setup, testing, benchmarks, roadmap, troubleshooting and changelog.
+- **Bounded unified audit/qualification tooling:** `scripts/validation/system_qualification.py`
+  `preflight`, `startup-audit`, `run-qualification`, `summarize`; archived
+  prior invocation/audit artifacts, preflight block detection and full
+  qualification check evaluation (all 28 checks passed on the successful
+  qualification episode).
+- **Tests/docs:** unit tests for bringup/resource/argument validation, runtime
+  affinity explicit placement, CLI parsing/status mapping/result handling,
+  manifest schema/hash/split gating and qualification eval-mode requirement,
+  runner dry-run/resume/retry/force-requalification/preflight/failure
+  classification/accounting, public-scene and ground-truth system evaluator/
+  denominators; architecture boundary checks; updated README, architecture,
+  interfaces, setup, testing, benchmarks, roadmap, troubleshooting and
+  changelog.
 
 ### Validated
 
-- Local verification: `ruff check .`/`ruff format --check .` PASS (285 files);
-  **472 unit passed** (71 deselected, 105.89 s); **48 architecture passed**
-  (21.15 s); **16 non-render simulation/controlled-skill passed** (128.66 s);
-  **8 render passed** (55.84 s); **45 non-render non-model integration passed**
-  together (278.39 s); real pretrained-model tests **2 passed** (179.83 s);
-  `colcon build --symlink-install` **10 packages** (1 min 27 s); `colcon
+- Local verification: `ruff check .`/`ruff format --check .` PASS (288 files);
+  **481 unit passed** (71 deselected, 53.76 s); **48 architecture passed**
+  (13.26 s); **16 non-render simulation/controlled-skill passed** (54.86 s);
+  **8 render passed** (28.30 s); **45 non-render non-model integration passed**
+  together (208.38 s); real pretrained-model tests **2 passed** (152.24 s);
+  `colcon build --symlink-install` **10 packages** (1 min 11 s); `colcon
   test`/`colcon test-result --verbose` **22 tests, 0 errors/failures/skipped**
-  (49.8 s).
+  (10 packages, 1 min 5 s).
 - Default `eval_mode=false` unified startup audit **PASS**: all nine nodes
-  present, `/system/ready` true (18.3 s to readiness), safety/monitor `NOMINAL`,
-  zero privileged services/topics, zero autonomous privileged clients, clean
-  shutdown with no remaining autonomy processes (26.3 s total audit wall).
-- Bounded end-to-end instruction qualification **BLOCKED during startup by
-  external WSL2 host scheduling stalls**: two preserved attempts (development
-  seed 1012, real local model preflight/digest verified, unified launch + CLI
-  configured) timed out in readiness because simulator state publication
-  stalled 1.7–4.0 s and the independent monitor conservatively latched `ESTOP`;
-  no instruction was submitted, no trace was produced, no operator reset was
-  performed and no threshold was weakened. Attempts/logs preserved under
-  gitignored `artifacts/system_integration/qualification/`; all benchmark
-  profiles, cohorts, deferred populations, ablations and held-out evaluations
-  remain **NOT RUN**.
+  present, `/system/ready` true (20.4 s from preflight start including 5 s
+  scheduler canary), safety/monitor `NOMINAL`, zero privileged services/topics,
+  zero autonomous privileged clients, clean shutdown with no remaining autonomy
+  processes (27.2 s total audit wall).
+- Bounded end-to-end instruction qualification **PASS — COMPLETE** on
+  development seed 1012 (`basic_pick_place`, real local
+  `qwen2.5:1.5b-instruct`, `eval_mode=false`, manifest hash `03a55da6…`,
+  461.5 s episode / 404.9 s CLI): readiness nominal with no operator resets or
+  startup latches; autonomous validated 2-step pick/place plan and both skills
+  completed; fresh goal verification `inside(scene_obj_0004->scene_obj_0003)`
+  at scene version 2; independent evaluation from the fresh post-instruction
+  public scene graph (`privileged_ground_truth_used=false`) passed geometry,
+  container interior footprint, floor tolerance and `inside` relation checks;
+  final safety `NOMINAL`, zero contact faults, trace + `/bt/snapshot`, runtime
+  boundary clean before/after/final, clean shutdown with no remaining autonomy
+  processes. Host scheduling stalls were recorded honestly (scheduler monitor
+  max gap 3.68 s) without a safety latch on the successful attempt; earlier
+  preserved attempts document two startup host-pause readiness timeouts and one
+  safe host-pause `ESTOPPED` stop, and one noisy preflight canary blocked an
+  additional launch without consuming an attempt. All benchmark profiles,
+  cohorts, deferred populations, ablations and held-out evaluations remain
+  **NOT RUN**, and held-out seeds 9001–9100 remain untouched.
 
 ### Known limitations
 
 - Held-out seeds 9001–9100 remain reserved for explicit held-out evaluation only;
-  development mode rejects them.
-- Bounded end-to-end live qualification is not complete due to host scheduling
-  stalls; do not interpret the startup audit or bounded executive component
-  qualification as full-system benchmark performance.
+  development mode rejects them, and no held-out seed has been executed.
+- The bounded end-to-end qualification is a single-case integration
+  qualification, not a benchmark population; WSL2 external host scheduling
+  stalls can conservatively trigger the independent monitor e-stop during
+  startup or long inference and remain a deployment risk. Do not interpret the
+  startup audit, bounded executive/qualification evidence as full-system
+  benchmark performance.
 - All benchmark profiles, the consolidated 80-episode physical manipulation
   cohort, deferred nominal/fault populations, repeated fault runs, ablations and
   held-out evaluation are **NOT RUN**; no full-system benchmark results are

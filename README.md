@@ -52,12 +52,14 @@ Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.**
 > in `embodied_eval`). The unified full-system bringup (`system.launch.py`),
 > readiness probe, user-facing instruction CLI, versioned benchmark manifests,
 > resumable bounded benchmark runner and independent system-level evaluator are
-> implemented and locally verified; the eval_mode=false unified startup audit
-> passed, while bounded end-to-end live instruction qualification was blocked
-> during startup by WSL2 host scheduling stalls (preserved attempts; no
-> instruction was submitted). Full live-perception manipulation-family
-> validation remains outstanding, and **all full-system benchmark profiles,
-> cohorts, ablations and held-out evaluations remain NOT RUN**.
+> implemented and locally verified; the default `eval_mode=false` unified
+> startup audit passed and bounded end-to-end live instruction qualification
+> passed on development seed 1012 with real local models, fresh public
+> scene-graph independent evaluation, `NOMINAL` final safety and clean shutdown
+> (previous host-stall attempts preserved honestly). Full live-perception
+> manipulation-family validation remains outstanding, and **all full-system
+> benchmark profiles, cohorts, ablations and held-out evaluations remain NOT
+> RUN**.
 
 ## Project overview
 
@@ -647,11 +649,16 @@ deterministic synthetic tracking passed 10/10 scenarios.
   `planner_model=qwen2.5:1.5b-instruct`, bounded planner/perception/scene
   timeouts, `auxiliary_nice=10`, `held_grasp_visual_verification=config`
   (config default false for CPU-only proprioceptive verification), and
-  `planner_keep_alive=0` model unload behavior. All configuration resolves from
-  the installed `embodied_bringup` package share (`config/` including
-  `profiles/` and `scenarios/`), not from a source checkout. The readiness
-  probe waits for all required action/service interfaces, safety/monitor
-  nominal status and joint-state liveness before latching `/system/ready`.
+  `planner_keep_alive=0s` immediate model unload behavior. On hosts with at
+  least eight logical CPUs, auxiliary nodes are pinned away from the reserved
+  safety CPU (`auxiliary_cpus=auto`; explicit CPU or disabled placement via
+  `safety_core_placement`) and run with lower priority. All configuration
+  resolves from the installed `embodied_bringup` package share (`config/`
+  including `profiles/` and `scenarios/`), not from a source checkout. The
+  readiness probe waits for all required action/service interfaces,
+  safety/monitor nominal status and joint-state liveness before latching
+  `/system/ready`, logs structured blocking reasons and latched safety details,
+  and distinguishes safety latches from readiness timeouts.
 - **User-facing instruction CLI (`scripts/instruction_cli.py`):** waits for
   readiness, submits one natural-language instruction through
   `/executive/execute_instruction`, streams progress, prints structured
@@ -684,29 +691,41 @@ deterministic synthetic tracking passed 10/10 scenarios.
   explicit `--retry-failed`/`--force`, unique non-overwriting attempt records
   and run directories, manifest/software/config compatibility checks on resume,
   immediate checkpointing and aggregate first-attempt/retry/final accounting.
-  Live episodes use the unified launch and instruction CLI with evaluator-only
-  ground truth; the runner never performs operator e-stop resets itself and
-  preserves failed, timed-out, interrupted and safety-stopped attempts.
+  Live episodes use the unified launch and instruction CLI; host preflight
+  (RAM/swap/load/runqueue/pressure, stray processes, Ollama placement/digest,
+  thermal availability and scheduler canary) blocks clearly overloaded hosts,
+  and runtime tuning is explicit (`--auxiliary-cpus`, `--safety-core-placement`,
+  `--ollama-cpus`, `--ollama-nice`). The runner records structured readiness/
+  host-stall failure categories and scheduler-gap evidence, supports explicit
+  `--force` requalification while preserving older attempts, and never
+  performs operator e-stop resets itself (the bounded qualification wrapper is
+  the only path for an explicit startup-only reset before instruction
+  submission, recorded with preconditions).
 - **Independent system-level evaluator (`embodied_eval.system_metrics`):**
-  consumes evaluator-only snapshots and public results/traces without feeding
-  data back into autonomy; separates autonomous goal verification/claimed
-  success from independent physical task success, distinguishes valid safe
-  rejection/failure from task success, computes explicit-denominator rates
-  (task success, first-attempt vs retry, conditional grasp/lift/transport/
-  placement/stacking/push/constraint metrics, valid-plan/repair, motion
-  planning/execution, recovery, collision/contact, constraint violations,
-  latencies, resources and held-out splits) and reports unexecuted metrics as
-  null/NOT_RUN rather than fabricating results.
-- **Bounded runtime audit:** the unified default bringup startup audit passed
-  with all nine nodes, `/system/ready`, `NOMINAL` simulator/monitor status, no
-  privileged services/topics or autonomous privileged clients and clean
-  shutdown without orphan processes. Bounded live end-to-end instruction
-  qualification attempts (development seed 1012, real local model/perception)
-  were preserved but blocked during startup by WSL2 host scheduling stalls that
-  conservatively latched the independent monitor's ESTOP before any instruction
-  was submitted; no operator reset or threshold weakening was applied. Full
-  system qualification, all benchmark profiles/cohorts/ablations and held-out
-  evaluation remain **NOT RUN**.
+  supports evaluator-only snapshots (`eval_mode=true`) and a public
+  `public_scene_graph_fresh_observation` mode for `eval_mode=false` (fresh
+  post-instruction public scene graph plus geometry/inside-relation checks, no
+  privileged interfaces or ground truth). It separates autonomous goal
+  verification/claimed success from independent physical task success,
+  distinguishes valid safe rejection/failure from task success, computes
+  explicit-denominator rates (task success, first-attempt vs retry, conditional
+  grasp/lift/transport/placement/stacking/push/constraint metrics,
+  valid-plan/repair, motion planning/execution, recovery, collision/contact,
+  constraint violations, latencies, resources and held-out splits) and reports
+  unexecuted metrics as null/NOT_RUN rather than fabricating results.
+- **Bounded runtime audit and qualification:** the unified default bringup
+  startup audit passed with all nine nodes, `/system/ready`, `NOMINAL`
+  simulator/monitor status, no privileged services/topics or autonomous
+  privileged clients and clean shutdown without orphan processes. Bounded live
+  end-to-end instruction qualification passed on development seed 1012
+  (`basic_pick_place`, `eval_mode=false`, real local `qwen2.5:1.5b-instruct`,
+  fresh public scene-graph independent evaluation of container containment and
+  `inside` relation, final safety `NOMINAL`, clean shutdown, no operator
+  resets; 461.5 s episode, 404.9 s CLI). Prior attempts preserved under
+  `artifacts/system_integration/qualification/` document startup host-pause
+  readiness timeouts and one safe host-pause `ESTOPPED` stop; a noisy host
+  window was blocked by preflight before launching. All benchmark
+  profiles/cohorts/ablations and held-out evaluation remain **NOT RUN**.
 
 ### MuJoCo simulation and ROS 2 integration
 
@@ -828,9 +847,9 @@ deterministic synthetic tracking passed 10/10 scenarios.
 
 **Not yet executed:** full-system benchmark profiles, the consolidated
 80-episode manipulation cohort, deferred nominal/fault populations, ablations,
-and held-out evaluation; bounded end-to-end live instruction qualification was
-also blocked during startup by WSL2 host scheduling stalls (attempts preserved,
-no instruction submitted). Perception, scene understanding, local symbolic
+and held-out evaluation. Bounded end-to-end live instruction qualification
+passed on development seed 1012 with `eval_mode=false` and independent public
+scene-graph evaluation (prior host-stall attempts preserved). Perception, scene understanding, local symbolic
 planning (`embodied_task_planning`), behavior-tree execution/recovery
 (`embodied_executive`), motion planning, geometric manipulation skills, the
 unified full-system bringup, readiness probe, instruction CLI, versioned
@@ -1317,7 +1336,7 @@ ros2 launch embodied_bringup system.launch.py \
     headless:=true viewer:=false eval_mode:=false \
     camera_rate:=0.25 resource_profile:=cpu_only \
     planner_model:=qwen2.5:1.5b-instruct planner_timeout_s:=300.0 \
-    planner_keep_alive:=0 enable_trace:=true rviz:=false
+    planner_keep_alive:=0s enable_trace:=true rviz:=false
 
 # In another shell (source scripts/env.sh), wait for readiness and submit an
 # instruction; default/max timeout 1500 s, human output with trace id/path:
@@ -1362,13 +1381,14 @@ python3 scripts/validation/system_benchmark_runner.py list \
 python3 scripts/validation/system_benchmark_runner.py run \
     --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
     --family single_object_pick_place --max-episodes 1 --dry-run
-# Bounded live execution/resumption (evidence under artifacts/benchmarks/runs/):
-python3 scripts/validation/system_benchmark_runner.py run \
-    --manifest benchmarks/manifests/system_integration_qualification_v1.json \
-    --max-episodes 1 --qualification-mode --ros-domain-id 89
+# Bounded live qualification (preflight + unified launch + instruction CLI;
+# evidence preserved under artifacts/system_integration/qualification/):
+python3 scripts/validation/system_qualification.py preflight --canary-s 20
+python3 scripts/validation/system_qualification.py run-qualification \
+    --ros-domain-id 96 --startup-timeout-s 180
 python3 scripts/validation/system_benchmark_runner.py summary \
     --manifest benchmarks/manifests/system_integration_qualification_v1.json
-python3 scripts/validation/system_qualification.py startup-audit --ros-domain-id 91
+python3 scripts/validation/system_qualification.py startup-audit --ros-domain-id 93
 ```
 
 All benchmark profile/cohort executions, repeated fault populations and
@@ -1445,20 +1465,20 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 285 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **472 passed** (71 deselected, 105.89 s; includes unified bringup/readiness, CLI, manifest validation, system evaluator/aggregation, runner dry-run/resume/accounting, and existing core suites) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **48 passed** (21.15 s; including new bringup/CLI/runner/manifest privileged-boundary, held-out gating and ORACLE-isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (128.66 s) |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** (55.84 s; local headless EGL) |
-| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **45 passed** together (278.39 s; non-render ROS/integration suite including scene, skill, monitor, motion, symbolic-planning and executive mock action/snapshot/cancellation/recovery tests) |
-| Unified startup audit (`python3 scripts/validation/system_qualification.py startup-audit`) | **PASS** on `eval_mode=false`: all 9 nodes present, `/system/ready` reached (18.3 s to readiness; 26.3 s wall including shutdown/audit), safety/monitor `NOMINAL`, zero privileged services/topics and zero autonomous privileged clients, clean shutdown and no remaining autonomy processes |
-| Bounded end-to-end live instruction qualification | **BLOCKED during startup by external WSL2 host scheduling stalls** — two preserved attempts (manifest hash `396f6275…` archived after formatting-only refreeze; current qualification manifest hash `04d7489e…`) timed out waiting for readiness because the independent monitor conservatively latched `ESTOP` when simulator state publication stalled 1.7–4.0 s; no instruction was submitted, no operator reset was performed and no threshold was weakened. The eval_mode=false audit above passed; full-system benchmark results remain **NOT RUN** |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** in 179.83 s (local pinned weights; real pipeline + real ROS action) |
+| `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 288 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **481 passed** (71 deselected, 53.76 s; includes unified bringup/readiness, CLI, manifest validation, public-scene and ground-truth system evaluation/aggregation, runner preflight/classification/requalification/accounting, runtime affinity and existing core suites) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **48 passed** (13.26 s; including bringup/CLI/runner/manifest privileged-boundary, held-out gating and ORACLE-isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (54.86 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** (28.30 s; local headless EGL) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **45 passed** together (208.38 s; non-render ROS/integration suite including scene, skill, monitor, motion, symbolic-planning and executive mock action/snapshot/cancellation/recovery tests) |
+| Unified startup audit (`system_qualification.py startup-audit`) | **PASS** on `eval_mode=false`: all 9 nodes present, `/system/ready` reached (20.4 s from preflight start including 5 s scheduler canary; 27.2 s total audit wall), safety/monitor `NOMINAL`, zero privileged services/topics and zero autonomous privileged clients, clean shutdown and no remaining autonomy processes |
+| Bounded end-to-end live instruction qualification (`system_qualification.py run-qualification`) | **PASS — COMPLETE** on development seed 1012 (`basic_pick_place`, real local `qwen2.5:1.5b-instruct`, `eval_mode=false`, manifest hash `03a55da6…`, 461.5 s episode / 404.9 s CLI): autonomous `SUCCESS` with verified fresh `inside` goal; independent fresh public scene-graph evaluation passed (`privileged_ground_truth_used=false`, target footprint inside container interior, on-floor tolerance, `inside` relation `ASSERTED`); final safety `NOMINAL`, zero contact faults, trace + `/bt/snapshot`, clean runtime boundary and no remaining autonomy processes at teardown (perception_node required launcher SIGINT→SIGTERM escalation under load); zero operator resets. Previous attempts preserved (two startup host-pause readiness timeouts and one safe host-pause `ESTOPPED` stop); a noisy host window was blocked by preflight. Full-system benchmark results remain **NOT RUN** |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** in 152.24 s (local pinned weights; real pipeline + real ROS action) |
 | Bounded live runtime qualification (`skills_runtime_qualification.py`) | **PASS** — nominal seed-1009 privileged pick/place episode `SUCCESS` in 516.31 s (both skills `SUCCESS`, targeted post-observation `SUCCESS`, all independent physical checks true, final `NOMINAL`, zero contact faults, runtime boundary clean, 106 render frames/zero failures, one pre-manipulation startup host-pause explicit reset recovery 0.377 s); focused cancellation, deliberate e-stop/explicit-reset, and genuine stale-stream monitor-fault tests `all_passed=true` |
 | Scene/perception/executive-focused tests | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, executive core/fault-injection/mock-ROS integration plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation**; selected suites above were run separately and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages (87 s; system launch/config installed in `embodied_bringup` share) |
-| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 49.8 s) |
+| `colcon build --symlink-install` | PASS — 10 packages (1 min 11 s; system launch/config installed in `embodied_bringup` share) |
+| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 1 min 5 s) |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
 | Perception targeted validation (6 predefined requests) | **6/6 requests SUCCESS**; 84-query long batch split into 3 model batches; honest misses/ambiguity preserved |
@@ -1987,18 +2007,21 @@ models are preserved under `docs/media/` and documented in
   motion planning, geometric manipulation skills, unified system launch,
   readiness probe, instruction CLI, versioned benchmark manifests, resumable
   bounded runner and independent system evaluator are implemented and verified
-  by unit/architecture/integration tests and the eval_mode=false startup audit.
+  by unit/architecture/integration tests, the eval_mode=false startup audit and
+  one bounded end-to-end live qualification episode.
   Full randomized nominal populations, repeated fault-family statistics, the
   consolidated 80-episode manipulation cohort, live perception-driven execution
   across all manipulation families, benchmark profiles, ablations and held-out
   evaluations remain **NOT RUN**; bounded startup/runtime qualification evidence
   is not a full-system benchmark. Bounded end-to-end live instruction
-  qualification attempts were blocked during startup by external WSL2 host
-  scheduling stalls that latched the independent monitor's ESTOP before any
-  instruction was submitted; attempts and logs are preserved without weakening
-  thresholds or auto-clearing e-stops. The executive coordinates existing
-  validated skills and never replaces motion planning, generates trajectories,
-  or accesses privileged state.
+  qualification passed once on development seed 1012 with `eval_mode=false`
+  and independent public scene-graph evaluation; that single-case qualification
+  is not a benchmark population, and WSL2 host scheduling stalls remain an
+  external risk that can conservatively trigger the independent monitor's
+  e-stop (previous attempts and logs are preserved without weakening thresholds
+  or auto-clearing e-stops). The executive coordinates existing validated
+  skills and never replaces motion planning, generates trajectories, or
+  accesses privileged state.
 - **Perception accuracy and scope:** final 40-scene ROS validation achieved
   strong core-category recall (block family 98.6%, cube 100%, rectangular block
   94.4%, cylinder 88.6%, container 97.5%) and high matched-mask IoU (mean 0.970),
@@ -2143,7 +2166,7 @@ models are preserved under `docs/media/` and documented in
   full-system benchmark results remain **NOT RUN**. Contact-physics validation
   and component measurements are not benchmark results. The earlier frozen
   80-episode manifest (`a306bdac…`) is preserved untouched; the consolidated
-  successor manifest (`2df031e3…`) updates code/config bindings while preserving
+  successor manifest (`31393b63…`) updates code/config bindings while preserving
   composition and requires later requalification. Held-out seeds 9001–9100 are
   rejected in development execution mode and remain reserved for explicit
   held-out evaluation.
@@ -2163,9 +2186,6 @@ The feature-based technical roadmap is maintained in
   consolidated manipulation cohort, deferred populations, full-system
   Smoke/Standard/Extended profiles and configured ablations, and run explicit
   held-out evaluation on reserved seeds 9001–9100.
-- **Qualification completion:** complete bounded end-to-end live unified-system
-  qualification when host scheduling/resource conditions permit without
-  weakening safety thresholds.
 - **Release hardening and documentation:** reproducibility audit, packaging,
   final documentation, and stable release preparation.
 

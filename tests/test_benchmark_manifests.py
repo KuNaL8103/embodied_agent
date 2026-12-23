@@ -124,6 +124,14 @@ def test_all_manifests_build_deterministically_with_required_profiles_and_counts
     assert len(qualification["episodes"]) == 1
     assert qualification["episodes"][0]["case_kind"] == "qualification"
     assert qualification["episodes"][0]["seed"] in DEVELOPMENT_SEEDS
+    assert qualification["episodes"][0]["configuration"]["eval_mode"] is False
+    assert (
+        qualification["episodes"][0]["configuration"]["eval_mode_for_independent_evaluation"]
+        is False
+    )
+    assert qualification["episodes"][0]["configuration"]["independent_evaluation_mode"] == (
+        "public_scene_graph_fresh_observation"
+    )
 
 
 def test_held_out_manifests_are_gated_in_development_mode():

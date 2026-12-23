@@ -33,6 +33,26 @@ def test_placement_selects_lowest_cpu_and_renders_on_remaining_cpus(monkeypatch)
     assert affinity.configured_safety_cpu() == 0
 
 
+def test_placement_supports_explicit_safety_cpu_and_rejects_unavailable(monkeypatch):
+    _reset(monkeypatch)
+    calls: list[set[int]] = []
+    monkeypatch.setenv("EMBODIED_SAFETY_CPU", "5")
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1, 2, 3, 4, 5, 6, 7})
+    monkeypatch.setattr(os, "sched_setaffinity", lambda _pid, cpus: calls.append(set(cpus)))
+    report = affinity.configure_safety_core_affinity()
+    assert report["enabled"] is True
+    assert report["safety_cpu"] == 5
+    assert report["render_cpus"] == [0, 1, 2, 3, 4, 6, 7]
+    assert calls == [{5}]
+    _reset(monkeypatch)
+    calls.clear()
+    monkeypatch.setenv("EMBODIED_SAFETY_CPU", "99")
+    report = affinity.configure_safety_core_affinity()
+    assert report["enabled"] is False
+    assert "not an allowed CPU" in report["reason"]
+    assert calls == []
+
+
 def test_placement_disabled_on_small_hosts_and_never_changes_affinity(monkeypatch):
     _reset(monkeypatch)
     history: list[set[int]] = []

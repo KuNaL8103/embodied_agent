@@ -963,11 +963,12 @@ class ExecutiveRosHarness:
             self.node.destroy_node()
         except Exception:  # noqa: BLE001
             pass
-        if self.initialized_rclpy and rclpy.ok():
-            try:
-                rclpy.shutdown()
-            except Exception:  # noqa: BLE001
-                pass
+        # Keep the shared rclpy context alive across harness lifetime cycles in
+        # one pytest process; repeated init/shutdown cycles caused intermittent
+        # Fast DDS response-endpoint matching timeouts. Nodes, servers and
+        # subprocesses are still destroyed here; the process exit releases the
+        # context.
+        self.initialized_rclpy = False
 
 
 __all__ = [

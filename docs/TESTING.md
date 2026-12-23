@@ -275,7 +275,7 @@ current commit is verified on `main` before reporting completion.
 | `pytest -m architecture tests/architecture` | PASS | **43 passed** (12.46 s; simulation/motion/perception/scene/manipulation-skill/symbolic-planning plus behavior-tree-executive privileged-interface, ROS-independence, no-evaluator-import and no-dynamic-execution isolation checks) |
 | `pytest -m "sim and not render" tests` | PASS | **16 passed** (55.61 s; includes skill physical fixture and cylinder hold stability regression) |
 | `pytest -m render tests` | PASS | **8 passed** (24.18 s; local headless EGL) |
-| `pytest -m "integration and not render and not models" tests` | PASS | **45 passed** together in 252.65 s (ROS/integration suite including scene, skill, monitor, motion, symbolic-planning mock action and executive mock-ROS action/snapshot/cancellation/recovery tests) |
+| `pytest -m "integration and not render and not models" tests` | PASS | **45 passed** together in 249.81 s (ROS/integration suite including scene, skill, monitor, motion, symbolic-planning mock action and executive mock-ROS action/snapshot/cancellation/recovery tests) |
 | `pytest -m models tests/test_perception_real_models.py` | HISTORICAL PASS | **2 passed** clean in 181.59 s (real pinned pipeline + real ROS action); not rerun in the executive change set (perception model inference path unchanged; live executive qualification exercised the real local planner model) |
 | `colcon build --symlink-install` | PASS | **10 packages finished** in 70 s; interfaces compiled; configuration/scenario/motion/perception/scene/skills/planning/executive config/launch/RViz data and console scripts installed |
 | `colcon test` + `colcon test-result --verbose` | PASS | **22 tests, 0 errors, 0 failures, 0 skipped** (10 packages, 44.7 s) |
@@ -302,7 +302,7 @@ be delayed past startup grace and still asserts its 1.5 s estop latency; and
 skill-server tests keep their motion-result assertions (a host-pause stale
 safety-stream cancellation passed on individual rerun and in the final full
 suite). The current change-set integration rerun passed all 45 tests together
-(252.65 s); earlier component failure logs and preserved attempt/recovery
+(249.81 s); earlier component failure logs and preserved attempt/recovery
 evidence remain recorded in prior completion reports and local artifacts.
 During the first executive change-set integration run, two failures occurred:
 `test_eval_fault_service_gated_and_applies_physical_faults` exposed a missing
@@ -311,7 +311,12 @@ spin behavior as `GroundTruthClient`, rebuilt and re-tested alone and in the
 clean full-suite rerun), while
 `test_trigger_estop_guard_rejects_request_older_than_newer_safety_reset`
 timed out collecting diagnostics under a host scheduling pause and passed on
-isolated and clean full-suite reruns. No thresholds or assertions were
+isolated and clean full-suite reruns. A subsequent CI run exposed intermittent
+Fast DDS goal-response timeouts after repeated `rclpy.init()`/`rclpy.shutdown()`
+cycles across executive/planning test harnesses; the harness teardown now keeps
+one shared `rclpy` context per pytest process while still destroying nodes,
+servers and subprocesses. Combined reproducer (12 tests) and the final full
+45-test integration rerun passed (249.81 s). No thresholds or assertions were
 weakened. The executive bounded live qualification result is summarized below.
 
 ## 5. Simulation, calibration, and validation results

@@ -84,14 +84,19 @@ All notable changes to `embodied_agent` are documented in this file.
   PASS (271 files); **430 unit passed** (71 deselected, 46.09 s); **43
   architecture passed** (12.46 s); **16 non-render simulation/controlled skills
   passed** (55.61 s); **8 render passed** (24.18 s); **45 non-render
-  non-model integration passed** together (252.65 s) including 6 executive
+  non-model integration passed** together (249.81 s) including 6 executive
   mock-ROS tests; full `colcon build --symlink-install` **10 packages** (70 s);
   `colcon test`/`test-result --verbose` **22 tests, 0 errors/failures/skipped**
   (44.7 s). The first integration run exposed and fixed a missing node spin in
   `SimFaultInjectionClient.call` (now matches `GroundTruthClient` optional spin
   behavior) and a host-pause diagnostics timeout; both passed on isolated and
-  clean full-suite reruns without weakened assertions. Real perception-model
-  tests were not rerun (inference path unchanged; historical clean 2 passed).
+  clean full-suite reruns. A CI run then exposed intermittent Fast DDS
+  goal-response timeouts caused by repeated `rclpy.init()`/`shutdown()` cycles
+  across executive/planning harnesses; harness teardown now preserves one shared
+  `rclpy` context per pytest process while still destroying nodes, servers and
+  subprocesses. The combined reproducer (12 tests) and final full 45-test
+  integration rerun passed (249.81 s) without weakened assertions. Real
+  perception-model tests were not rerun (inference path unchanged; historical clean 2 passed).
 - **Bounded genuine executive qualification (real local `qwen2.5:1.5b-instruct`,
   digest verified, development seeds only, CPU-only):** **13/13 current cases
   PASS** (2 nominal real-model `SUCCESS` + 11 evaluation-only fault scenarios,

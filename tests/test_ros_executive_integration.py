@@ -257,7 +257,12 @@ def test_executive_safety_gating_timeout_and_no_auto_estop_reset(harness_factory
     elapsed = time.monotonic() - started
     assert timeout_result is not None
     assert timeout_result.status == "TIMEOUT"
-    assert timeout_result.error_code == "DEADLINE_EXCEEDED"
+    assert timeout_result.error_code == "DEADLINE_EXCEEDED", (
+        f"status={timeout_result.status} error_code={timeout_result.error_code} "
+        f"message={timeout_result.message!r} elapsed={elapsed:.3f} "
+        f"timing={timeout_result.timing_json} steps={timeout_result.steps_json} "
+        f"recovery={timeout_result.recovery_summary_json}"
+    )
     assert elapsed < 4.0
 
 

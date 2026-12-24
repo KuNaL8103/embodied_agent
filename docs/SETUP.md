@@ -477,6 +477,12 @@ python3 scripts/validation/system_benchmark_runner.py list \
 python3 scripts/validation/system_benchmark_runner.py run \
     --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
     --family single_object_pick_place --max-episodes 1 --dry-run
+# Bounded live benchmark run under the signal-safe supervisor (graceful outer
+# signal cancellation, bounded escalation, partial-metadata preservation):
+python3 scripts/benchmark_runner_supervised.py \
+    --supervisor-interrupt-reason "bounded maintenance timeout" -- run \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
+    --max-episodes 1 --preflight-canary-s 10
 # Bounded live qualification (single qualification episode; evidence under
 # artifacts/system_integration/qualification/):
 python3 scripts/validation/system_qualification.py preflight --canary-s 20

@@ -1097,10 +1097,18 @@ layer over the existing subsystems:
   was executed and aggregated in bounded batches (12/12 scheduled terminal, 18
   attempts, host-stall-dominated; per-episode/aggregate results in
   BENCHMARKS.md). Corrected Smoke v2 is protocol-validated and frozen
-  (`0929837f…`), with a pre-final corrected-protocol attempt preserved under
-  archived hash `5cd763e5…` and the final-manifest preflight blocked by a
-  1.2067 s host scheduling canary (0 final-manifest attempts/evaluations;
-  BLOCKED/PARTIAL; Section 19 of BENCHMARKS.md); all larger benchmark profiles,
+  (`0929837f…`). Final-manifest bounded live execution attempted seeds
+  1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
+  rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause monitor
+  latches (1001/1002 readiness `joint_state_stale`; 1003 initial-observation
+  `ESTOP` on `clock_stall`/`joint_state_stale 2.515 s` with clean supervised
+  CLI cancellation/shutdown); aggregation is 3 `infrastructure_interruption`,
+  9 `not_run` (seeds 1004–1012 remaining), 0 skills/contact faults/operator
+  resets; BLOCKED/PARTIAL; pre-final archived attempt under `5cd763e5…`
+  preserved; Section 19 of BENCHMARKS.md. The signal-safe
+  `benchmark_runner_supervised.py` wrapper adds outer-signal graceful CLI
+  cancellation, bounded escalation and partial-metadata preservation without
+  modifying the hash-bound runner or manifests; all larger benchmark profiles,
   cohorts, ablations and held-out evaluation remain **NOT RUN**.
 
 ## 9. Verified vs planned summary

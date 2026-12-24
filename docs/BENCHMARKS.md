@@ -809,11 +809,12 @@ evaluation-only temporary perception fault proxy).
   held-out, all ablation configurations, and explicit held-out evaluation on
   seeds 9001–9100 remain **NOT RUN**; held-out seeds remain untouched.
 
-## 19. Runtime reliability audit, protocol remediation and corrected Smoke v2 status
+## 19. Runtime reliability audit, protocol remediation and corrected Smoke v2 qualification status
 
 **Status: corrected Smoke v2 protocol/manifests are finalized and statically
-validated; live execution is BLOCKED/PARTIAL by external WSL2 host scheduling
-stalls; all other benchmark suites remain NOT RUN.** The finalized corrected
+validated; live execution is BLOCKED/PARTIAL after three consecutive scheduled
+episodes failed with primary `HOST_SCHEDULING_STALL` or host-pause safety
+latches; all other benchmark suites remain NOT RUN.** The finalized corrected
 manifest is `full_system_instruction_smoke_v2` (manifest version 2, schema
 version 2, final hash
 `0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d`,
@@ -824,9 +825,12 @@ config hash
 Preserved executed/refrozen v1 manifests and intermediate v2 refreezes remain
 in `benchmarks/manifests/archive/`; exact field-level diffs from both v1
 manifests to final v2 are recorded in
-`benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json`.
+`benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json`. The unchanged
+frozen runner/evaluator/manifest definitions remain hash-bound; the new
+supervised invocation wrapper described below is outside the stored manifest
+software map and does not alter any manifest hash.
 
-### 19.1 Runtime audit and committed mitigations
+### 19.1 Runtime audit, committed mitigations and signal-safe supervisor
 
 - The benchmark runner and prior unified qualification share the same
   `SystemLaunchProcess`/`system.launch.py` argument surface
@@ -836,7 +840,7 @@ manifests to final v2 are recorded in
   collision margin, success definition, model/prompt/threshold or seed was
   changed; no stale discount, fake heartbeat, disabled monitoring or automatic
   e-stop clearing was added.
-- `config/benchmark_runtime.yaml` is now the committed runtime profile consumed
+- `config/benchmark_runtime.yaml` is the committed runtime profile consumed
   explicitly by the runner and passed to `system.launch.py`: camera
   rate/resolution, timeouts, planner keep-alive, executive tick period,
   auxiliary nice value, and explicit thread environment caps
@@ -849,10 +853,40 @@ manifests to final v2 are recorded in
   `num_thread=6`/`num_gpu=0`/`num_ctx=4096`, re-applies Ollama affinity/nice
   after load, and records actual process-tree affinity/nice/thread counts,
   per-CPU utilization and `/clock`, `/joint_states`, `/tf` arrival-gap
-  evidence. The live attempt record below confirms these fields were captured
-  (sim_node/safety_monitor on CPU0 nice 0; auxiliary nodes on CPUs 1–7 nice
-  10; explicit env dictionary; 175 peak tree threads; per-CPU busy fractions;
-  all three ROS streams observed).
+  evidence. Runtime audit of live records confirms: `sim_node` and
+  `safety_monitor_node` on CPU0 nice 0; motion/perception/scene/skill/planner/
+  executive/readiness nodes on CPUs 1–7 nice 10; spawned helper processes on
+  CPUs 1–7 (pre-final perception worker child on CPUs 6–7 nice 15, 5 threads;
+  final-run resource tracker on CPUs 1–7 nice 10); Ollama server and loaded
+  `llama-server` on CPUs 1–7 nice 10; only the lightweight `ros2 launch`
+  parent is unpinned (3 threads). Thread environment and launch arguments match
+  the committed profile; peak tree threads 170–175 and process count 12.
+  No placement violation or demonstrated oversubscription bug was found. The
+  seed-1003 record's `peak_tree_cpu_cores=11.546` exceeds the 8 logical CPU
+  count and is treated as a sampler accounting anomaly rather than evidence of
+  an unpinned heavy process (per-CPU busy fractions independently reached 1.0
+  on all CPUs; external host scheduling stalls remained dominant).
+- **Signal-safe supervised runner (`scripts/benchmark_runner_supervised.py`):**
+  the frozen runner uses `rclpy.init()` default signal handling, so an outer
+  SIGINT/SIGTERM delivered directly to the runner can shut down the rclpy
+  context underneath final snapshots and produce an invalid-context traceback
+  that obscures the infrastructure interruption (observed in the pre-final
+  attempt). The supervisor runs the unchanged runner in a separate session,
+  intercepts outer SIGINT/SIGTERM/SIGHUP, and cancels the active instruction
+  CLI gracefully with SIGINT first (never signaling the runner process group
+  while rclpy is active). It applies bounded SIGINT→SIGTERM→SIGKILL escalation
+  for a stuck CLI, gracefully stops launch/proxy process groups only during
+  startup/no-CLI phases or at the overall bound, cleans tracked children, and
+  preserves partial attempt directories, logs, CLI results, trace/snapshot
+  references, `supervisor_events.jsonl` and per-attempt
+  `supervisor_interruption.json`/`attempt_interruption_partial.json`.
+  Interrupted newly written records are classified as
+  `infrastructure_interruption`/`interrupted` (raw pre-supervisor values
+  preserved) and the summary is refreshed. Regression tests cover CLI
+  SIGINT cancellation, SIGINT→SIGTERM escalation, startup launch-group stop,
+  partial metadata/sidecar preservation, timestamp-based active-attempt scoping
+  and argument forwarding. The final seed-1003 interruption completed with clean
+  launch shutdown returncode 0 and no invalid-context traceback.
 
 ### 19.2 Protocol validation and evaluator/accounting remediation
 
@@ -893,47 +927,77 @@ manifests to final v2 are recorded in
   profiles were not executed or content-modified; only hash rebinding occurred
   on refreeze.
 
-### 19.3 Live corrected Smoke attempt and host-stall block evidence
+### 19.3 Live corrected Smoke v2 execution under final manifest `0929837f…`
 
-- **Pre-final corrected v2 attempt (preserved under superseded manifest hash
-  `5cd763e541dd08b5870ad8c140fdaa51e7122aa55aedb4099bb65873d6fe90e4`,
-  archived):** run directory
-  `artifacts/benchmarks/runs/5cd763e5…/`; episode seed 1001
-  (`single_object_pick_place`, `basic_pick_place`). Preflight canary before
-  launch was clean (max gap 0.026 s, load1 ~1.0, available RAM ~7.4 GiB).
-  Readiness was reached `NOMINAL` and the instruction was submitted; scene
-  update accepted for initial observation. During that observation, external
-  WSL2 scheduling gaps escalated: per-CPU scheduler monitor max gap **4.2737 s**
-  across all CPUs (CPU0 4.2737, CPU1 4.1476, CPU2 4.1538, CPU3 4.1569, CPU4
-  4.2166, CPU5 4.1489, CPU6 3.9610, CPU7 4.1268); `/clock` max gap 4.129 s
-  (37 gaps ≥0.5 s), `/joint_states` 4.129 s (36), `/tf` 4.1342 s (37);
-  monitor log recorded 2.770 s scheduling gap, `joint_state_stale: joint state
-  age 4.145 s wall` and `clock_stall`, latching `ESTOP` at ~114 s after launch.
-  Perception completed after 232.44 s; the maintenance shell hit its 600 s
-  bounded command timeout and terminated the wrapper/CLI with SIGTERM; CLI
-  returned `CANCELLED`/`CANCEL_GRACE_EXPIRED` (exit 7, 562.203 s). The runner
-  then hit an invalid rcl context while attempting final snapshots because of
-  the same external termination signal and recorded `status=error`,
-  `outcome_category=task_failure` (pre-fix generic classification; preserved
-  raw attempt, no independent evaluation). Peak load1 16.836, peak system CPU
-  busy fraction 0.9958 (7.972 cores), peak tree RSS 4436.84 MiB, minimum
-  available RAM 2883.14 MiB, 12 tree processes/175 threads; final launch
-  shutdown returncode -15 with no remaining autonomy processes; no operator
-  reset and no auto recovery helper. This attempt is disclosed as pre-fix
-  host-stall/interruption evidence, not a task outcome.
-- **Post-fix final manifest preflight (blocked):** after fixing runner generic
-  exception classification and refreezing final corrected v2, the bounded
-  preflight canary at 2026-12-24T08:45:06Z blocked with max scheduling gap
-  **1.2067 s** (`host_scheduling_stall_canary:max_gap=1.2067s`; load1 0.325,
-  load5 4.705, available RAM 7456.32 MiB). No stack was launched and no
-  attempt was consumed under final manifest hash `0929837f…`. Evidence is
-  saved under `artifacts/benchmarks/preflight_sessions/smoke_v2/` (clean
-  pre-attempt canaries and blocked final preflight).
-- **Outcome:** corrected Smoke v2 live execution is **BLOCKED/PARTIAL — 1
-  pre-final corrected-protocol attempt preserved, 0 final-manifest launches,
-  0 completed independent evaluations, 11/12 episodes not_run under the final
-  manifest**; repeated identical retries were intentionally not performed per
-  safety/reliability policy. All remaining benchmark suites and held-out seeds
-  9001–9100 remain **NOT RUN** and untouched. The failed attempt evidence and
-  preflight block are host-reliability evidence, not manipulation reliability
-  estimates.
+**Pre-execution reconciliation:** the earlier statement "0 final-manifest
+attempts, 11/12 not_run" mixed two run roots: the single pre-final corrected-
+protocol attempt belonged to superseded manifest hash `5cd763e5…` (that run
+root had 1 attempt and 11 not_run), while the final manifest `0929837f…` run
+root was empty (12/12 episodes pending). After the final-manifest bounded run
+below, the `0929837f…` run root has 3 attempts and 9 not_run (statuses:
+`error=2`, `cancelled=1`, `not_run=9`; complete=false; aggregation_status
+`PARTIAL`). The archived `5cd763e5…` attempt remains preserved separately.
+
+| Seed | Family / scenario | Status / outcome category | Primary failure | Instruction submitted | Key evidence |
+| ---: | --- | --- | --- | --- | --- |
+| 1001 | single_object_pick_place / basic_pick_place | `error` / `infrastructure_interruption` | `HOST_SCHEDULING_STALL` (secondary `SAFETY_LATCHED`) | false | Readiness monitor `joint_state_stale` latch at ~6–8 s; scheduler max gap 2.0009 s (all CPUs 0.42–2.00 s); wall 47.31 s; launch shutdown rc 0; 0 skills/contacts |
+| 1002 | spatially_conditioned_placement / spatial_placement | `error` / `infrastructure_interruption` | `HOST_SCHEDULING_STALL` (secondary `SAFETY_LATCHED`) | false | Readiness monitor `joint_state_stale` latch; scheduler max gap 0.8203 s (all CPUs 0.62–0.82 s); stream max gap 0.7789 s; wall 34.992 s; launch shutdown rc 0 |
+| 1003 | multi_object_sorting / sorting | `cancelled` / `infrastructure_interruption` | `HOST_SCHEDULING_STALL` (secondary `SAFETY_LATCHED`) | true | Readiness nominal; initial observation attempt 1 failed `MISSING_OBSERVATION` after ~370 s of host stalls; monitor latched `ESTOP` on `clock_stall` + `joint_state_stale` (2.515 s wall); scheduler max gap 3.1063 s (CPUs 2.78–3.11 s); stream max gaps `/clock` 3.0679 s, `/joint_states` 3.0836 s, `/tf` 3.0719 s; CLI `CANCELLED`/`CANCEL_GRACE_EXPIRED` exit 7 at 617.087 s after supervised SIGINT; wall 660.367 s; final safety `ESTOP`; launch shutdown rc 0; 0 skills, 0 plan attempts, 0 contact faults, 0 recovery, 0 steps; snapshot available |
+
+- **Preflight windows:** all recorded under
+  `artifacts/benchmarks/preflight_sessions/smoke_v2/`: seed 1001 launch window
+  canary 0.0431 s, load1 0.483, available RAM 7393.53 MiB; seed 1002 canary
+  0.0375 s, load1 1.016, RAM 7468.59 MiB; seed 1003 canary 0.0407 s, load1
+  2.891, RAM 7462.45 MiB; all had zero Ollama resident models before launch and
+  passed. The earlier post-fix preflight at 08:45:06Z blocked at 1.2067 s and
+  launched nothing; the earlier clean pre-attempt window at 08:30 had canary
+  0.0262 s and preceded the archived pre-final attempt.
+- **Aggregation (final manifest run root):** scheduled 12; attempt records 3;
+  evaluated records 3; not_run 9; infrastructure_interruption 3/12 (25%);
+  task_success 0/12; task_failure 0/12; clarification_or_rejection 0/12;
+  fault_handling_success 0/12; invalid_benchmark_case 0; first-attempt category
+  counts identical to final (3 infrastructure, 9 not_run); retry attempts 0,
+  retry outcome categories empty; `host_pause_failed_episodes=3`;
+  `autonomy_evaluated_episodes=0` after excluding infrastructure cases.
+  Completed skills 0; contact faults 0; operator resets 0 (no e-stop
+  auto-cleared; the supervisor stop is an explicit maintenance interruption,
+  not a reset); fault injection metadata episodes 0. Seed-1003 resources:
+  peak load1 9.837; peak system CPU busy fraction 0.997; peak tree RSS
+  4197.48 MiB; minimum available RAM 3283.47 MiB; 12 processes/170 threads;
+  CPU thermal telemetry unavailable in WSL2. Seed-1003 behavior-tree snapshot
+  preserved (task id `task-20261224T094346Z-5f316e25`, cancelled in OBSERVING,
+  0 steps); trace path absent because no skill execution began; independent
+  evaluation JSON saved under the attempt run directory.
+- **Stop decision:** seeds 1001, 1002, 1003 are three consecutive scheduled
+  episodes failing with primary `HOST_SCHEDULING_STALL` or host-pause monitor
+  latches; execution stopped per the bounded stop rule and no further episodes
+  or retries were launched. The seed-1003 SIGTERM to the supervisor was an
+  explicit maintenance/operator stop after the host-pause latch and
+  unproductive initial-observation stalls; supervisor metadata records
+  `bounded maintenance timeout`, with an `operator_stop_note.json` sidecar
+  documenting the host-pause/latch reason.
+- **Exact remaining work under final manifest:** 9 first attempts not_run:
+  seeds `1004` (size_based_stacking), `1005` (constraint_aware_manipulation),
+  `1006` (obstacle_aware_manipulation), `1007` (pushing), `1008`
+  (cluttered_environments), `1009` (unseen_object_arrangements), `1010`
+  (ambiguous_or_impossible_instructions), `1011`
+  (failure_injection_and_recovery), `1012` (single_object_pick_place).
+  Seeds 1001/1002 (status `error`, attempt_count 1) are eligible for at most
+  one manifest-policy retry (retry_on includes `error`) in a later quiet-host
+  window; seed 1003 status `cancelled` is not listed in `retry_on`. All 12
+  scheduled first attempts are required for a complete Smoke v2 result; the
+  current profile is **BLOCKED/PARTIAL**, not a manipulation reliability
+  estimate.
+- **Preserved pre-final corrected-protocol attempt:** under archived manifest
+  hash `5cd763e5…` (`artifacts/benchmarks/runs/5cd763e5…/`), preflight canary
+  0.0262 s, readiness nominal, instruction submitted; external scheduling gaps
+  escalated to scheduler max 4.2737 s, stream max gaps 4.129–4.1342 s, monitor
+  `joint_state_stale` 4.145 s/`clock_stall` `ESTOP`; maintenance shell timeout
+  sent SIGTERM, CLI `CANCELLED`/`CANCEL_GRACE_EXPIRED` at 562.203 s, runner hit
+  invalid rcl context in final snapshots (pre-wrapper/pre-fix raw record
+  preserved as `error`/`task_failure`, no independent evaluation; peak load1
+  16.836, peak RSS 4436.84 MiB, min available RAM 2883.14 MiB). The supervisor
+  and generic host-stall exception classification were added afterward; final
+  manifest live attempts used the supervisor and produced clean shutdowns.
+- **All larger suites and held-out seeds 9001–9100 remain NOT RUN and
+  untouched.**

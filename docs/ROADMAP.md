@@ -516,15 +516,21 @@ full-system benchmark suites remain **NOT RUN**.
   evaluation-mode metadata and fault-probe invocation accounting; executed and
   refrozen v1 manifests remain archived with an exact field-level diff artifact.
   Corrected Smoke v2 live execution is **BLOCKED/PARTIAL** by persistent
-  external WSL2 host scheduling stalls: one pre-final corrected-protocol
-  attempt reached nominal readiness/submitted the seed-1001 instruction, then
-  the independent monitor latched `ESTOP` on scheduling gaps (monitor
-  `joint_state_stale 4.145 s`, `clock_stall`, per-CPU scheduler max 4.2737 s,
-  stream max gaps 4.129–4.1342 s) and was bounded-cancelled; after fixing
-  host-stall exception classification and refreezing final v2
-  (`0929837f…`), preflight blocked on a 1.2067 s canary without launching
-  (0 final-manifest attempts/evaluations, 11/12 episodes not_run; no repeated
-  identical retries). Consolidated 80-episode cohort, deferred nominal/fault
+  external WSL2 host scheduling stalls. Final-manifest bounded run
+  (`0929837f…`) attempted seeds 1001–1003 (3 first attempts, 0 retries) and
+  stopped per bounded host-stall rule after three consecutive
+  `HOST_SCHEDULING_STALL`/host-pause latch episodes: 1001/1002 readiness
+  `joint_state_stale` latches (scheduler max 2.0009/0.8203 s; no instruction);
+  1003 readiness nominal/instruction submitted then monitor `ESTOP` on
+  `clock_stall`/`joint_state_stale 2.515 s` during initial observation
+  (scheduler max 3.1063 s; stream max gaps 3.068–3.084 s); graceful supervised
+  CLI cancellation (`CANCELLED` 617.087 s; wall 660.367 s), clean shutdown,
+  outcome `infrastructure_interruption` (3/12), 9/12 not_run (seeds 1004–1012
+  exact pending first attempts), 0 task success/failure, 0 skills/contact
+  faults/operator resets. Added signal-safe supervisor
+  (`scripts/benchmark_runner_supervised.py`) + five regression tests without
+  changing manifest hash; pre-final archived attempt under `5cd763e5…`
+  preserved. Consolidated 80-episode cohort, deferred nominal/fault
   populations, Standard/Extended profiles, ablations and held-out evaluation
   remain **NOT RUN**; held-out seeds 9001–9100 untouched.
 

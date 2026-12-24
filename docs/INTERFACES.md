@@ -687,9 +687,18 @@ separate first-attempt/retry category counts and denominators excluding
 infrastructure/invalid cases, and fault-injection counts based on actual
 recorded/evaluator metadata rather than empty placeholder lists.
 
-`scripts/validation/benchmark_protocol_validation.py` performs static
-pre-execution protocol/scenario validation without launching the stack or
-modifying manifests: it checks scenario/seed generation, selector/object/
+`scripts/benchmark_runner_supervised.py` is the signal-safe outer-supervision
+entry point for bounded live runner invocations: it runs the unchanged runner
+in a separate session, intercepts outer SIGINT/SIGTERM/SIGHUP, cancels the
+active instruction CLI gracefully with SIGINT, applies bounded
+SIGINT→SIGTERM→SIGKILL escalation when required, stops launch/proxy process
+groups for startup/no-CLI phases or at the overall bound, preserves partial
+attempt directories/logs/trace/snapshot references, writes
+`supervisor_events.jsonl` and per-attempt interruption sidecars, and classifies
+interrupted attempts as `infrastructure_interruption` without changing safety
+or protocol behavior. `scripts/validation/benchmark_protocol_validation.py`
+performs static pre-execution protocol/scenario validation without launching
+the stack or modifying manifests: it checks scenario/seed generation, selector/object/
 protected-object/destination/region existence and uniqueness, instruction
 parser support and attribute/color/relation consistency, criteria/instruction
 family alignment, pre-satisfied initial goals, expected-status/classification

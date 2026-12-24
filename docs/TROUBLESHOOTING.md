@@ -903,7 +903,13 @@ dependency validation** from **potential issues** for future work.
   build/freeze/verify and runner loading; protocol errors identify the exact
   episode/selector/instruction/fault-metadata mismatch to fix in a versioned
   manifest revision (preserve old manifests/attempts and record exact field
-  diffs).
+  diffs). Invoke live runner batches through
+  `scripts/benchmark_runner_supervised.py` so an outer maintenance
+  timeout/SIGINT/SIGTERM cancels the instruction CLI gracefully instead of
+  hitting the runner's rclpy signal handlers and invalidating the evaluator
+  context; inspect `supervisor_events.jsonl` and per-attempt
+  `supervisor_interruption.json` for escalation actions and preserved partial
+  metadata.
 
 ### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
 

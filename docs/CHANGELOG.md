@@ -51,28 +51,46 @@ All notable changes to `embodied_agent` are documented in this file.
   category counts and conditional denominators excluding infrastructure/invalid
   cases; generic runner exceptions with host-stall evidence or infrastructure
   secondary categories classify as infrastructure interruption.
+- **Signal-safe supervised benchmark runner:** added
+  `scripts/benchmark_runner_supervised.py` around the unchanged frozen runner
+  (outside stored manifest software map; manifest hash unchanged). It isolates
+  the runner session, intercepts outer SIGINT/SIGTERM/SIGHUP, cancels the active
+  instruction CLI with SIGINT first, applies bounded SIGINT→SIGTERM→SIGKILL
+  escalation, stops launch/proxy groups only for no-CLI/startup phases or at
+  the overall bound, prevents default rclpy handlers from tearing down the
+  evaluator context, preserves partial attempt directories/logs/trace/snapshot
+  references, writes supervisor events/sidecars, classifies interrupted attempts
+  as `infrastructure_interruption` with raw pre-supervisor values preserved,
+  and refreshes aggregation. Added five regression tests covering CLI
+  cancellation, stuck-CLI escalation, startup launch stop, partial metadata and
+  argument forwarding.
 - **Corrected Smoke v2 live execution status:** static protocol validation
-  passes zero errors. One pre-final corrected-protocol attempt (archived hash
-  `5cd763e5…`) reached nominal readiness and submitted the seed-1001
-  instruction, then the independent monitor latched `ESTOP` on external host
-  scheduling gaps (`joint_state_stale 4.145 s wall`, `clock_stall`; per-CPU
-  scheduler max 4.2737 s; `/clock`/`/joint_states`/`/tf` max gaps
-  4.129–4.1342 s; peak load1 16.836; peak RSS 4436.84 MiB; min available
-  2883.14 MiB). The bounded maintenance shell terminated the wrapper/CLI at its
-  600 s timeout (`CANCELLED`/`CANCEL_GRACE_EXPIRED`, 562.203 s); the runner
-  then hit an invalid rcl context while final snapshots, recorded raw
-  `status=error` with no independent evaluation (pre-fix classification).
-  After fixing host-stall exception classification and refreezing final v2,
-  preflight blocked with a **1.2067 s** host scheduling canary without
-  launching (0 final-manifest attempts/evaluations; 11/12 episodes not_run; no
-  repeated identical retries). Evidence under `artifacts/benchmarks/runs/
-  5cd763e5…/` and `artifacts/benchmarks/preflight_sessions/smoke_v2/`; status
-  is BLOCKED/PARTIAL and not a manipulation reliability estimate.
-- **Tests/verification:** Ruff check/format clean (290 files); **502 unit
+  passes zero errors. Final-manifest bounded run (`0929837f…`) attempted seeds
+  1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
+  rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause latch
+  episodes: 1001/1002 readiness `joint_state_stale` latches (scheduler max
+  2.0009 s / 0.8203 s; no instruction submitted); 1003 readiness nominal/
+  instruction submitted, initial observation attempt 1 failed
+  `MISSING_OBSERVATION` after host stalls, monitor latched `ESTOP` on
+  `clock_stall` + `joint_state_stale 2.515 s` (scheduler max 3.1063 s; stream
+  max gaps 3.0679–3.0836 s), supervisor graceful CLI cancellation
+  (`CANCELLED`/`CANCEL_GRACE_EXPIRED` at 617.087 s; wall 660.367 s), launch
+  shutdown rc 0 and no invalid-context traceback. Aggregation: 3
+  `infrastructure_interruption`, 9 `not_run`, 0 task success/failure, 0
+  skills/contact faults/operator resets; first-attempt categories identical;
+  retry attempts 0; seed-1003 peak load1 9.837, peak RSS 4197.48 MiB, min
+  available 3283.47 MiB. Exact remaining first attempts: seeds 1004–1012;
+  seeds 1001/1002 error retry-eligible under policy later. Preserved archived
+  pre-final attempt under `5cd763e5…` remains with earlier host-stall/
+  invalid-context evidence. Evidence under `artifacts/benchmarks/runs/
+  0929837f…/`, `runs/5cd763e5…/`, `preflight_sessions/smoke_v2/`; status is
+  BLOCKED/PARTIAL and not a manipulation reliability estimate.
+- **Tests/verification:** Ruff check/format clean (292 files); **507 unit
   passed**; **48 architecture passed**; **16 sim non-render passed**;
-  **8 render passed**; **45 integration non-render non-model passed**; colcon
-  build 10 packages 1m21s; colcon test 22/0/0/0 1m2s; manifest verify PASS
-  (live hashes, protocol validation, documented profile overlaps); `git
+  **8 render passed** (final isolated run; one parallel-run host clock-stall
+  failure passed on isolated rerun); **45 integration non-render non-model
+  passed**; colcon test 22/0/0/0; manifest verify PASS (live hashes, protocol
+  validation, documented profile overlaps, manifest hash unchanged); `git
   diff --check` clean. Larger suites and held-out seeds 9001–9100 remain
   **NOT RUN** and untouched.
 

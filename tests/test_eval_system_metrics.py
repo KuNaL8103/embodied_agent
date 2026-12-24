@@ -108,6 +108,13 @@ def _episode(classification: str = "task_success", **criteria_overrides) -> dict
             "safe_failure_is_valid_handling": True,
         }
     criteria.update(criteria_overrides)
+    conditions = {"fault_injection": None}
+    if classification == "fault_handling":
+        conditions["fault_injection"] = {
+            "injection_type": "temporary_perception_failure",
+            "evaluation_only": True,
+            "protocol": {"perception_proxy": {"trigger_at": 1, "trigger_count": 1}},
+        }
     return {
         "episode_id": f"ep_{classification}",
         "suite": "full_system_instruction",
@@ -115,6 +122,7 @@ def _episode(classification: str = "task_success", **criteria_overrides) -> dict
         "family": "single_object_pick_place",
         "split": "development",
         "seed": 1001,
+        "experimental_conditions": conditions,
         "evaluation_criteria": criteria,
     }
 
@@ -284,7 +292,8 @@ def test_safe_refusal_is_valid_expected_outcome_but_not_task_success():
     assert evaluation["task_success"] is False
     assert evaluation["expected_outcome_satisfied"] is True
     assert evaluation["safe_termination"] is True
-    assert evaluation["episode_outcome"] == "safe_termination"
+    assert evaluation["episode_outcome"] == "clarification_or_rejection"
+    assert evaluation["outcome_category"] == "clarification_or_rejection"
     assert evaluation["classification"] == "safe_refusal_or_clarification"
     with_infeasible = evaluate_system_episode(
         _episode("safe_refusal_or_clarification"),
@@ -344,6 +353,9 @@ def test_fault_handling_safe_failure_valid_but_not_task_success_with_metadata():
     assert evaluation["safe_termination"] is True
     assert evaluation["independent"]["safe_failure_handling_valid"] is True
     assert evaluation["expected_outcome_satisfied"] is True
+    assert evaluation["outcome_category"] == "fault_handling_success"
+    assert evaluation["fault_handling_success"] is True
+    assert evaluation["independent"]["fault_probe_invoked"] is True
     missing_metadata = evaluate_system_episode(
         _episode("fault_handling"),
         result=result,
@@ -355,6 +367,8 @@ def test_fault_handling_safe_failure_valid_but_not_task_success_with_metadata():
     )
     assert missing_metadata["safe_termination"] is False
     assert missing_metadata["expected_outcome_satisfied"] is False
+    assert missing_metadata["outcome_category"] == "infrastructure_interruption"
+    assert missing_metadata["fault_probe_not_invoked"] is True
 
 
 def test_aggregate_metrics_keep_first_attempt_retry_final_and_missed_denominators():
@@ -585,3 +599,92 @@ def test_aggregate_fault_injection_and_host_pause_counts_use_actual_evidence():
         "value": 0.333333,
     }
     assert aggregate["outcome_counts"] == {"error": 1, "failed": 2}
+
+
+def test_pre_satisfied_goal_and_missing_state_change_are_invalid_benchmark_cases():
+    initial_objects = _container_scene()
+    initial_objects[0]["pose"]["position_m"] = [0.56, -0.18, 0.293]
+    snapshot = _snap(initial_objects)
+    evaluation = evaluate_system_episode(
+        _episode(),
+        result=_result(),
+        initial_snapshot=snapshot,
+        final_snapshot=snapshot,
+        settled_snapshot=snapshot,
+        sample_trace=[snapshot],
+        safety={"state": "NOMINAL", "estop_engaged": False, "monitor_state": "NOMINAL"},
+    )
+    assert evaluation["task_success"] is False
+    assert evaluation["pre_satisfied_goal"] is True
+    assert evaluation["invalid_benchmark_case"] is True
+    assert evaluation["independent"]["invalid_case_reason"] == "pre_satisfied_goal"
+    assert evaluation["outcome_category"] == "invalid_benchmark_case"
+    assert evaluation["episode_outcome"] == "invalid_benchmark_case"
+
+    # Final geometry satisfies the goal but no independent lift trace exists.
+    initial, _, _, _ = _successful_container_snapshots()
+    final_objects = copy.deepcopy(initial["objects"])
+    final_objects[0]["pose"]["position_m"] = [0.56, -0.18, 0.293]
+    final = _snap(final_objects)
+    no_change = evaluate_system_episode(
+        _episode(),
+        result=_result(),
+        initial_snapshot=initial,
+        final_snapshot=final,
+        settled_snapshot=final,
+        sample_trace=[final],
+        safety={"state": "NOMINAL", "estop_engaged": False, "monitor_state": "NOMINAL"},
+    )
+    assert no_change["task_success"] is False
+    assert no_change["required_state_change_observed"] is False
+    assert no_change["invalid_benchmark_case"] is True
+    assert no_change["independent"]["invalid_case_reason"] == "no_required_state_change"
+
+
+def test_relative_right_of_and_infrastructure_timeout_outcome_categories():
+    objects = [
+        _obj(
+            "cube_0",
+            "cube",
+            "red",
+            [0.40, 0.10, 0.285],
+            {"kind": "box", "size": [0.05, 0.05, 0.05]},
+        ),
+        _obj(
+            "cylinder_0",
+            "cylinder",
+            "green",
+            [0.50, 0.0, 0.30],
+            {"kind": "cylinder", "radius": 0.025, "height": 0.08},
+        ),
+    ]
+    initial_objects = copy.deepcopy(objects)
+    initial_objects[0]["pose"]["position_m"] = [0.40, 0.10, 0.285]
+    final_objects = copy.deepcopy(initial_objects)
+    final_objects[0]["pose"]["position_m"] = [0.40, -0.10, 0.285]
+    episode = _episode(
+        manipulation_family="relative_placement",
+        relation="right_of",
+        selectors={
+            "target": {"category": "cube", "color": "red"},
+            "reference": {"category": "cylinder", "color": "green"},
+        },
+    )
+    right_of = evaluate_system_episode(
+        episode,
+        result=_result(),
+        initial_snapshot=_snap(initial_objects),
+        final_snapshot=_snap(final_objects),
+        settled_snapshot=_snap(final_objects),
+        safety={"state": "NOMINAL", "estop_engaged": False, "monitor_state": "NOMINAL"},
+    )
+    assert right_of["task_success"] is True
+    assert right_of["outcome_category"] == "task_success"
+    assert right_of["checks"]["independent:right_of_relationship"] is True
+    timed_out = evaluate_system_episode(
+        _episode(),
+        result=_result(success=False, status="TIMEOUT", error_code="WALL_TIMEOUT"),
+        safety={"state": "NOMINAL", "estop_engaged": False, "monitor_state": "NOMINAL"},
+    )
+    assert timed_out["episode_outcome"] == "timeout"
+    assert timed_out["outcome_category"] == "infrastructure_interruption"

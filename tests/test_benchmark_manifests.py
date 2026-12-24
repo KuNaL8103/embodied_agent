@@ -60,11 +60,22 @@ def test_all_manifests_build_deterministically_with_required_profiles_and_counts
                 assert item["seed"] in HELD_OUT_SEEDS
                 assert item["split"] == "held_out"
     smoke = validate_manifest(
-        first["full_system_instruction_smoke_v1.json"], execution_mode="development"
+        first["full_system_instruction_smoke_v2.json"], execution_mode="development"
     )
     assert smoke["episode_count"] == 12
     assert smoke["development_episode_count"] == 12
     assert len(smoke["family_counts"]) >= 6
+    assert smoke["manifest_id"] == "full_system_instruction_smoke_v2"
+    assert smoke["manifest_version"] == 2
+    smoke_manifest = first["full_system_instruction_smoke_v2.json"]
+    assert smoke_manifest["evaluation_mode_policy"]["autonomous_nodes_eval_mode"] is False
+    assert smoke_manifest["protocol_revision"] == "smoke_v2_protocol_corrections"
+    assert all(
+        episode["configuration"]["independent_evaluation_mode"] == "evaluator_ground_truth"
+        and episode["configuration"]["autonomous_eval_mode"] is False
+        and episode["configuration"]["autonomous_packages_eval_mode"] is False
+        for episode in smoke_manifest["episodes"]
+    )
     standard = validate_manifest(
         first["full_system_instruction_standard_v1.json"], execution_mode=None
     )
@@ -148,7 +159,7 @@ def test_held_out_manifests_are_gated_in_development_mode():
         episode = manifest["episodes"][0]
         assert episode_allowed_in_mode(episode, "development") is False
         assert episode_allowed_in_mode(episode, "held_out_evaluation") is True
-    smoke = manifests["full_system_instruction_smoke_v1.json"]
+    smoke = manifests["full_system_instruction_smoke_v2.json"]
     assert validate_manifest(smoke, execution_mode="development")["episode_count"] == 12
     assert all(episode_allowed_in_mode(item, "development") for item in smoke["episodes"])
 

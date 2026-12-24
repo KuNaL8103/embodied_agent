@@ -895,7 +895,15 @@ dependency validation** from **potential issues** for future work.
   confirmed `instruction_submitted` when the CLI exits before readiness.
   When host scheduling stalls repeatedly force monitor e-stops before
   instruction submission, preserve attempts and stop bounded retries instead of
-  weakening safety thresholds or endlessly retrying.
+  weakening safety thresholds or endlessly retrying. Preflight blocks on
+  scheduling canaries (≥0.75 s blocker, ≥0.5 s warning) are intentional: save
+  the preflight report, wait for a quiet host window, and never pass a
+  weakened canary or safety threshold. Corrected Smoke v2 manifests are also
+  checked by `scripts/validation/benchmark_protocol_validation.py` during
+  build/freeze/verify and runner loading; protocol errors identify the exact
+  episode/selector/instruction/fault-metadata mismatch to fix in a versioned
+  manifest revision (preserve old manifests/attempts and record exact field
+  diffs).
 
 ### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
 

@@ -32,6 +32,8 @@ DEFAULT_TOLERANCES: dict[str, dict[str, float]] = {
     },
     "relative_placement": {
         "relation_tolerance_m": 0.005,
+        "near_distance_m": 0.16,
+        "min_target_displacement_m": 0.030,
         "same_table_z_tolerance_m": 0.10,
         "max_settle_drift_m": 0.012,
         "max_reference_displacement_m": 0.020,
@@ -42,6 +44,7 @@ DEFAULT_TOLERANCES: dict[str, dict[str, float]] = {
         "z_support_tolerance_m": 0.020,
         "min_footprint_overlap_fraction": 0.50,
         "max_tilt_rad": 0.35,
+        "min_target_displacement_m": 0.020,
         "max_settle_drift_m": 0.012,
         "max_support_displacement_m": 0.020,
         "max_other_displacement_m": 0.030,
@@ -51,6 +54,7 @@ DEFAULT_TOLERANCES: dict[str, dict[str, float]] = {
         "z_support_tolerance_m": 0.020,
         "min_footprint_overlap_fraction": 0.50,
         "max_tilt_rad": 0.35,
+        "min_target_displacement_m": 0.020,
         "max_settle_drift_m": 0.012,
         "max_support_displacement_m": 0.020,
         "max_other_displacement_m": 0.030,
@@ -242,6 +246,120 @@ def _half_extent_y(obj: dict[str, Any]) -> float:
     corners = _footprint_corners(obj)
     ys = [p[1] for p in corners]
     return 0.5 * (max(ys) - min(ys))
+
+
+def _half_extent_x(obj: dict[str, Any]) -> float:
+    corners = _footprint_corners(obj)
+    xs = [p[0] for p in corners]
+    return 0.5 * (max(xs) - min(xs))
+
+
+def _relative_relation_satisfied(
+    target: dict[str, Any],
+    reference: dict[str, Any],
+    relation: str,
+    tolerance: float,
+    *,
+    near_distance_m: float = 0.16,
+) -> bool:
+    tx, ty = float(target["position_m"][0]), float(target["position_m"][1])
+    rx, ry = float(reference["position_m"][0]), float(reference["position_m"][1])
+    normalized = str(relation or "left_of").lower()
+    if normalized == "left_of":
+        return ty - _half_extent_y(target) >= ry + _half_extent_y(reference) - tolerance
+    if normalized == "right_of":
+        return ty + _half_extent_y(target) <= ry - _half_extent_y(reference) + tolerance
+    if normalized == "in_front_of":
+        # D9: +x is forward/away from the robot, so "in front of" is closer to the robot.
+        return tx + _half_extent_x(target) <= rx - _half_extent_x(reference) + tolerance
+    if normalized == "behind":
+        return tx - _half_extent_x(target) >= rx + _half_extent_x(reference) - tolerance
+    if normalized == "near":
+        return math.hypot(tx - rx, ty - ry) <= near_distance_m + tolerance
+    raise EvaluationError(f"unsupported relative relation {relation!r}")
+
+
+def _stack_pair_satisfied(
+    upper: dict[str, Any],
+    lower: dict[str, Any],
+    *,
+    z_tolerance: float,
+    min_overlap: float,
+    max_tilt: float,
+) -> bool:
+    upper_h = _object_extents(upper)[2]
+    lower_h = _object_extents(lower)[2]
+    upper_bottom = float(upper["position_m"][2]) - upper_h / 2.0
+    lower_top = float(lower["position_m"][2]) + lower_h / 2.0
+    overlap = _footprint_overlap_fraction(upper, lower)
+    upper_tilt = _tilt(upper["orientation_xyzw"])
+    lower_tilt = _tilt(lower["orientation_xyzw"])
+    return bool(
+        abs(upper_bottom - lower_top) <= z_tolerance
+        and float(upper["position_m"][2]) > float(lower["position_m"][2])
+        and overlap >= min_overlap
+        and max(upper_tilt, lower_tilt) <= max_tilt
+    )
+
+
+def _finalize_checks(
+    result: dict[str, Any],
+    checks: dict[str, bool],
+    failures: list[str],
+    *,
+    initial_goal_satisfied: bool,
+    required_state_change_observed: bool,
+) -> None:
+    # Goal satisfaction is evaluated independently from motion/validity guard
+    # checks so an invalid/pre-satisfied benchmark case still reports whether
+    # the final state met the geometric goal predicates.
+    goal_check_names = {
+        "inside_container_xy",
+        "on_container_floor",
+        "inside_marked_region_xy",
+        "left_of_relationship",
+        "right_of_relationship",
+        "in_front_of_relationship",
+        "behind_relationship",
+        "near_relationship",
+        "relation_satisfied",
+        "target_on_support_supported",
+        "target_on_support_footprint_overlap",
+        "target_on_support_upright",
+        "second_target_on_target_supported",
+        "second_target_on_target_footprint_overlap",
+        "second_target_on_target_upright",
+        "stacking_order_preserved",
+        "final_region_containment",
+    }
+    present_goal_checks = [bool(value) for key, value in checks.items() if key in goal_check_names]
+    final_goal_satisfied = bool(present_goal_checks) and all(present_goal_checks)
+    _check(
+        checks,
+        failures,
+        "goal_not_pre_satisfied",
+        not initial_goal_satisfied,
+        "goal already satisfied at initial snapshot (pre_satisfied_goal)",
+    )
+    _check(
+        checks,
+        failures,
+        "required_state_change_observed",
+        bool(required_state_change_observed),
+        "no required physical state change observed",
+    )
+    result["metrics"].update(
+        {
+            "initial_goal_satisfied": bool(initial_goal_satisfied),
+            "pre_satisfied_goal": bool(initial_goal_satisfied),
+            "required_state_change_observed": bool(required_state_change_observed),
+            "final_goal_satisfied": bool(final_goal_satisfied),
+        }
+    )
+    result["final_goal_satisfied"] = bool(final_goal_satisfied)
+    result["pre_satisfied_goal"] = bool(initial_goal_satisfied)
+    result["required_state_change_observed"] = bool(required_state_change_observed)
+    result["success"] = bool(all(bool(value) for value in checks.values()))
 
 
 def _polygon_area(points: list[tuple[float, float]]) -> float:
@@ -515,21 +633,27 @@ def evaluate_episode(
                     "horizontal_transport_m": _horizontal_distance(target_before, target_final),
                 }
             )
+            lift_ok = lift_m is not None and lift_m >= tolerances["min_lift_m"]
             _check(
                 checks,
                 failures,
                 "physically_lifted",
-                lift_m is not None and lift_m >= tolerances["min_lift_m"],
+                lift_ok,
                 f"max observed lift {lift_m!r} m < {tolerances['min_lift_m']} m",
+            )
+            transport_ok = (
+                _horizontal_distance(target_before, target_final) >= tolerances["min_transport_m"]
             )
             _check(
                 checks,
                 failures,
                 "transported",
-                _horizontal_distance(target_before, target_final) >= tolerances["min_transport_m"],
+                transport_ok,
                 "target did not move enough horizontally",
             )
+            required_state_change_observed = bool(lift_ok and transport_ok)
             dest_selector = selectors.get("destination", {})
+            initial_goal_satisfied = False
             if is_container:
                 container = select_ground_truth_object(initial_snapshot, dest_selector)
                 container_id = container["object_id"]
@@ -571,12 +695,34 @@ def evaluate_episode(
                     floor_ok,
                     f"target bottom {target_bottom:.4f} m vs floor {floor_z:.4f} m",
                 )
+                # Initial-state goal satisfaction (detect pre-satisfied/trivial case).
+                before_corners = _footprint_corners(target_before)
+                before_cx = float(container["position_m"][0])
+                before_cy = float(container["position_m"][1])
+                before_inside = all(
+                    abs(px - before_cx) <= half_x + tol and abs(py - before_cy) <= half_y + tol
+                    for px, py in before_corners
+                ) and (
+                    abs(float(target_before["position_m"][0]) - before_cx) <= half_x + tol
+                    and abs(float(target_before["position_m"][1]) - before_cy) <= half_y + tol
+                )
+                before_bottom = (
+                    float(target_before["position_m"][2]) - _object_extents(target_before)[2] / 2.0
+                )
+                before_floor_ok = (
+                    floor_z - float(tolerances["container_floor_lower_m"])
+                    <= before_bottom
+                    <= floor_z + float(tolerances["container_floor_upper_m"])
+                )
+                initial_goal_satisfied = bool(before_inside and before_floor_ok)
                 result["metrics"].update(
                     {
                         "container_object_id": container_id,
                         "container_floor_z_m": floor_z,
                         "target_bottom_z_m": target_bottom,
                         "container_delta_xy_m": [dx, dy],
+                        "initial_inside_container_xy": bool(before_inside),
+                        "initial_on_container_floor": bool(before_floor_ok),
                     }
                 )
                 watched = [target_id]
@@ -597,12 +743,20 @@ def evaluate_episode(
                     inside,
                     f"target not inside region: dx={dx:.4f} dy={dy:.4f}",
                 )
+                initial_inside = (
+                    abs(float(target_before["position_m"][0]) - region_center[0])
+                    <= region_size[0] / 2.0 + tol
+                    and abs(float(target_before["position_m"][1]) - region_center[1])
+                    <= region_size[1] / 2.0 + tol
+                )
+                initial_goal_satisfied = bool(initial_inside)
                 result["metrics"].update(
                     {
                         "region_name": region.get("name", ""),
                         "region_center_xy_m": region_center,
                         "region_size_xy_m": region_size,
                         "region_delta_xy_m": [dx, dy],
+                        "initial_inside_marked_region_xy": bool(initial_inside),
                     }
                 )
                 watched = [target_id]
@@ -628,7 +782,13 @@ def evaluate_episode(
                 max_other <= float(tolerances["max_other_displacement_m"]),
                 f"other object moved {max_other:.4f} m",
             )
-            result["success"] = all(bool(value) for value in checks.values())
+            _finalize_checks(
+                result,
+                checks,
+                failures,
+                initial_goal_satisfied=initial_goal_satisfied,
+                required_state_change_observed=required_state_change_observed,
+            )
 
         elif family == "relative_placement":
             target_before = select_ground_truth_object(initial_snapshot, selectors["target"])
@@ -639,12 +799,27 @@ def evaluate_episode(
             reference_final = final.get(reference_id)
             if target_final is None or reference_final is None:
                 raise EvaluationError("target or reference missing from final ground truth")
-            target_y = float(target_final["position_m"][1])
-            target_half_y = _half_extent_y(target_final)
-            reference_y = float(reference_final["position_m"][1])
-            reference_half_y = _half_extent_y(reference_final)
+            relation = str(
+                (case.get("evaluation", {}) or {}).get("relation", "left_of") or "left_of"
+            ).lower()
             relation_tol = float(tolerances["relation_tolerance_m"])
-            left_of = target_y - target_half_y >= reference_y + reference_half_y - relation_tol
+            near_distance = float(tolerances.get("near_distance_m", 0.16))
+            relation_ok = _relative_relation_satisfied(
+                target_final,
+                reference_final,
+                relation,
+                relation_tol,
+                near_distance_m=near_distance,
+            )
+            initial_relation_ok = _relative_relation_satisfied(
+                target_before,
+                reference_before,
+                relation,
+                relation_tol,
+                near_distance_m=near_distance,
+            )
+            target_disp = _distance(target_before["position_m"], target_final["position_m"])
+            target_moved = target_disp >= float(tolerances.get("min_target_displacement_m", 0.030))
             same_table = abs(
                 float(target_final["position_m"][2]) - float(reference_final["position_m"][2])
             ) <= float(tolerances["same_table_z_tolerance_m"])
@@ -657,16 +832,20 @@ def evaluate_episode(
                 {
                     "target_object_id": target_id,
                     "reference_object_id": reference_id,
+                    "relation": relation,
+                    "initial_relation_satisfied": bool(initial_relation_ok),
                     "initial_target_position_m": target_before["position_m"],
                     "final_target_position_m": target_final["position_m"],
                     "final_reference_position_m": reference_final["position_m"],
+                    "target_displacement_m": target_disp,
                     "delta_xy_m": [
                         float(target_final["position_m"][0])
                         - float(reference_final["position_m"][0]),
-                        target_y - reference_y,
+                        float(target_final["position_m"][1])
+                        - float(reference_final["position_m"][1]),
                     ],
-                    "target_half_extent_y_m": target_half_y,
-                    "reference_half_extent_y_m": reference_half_y,
+                    "target_half_extent_y_m": _half_extent_y(target_final),
+                    "reference_half_extent_y_m": _half_extent_y(reference_final),
                     "reference_displacement_m": reference_disp,
                     "other_displacements_m": others,
                 }
@@ -674,9 +853,21 @@ def evaluate_episode(
             _check(
                 checks,
                 failures,
-                "left_of_relationship",
-                left_of,
-                f"target y={target_y}, ref y={reference_y}",
+                f"{relation}_relationship",
+                relation_ok,
+                f"relation {relation} not satisfied: target={target_final['position_m']} "
+                f"reference={reference_final['position_m']}",
+            )
+            if relation != "left_of":
+                checks["relation_satisfied"] = bool(relation_ok)
+            else:
+                checks["relation_satisfied"] = bool(relation_ok)
+            _check(
+                checks,
+                failures,
+                "target_moved",
+                target_moved,
+                f"target moved {target_disp:.4f} m < minimum",
             )
             _check(checks, failures, "same_table_level", same_table, "target/reference z differ")
             _check(
@@ -702,7 +893,13 @@ def evaluate_episode(
                 max_drift_m=float(tolerances["max_settle_drift_m"]),
                 max_speed_m_s=float(tolerances["max_speed_m_s"]),
             )
-            result["success"] = all(bool(value) for value in checks.values())
+            _finalize_checks(
+                result,
+                checks,
+                failures,
+                initial_goal_satisfied=bool(initial_relation_ok),
+                required_state_change_observed=bool(target_moved),
+            )
 
         elif family in ("two_block_stack", "three_block_stack"):
             target_before = select_ground_truth_object(initial_snapshot, selectors["target"])
@@ -720,6 +917,9 @@ def evaluate_episode(
             stack_pairs: list[tuple[str, str, str]] = [("target_on_support", target_id, support_id)]
             watched = [target_id, support_id]
             others_exclude = {target_id, support_id}
+            initial_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = [
+                (target_before, support_before)
+            ]
             if family == "three_block_stack":
                 second_before = select_ground_truth_object(
                     initial_snapshot, selectors["second_target"]
@@ -731,8 +931,36 @@ def evaluate_episode(
                 selected["second_target"] = second_id
                 # Stacking order: yellow on red, red on green.
                 stack_pairs.append(("second_target_on_target", second_id, target_id))
+                initial_pairs.append((second_before, target_before))
                 watched.append(second_id)
                 others_exclude.add(second_id)
+            initial_goal_satisfied = all(
+                _stack_pair_satisfied(
+                    upper,
+                    lower,
+                    z_tolerance=float(tolerances["z_support_tolerance_m"]),
+                    min_overlap=float(tolerances["min_footprint_overlap_fraction"]),
+                    max_tilt=float(tolerances["max_tilt_rad"]),
+                )
+                for upper, lower in initial_pairs
+            )
+            if family == "three_block_stack":
+                initial_goal_satisfied = bool(
+                    initial_goal_satisfied
+                    and float(support_before["position_m"][2])
+                    < float(target_before["position_m"][2])
+                    < float(second_before["position_m"][2])
+                )
+            min_target_disp = float(tolerances.get("min_target_displacement_m", 0.020))
+            target_displacement = _distance(target_before["position_m"], target_final["position_m"])
+            required_state_change_observed = target_displacement >= min_target_disp
+            if family == "three_block_stack":
+                second_displacement = _distance(
+                    second_before["position_m"], second_final["position_m"]
+                )
+                required_state_change_observed = bool(
+                    required_state_change_observed and second_displacement >= min_target_disp
+                )
             support_disp = _distance(support_before["position_m"], support_final["position_m"])
             _check(
                 checks,
@@ -792,6 +1020,7 @@ def evaluate_episode(
                     "selected_object_ids": selected,
                     "final_centers_m": {oid: final[oid]["position_m"] for oid in watched},
                     "support_displacement_m": support_disp,
+                    "target_displacement_m": target_displacement,
                 }
             )
             _settle_checks(
@@ -813,7 +1042,13 @@ def evaluate_episode(
                 max_other <= float(tolerances["max_other_displacement_m"]),
                 f"other object moved {max_other:.4f} m",
             )
-            result["success"] = all(bool(value) for value in checks.values())
+            _finalize_checks(
+                result,
+                checks,
+                failures,
+                initial_goal_satisfied=bool(initial_goal_satisfied),
+                required_state_change_observed=bool(required_state_change_observed),
+            )
 
         elif family == "push_region":
             target_before = select_ground_truth_object(initial_snapshot, selectors["target"])
@@ -831,6 +1066,12 @@ def evaluate_episode(
             inside = (
                 abs(float(final_center[0]) - region_center[0]) <= region_size[0] / 2.0 + region_tol
                 and abs(float(final_center[1]) - region_center[1])
+                <= region_size[1] / 2.0 + region_tol
+            )
+            initial_inside = (
+                abs(float(initial_center[0]) - region_center[0])
+                <= region_size[0] / 2.0 + region_tol
+                and abs(float(initial_center[1]) - region_center[1])
                 <= region_size[1] / 2.0 + region_tol
             )
             # Lateral deviation from the ideal line initial -> region center.
@@ -859,6 +1100,7 @@ def evaluate_episode(
                     "region_center_xy_m": region_center,
                     "region_size_xy_m": region_size,
                     "lateral_deviation_m": lateral,
+                    "initial_inside_marked_region_xy": bool(initial_inside),
                     "other_displacements_m": others,
                 }
             )
@@ -899,7 +1141,15 @@ def evaluate_episode(
                 max_drift_m=float(tolerances["max_settle_drift_m"]),
                 max_speed_m_s=float(tolerances["max_speed_m_s"]),
             )
-            result["success"] = all(bool(value) for value in checks.values())
+            _finalize_checks(
+                result,
+                checks,
+                failures,
+                initial_goal_satisfied=bool(initial_inside),
+                required_state_change_observed=bool(
+                    displacement >= float(tolerances["min_displacement_m"])
+                ),
+            )
 
         elif family == "grasp_slip_stress":
             target_before = select_ground_truth_object(initial_snapshot, selectors["target"])
@@ -972,6 +1222,18 @@ def evaluate_episode(
                 max_drift_m=float(tolerances["max_settle_drift_m"]),
                 max_speed_m_s=float(tolerances["max_speed_m_s"]),
             )
+            result["final_goal_satisfied"] = bool(all(bool(v) for v in checks.values()))
+            result["pre_satisfied_goal"] = False
+            result["required_state_change_observed"] = bool(genuine_physical_slip)
+            result["initial_goal_satisfied"] = False
+            result["metrics"].update(
+                {
+                    "pre_satisfied_goal": False,
+                    "required_state_change_observed": bool(genuine_physical_slip),
+                    "final_goal_satisfied": bool(all(bool(v) for v in checks.values())),
+                    "initial_goal_satisfied": False,
+                }
+            )
             result["success"] = all(bool(value) for value in checks.values())
         else:
             raise EvaluationError(f"unsupported manipulation evaluation family {family!r}")
@@ -987,4 +1249,8 @@ def evaluate_episode(
             "failures": [f"evaluation_error: {type(exc).__name__}: {exc}"],
             "tolerances": {},
             "selectors": {},
+            "final_goal_satisfied": False,
+            "pre_satisfied_goal": False,
+            "required_state_change_observed": False,
+            "initial_goal_satisfied": None,
         }

@@ -525,3 +525,188 @@ def test_instruction_submission_metadata_distinguishes_cli_readiness_failures():
         )
         is True
     )
+
+
+def test_committed_runtime_profile_is_loaded_and_wired_into_launch_arguments(tmp_path):
+    profile = runner.load_runtime_profile(ROOT)
+    assert profile["camera_rate_hz"] == 0.25
+    assert profile["camera_width"] == 640 and profile["camera_height"] == 480
+    assert profile["thread_env"]["OMP_NUM_THREADS"] == "1"
+    assert profile["thread_env"]["OPENCV_FOR_THREADS_NUM"] == "1"
+    assert profile["thread_env"]["LP_NUM_THREADS"] == "2"
+    assert profile["planner_keep_alive"] == "10m"
+
+    episode = {
+        "episode_id": "ep",
+        "scenario": "basic_pick_place",
+        "seed": 1001,
+        "configuration": {"planner_model": "qwen2.5:1.5b-instruct"},
+    }
+    launch = runner.SystemLaunchProcess(episode=episode, run_dir=tmp_path / "run", ros_domain_id=99)
+    args = launch.build_launch_arguments(
+        eval_mode=True,
+        auxiliary_cpus="1,2,3,4,5,6,7",
+        safety_core_placement="auto",
+        runtime_profile=profile,
+    )
+    assert args["eval_mode"] == "true"
+    assert args["camera_rate"] == 0.25
+    assert args["camera_width"] == 640 and args["camera_height"] == 480
+    assert args["planner_timeout_s"] == 300.0
+    assert args["planner_keep_alive"] == "10m"
+    assert args["planner_num_thread"] == 6
+    assert args["perception_timeout"] == 420.0
+    assert args["scene_timeout"] == 420.0
+    assert args["observation_wait_timeout"] == 60.0
+    assert args["action_result_timeout_margin_s"] == 10.0
+    assert args["executive_tick_period_s"] == 0.02
+    assert args["auxiliary_nice"] == 10
+    assert args["auxiliary_cpus"] == "1,2,3,4,5,6,7"
+    assert args["safety_core_placement"] == "auto"
+    assert args["rviz"] == "false"
+
+    env = runner._runtime_subprocess_env(profile)
+    assert env["OMP_NUM_THREADS"] == "1"
+    assert env["OPENCV_FOR_THREADS_NUM"] == "1"
+    assert env["LP_NUM_THREADS"] == "2"
+
+
+def test_stream_gap_tracker_records_interarrival_gaps_and_summary():
+    tracker = runner._StreamGapTracker(threshold_s=0.5)
+    tracker.record("/clock", now=10.0)
+    tracker.record("/clock", now=10.1)
+    tracker.record("/clock", now=11.3)
+    tracker.record("/joint_states", now=1.0)
+    tracker.record("/joint_states", now=1.02)
+    summary = (
+        tracker.stream_gap_summary()
+        if hasattr(tracker, "stream_gap_summary")
+        else tracker.summary()
+    )
+    assert summary["topics"]["/clock"]["samples"] == 3
+    assert summary["topics"]["/clock"]["max_gap_s"] == 1.2
+    assert summary["topics"]["/clock"]["gaps_over_0_5s"] == 1
+    assert summary["topics"]["/clock"]["gaps_over_1_0s"] == 1
+    assert summary["topics"]["/joint_states"]["max_gap_s"] == 0.02
+    assert summary["max_gap_s"] == 1.2
+
+
+def test_fault_probe_guard_and_pre_submission_infrastructure_classification():
+    episode = {
+        "experimental_conditions": {
+            "fault_injection": {
+                "injection_type": "temporary_perception_failure",
+                "protocol": {"perception_proxy": {"trigger_at": 1, "trigger_count": 1}},
+            }
+        }
+    }
+    configured, invoked = runner._fault_probe_invoked(episode, [])
+    assert configured is True and invoked is False
+    records = [
+        {
+            "event": "trigger",
+            "injected": True,
+            "injection_type": "temporary_perception_failure",
+        }
+    ]
+    configured, invoked = runner._fault_probe_invoked(episode, records)
+    assert configured is True and invoked is True
+    wrong_type = [{"event": "trigger", "injected": True, "injection_type": "invalid_llm_plan"}]
+    assert runner._fault_probe_invoked(episode, wrong_type) == (True, False)
+
+    assert runner._pre_submission_infrastructure_failure(
+        {"status": "FAILED", "error_code": "SYSTEM_NOT_READY", "task_id": "", "trace_id": ""}
+    )
+    assert not runner._pre_submission_infrastructure_failure(
+        {"status": "FAILED", "error_code": "PRECONDITION_FAILED", "task_id": "", "trace_id": ""}
+    )
+    assert not runner._pre_submission_infrastructure_failure(
+        {"status": "FAILED", "error_code": "SYSTEM_NOT_READY", "task_id": "task-1"}
+    )
+
+
+def test_new_outcome_category_records_honor_retry_policy_and_category_accounting(tmp_path):
+    manifest = builder.build_full_system_manifest("smoke", builder.hash_bindings())
+    run_root = tmp_path / "runs"
+    first = manifest["episodes"][0]["episode_id"]
+    second = manifest["episodes"][1]["episode_id"]
+    failed_record = _fake_attempt(manifest, first, attempt=1, status="failed", task_success=False)
+    failed_record["outcome_category"] = "task_failure"
+    runner._write_json(runner._attempt_path(run_root, first, 1), failed_record)
+    runner._write_json(runner._case_path(run_root, first), failed_record)
+    timeout_record = _fake_attempt(manifest, second, attempt=1, status="error", task_success=False)
+    timeout_record["outcome_category"] = "infrastructure_interruption"
+    timeout_record["failure_category"] = "HOST_SCHEDULING_STALL"
+    runner._write_json(runner._attempt_path(run_root, second, 1), timeout_record)
+    runner._write_json(runner._case_path(run_root, second), timeout_record)
+
+    selected, skipped = runner.select_episodes(
+        manifest, run_root, retry_failed=True, max_episodes=3
+    )
+    selected_ids = {item["episode_id"] for item in selected}
+    assert first not in selected_ids
+    assert any(
+        item["episode_id"] == first and "not_retryable_under_policy" in item["reason"]
+        for item in skipped
+    )
+    # The infrastructure retry is selected under error retry_on; not_run episodes fill the batch.
+    assert second in selected_ids
+    assert len(selected) == 3
+    summary = runner.aggregate_run_summary(manifest, run_root)
+    categories = summary["aggregation"]["outcome_category_counts"]
+    assert categories["task_failure"] == 1
+    assert categories["infrastructure_interruption"] == 1
+    assert summary["aggregation"]["first_attempt_outcome_category_counts"]["task_failure"] == 1
+
+
+def test_exception_outcome_category_marks_host_stall_and_secondary_as_infrastructure():
+    assert (
+        runner._exception_outcome_category(
+            "HOST_SCHEDULING_STALL", [], {"host_stall_detected": True}
+        )
+        == "infrastructure_interruption"
+    )
+    assert (
+        runner._exception_outcome_category("OTHER", ["HOST_SCHEDULING_STALL"], {})
+        == "infrastructure_interruption"
+    )
+    assert (
+        runner._exception_outcome_category("OTHER", [], {"host_stall_detected": True})
+        == "infrastructure_interruption"
+    )
+    assert (
+        runner._exception_outcome_category("OTHER", [], {"host_stall_detected": False})
+        == "task_failure"
+    )
+    assert (
+        runner._exception_outcome_category("OTHER", [], {}, preflight_failure=True)
+        == "infrastructure_interruption"
+    )
+
+
+def test_classify_generic_failure_marks_host_stall_primary():
+    category, secondary, stall = runner._classify_generic_failure(
+        RuntimeError("evaluation client interrupted"),
+        launch_process=None,
+        log_text="safety monitor scheduling gap observed: 2.5 s",
+        scheduler_summary={"max_gap_s": 2.7, "global_stall_detected": True},
+    )
+    assert category == "HOST_SCHEDULING_STALL"
+    assert secondary == ["HOST_SCHEDULING_STALL"]
+    assert stall["host_stall_detected"] is True
+
+
+def test_runner_load_rejects_protocol_invalid_smoke_manifest(tmp_path):
+    import embodied_eval.benchmark_manifest as manifest_mod
+
+    manifest = builder.build_full_system_manifest("smoke", builder.hash_bindings())
+    bad = copy.deepcopy(manifest)
+    bad["episodes"][0]["evaluation_criteria"]["selectors"]["target"]["color"] = "green"
+    bad = manifest_mod.finalize_manifest(bad)
+    path = tmp_path / "protocol_bad_smoke.json"
+    path.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ValueError, match="protocol validation failed"):
+        runner._load_manifest_for_cli(
+            type("Args", (), {"manifest": str(path), "execution_mode": "development"})(),
+            verify_live=False,
+        )

@@ -116,6 +116,8 @@ def test_configuration_hashes_change_with_scenario_definition_and_seed():
         "stacking",
         "pushing",
         "obstacle_scene",
+        "obstacle_pick_place",
+        "pushing_benchmark",
         "cluttered_scene",
         "object_library_showcase",
         "grasp_validation_cube",

@@ -1,0 +1,1574 @@
+{
+  "corrected_v2_manifest_hash": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+  "corrected_v2_manifest_id": "full_system_instruction_smoke_v2",
+  "description": "Exact field-level differences between preserved Smoke v1 manifests (executed b4395f69 and refrozen 88209efb) and corrected Smoke v2. Software/config hash binding changes reflect runtime/evaluator/protocol edits and committed scenario/runtime profile; episode protocol corrections are listed per seed.",
+  "executed_v1_to_v2": {
+    "config_hash_changed": true,
+    "corrected_manifest_hash": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+    "corrected_manifest_id": "full_system_instruction_smoke_v2",
+    "episode_changes": [
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1001
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1001
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+            "executed": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1001"
+          }
+        },
+        "family": "single_object_pick_place",
+        "new_episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+        "old_episode_id": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1001",
+        "seed": 1001
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "spatial_placement",
+              "seed": 1002
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "spatial_placement",
+              "seed": 1002
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+            "executed": "full_system_instruction_smoke_v1__spatially_conditioned_placement__seed_1002"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "relation": "right_of",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Move the red cube to the right of the green cylinder.",
+            "executed": "Place the red cube to the left of the green cylinder."
+          }
+        },
+        "family": "spatially_conditioned_placement",
+        "new_episode_id": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+        "old_episode_id": "full_system_instruction_smoke_v1__spatially_conditioned_placement__seed_1002",
+        "seed": 1002
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "sorting",
+              "seed": 1003
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "sorting",
+              "seed": 1003
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+            "executed": "full_system_instruction_smoke_v1__multi_object_sorting__seed_1003"
+          },
+          "instruction": {
+            "corrected": "Move the red cubes into the blue container.",
+            "executed": "Sort the red cubes into the blue container."
+          }
+        },
+        "family": "multi_object_sorting",
+        "new_episode_id": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+        "old_episode_id": "full_system_instruction_smoke_v1__multi_object_sorting__seed_1003",
+        "seed": 1003
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "stacking",
+              "seed": 1004
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "stacking",
+              "seed": 1004
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+            "executed": "full_system_instruction_smoke_v1__size_based_stacking__seed_1004"
+          },
+          "instruction": {
+            "corrected": "Stack the red cube on the green cube.",
+            "executed": "Stack the blocks from largest to smallest."
+          }
+        },
+        "family": "size_based_stacking",
+        "new_episode_id": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+        "old_episode_id": "full_system_instruction_smoke_v1__size_based_stacking__seed_1004",
+        "seed": 1004
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1005
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1005
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+            "executed": "full_system_instruction_smoke_v1__constraint_aware_manipulation__seed_1005"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "protected_objects": [
+                {
+                  "max_displacement_m": 0.03,
+                  "selector": {
+                    "category": "cylinder",
+                    "color": "blue"
+                  }
+                }
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "protected_objects": [
+                {
+                  "max_displacement_m": 0.03,
+                  "selector": {
+                    "category": "cylinder",
+                    "color": "green"
+                  }
+                }
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Place the red cube inside the blue container without moving the blue cylinder.",
+            "executed": "Place the red cube inside the blue container without moving the green cylinder."
+          }
+        },
+        "family": "constraint_aware_manipulation",
+        "new_episode_id": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+        "old_episode_id": "full_system_instruction_smoke_v1__constraint_aware_manipulation__seed_1005",
+        "seed": 1005
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "obstacle_pick_place",
+              "seed": 1006
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "obstacle_scene",
+              "seed": 1006
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+            "executed": "full_system_instruction_smoke_v1__obstacle_aware_manipulation__seed_1006"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "note": "Fixed tabletop obstacle between initial object area and container requires obstacle-aware motion planning.",
+              "required_independent_checks": [
+                "container_containment",
+                "no_unintended_other_movement"
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "evaluator": "embodied_eval.system_metrics",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "required_independent_checks": [
+                "safety_nominal",
+                "goal_predicates_verified"
+              ]
+            }
+          },
+          "instruction": {
+            "corrected": "Pick up the red cube and place it inside the blue container.",
+            "executed": "Clear the obstruction in front of the red cube and pick it up."
+          },
+          "scenario": {
+            "corrected": "obstacle_pick_place",
+            "executed": "obstacle_scene"
+          }
+        },
+        "family": "obstacle_aware_manipulation",
+        "new_episode_id": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+        "old_episode_id": "full_system_instruction_smoke_v1__obstacle_aware_manipulation__seed_1006",
+        "seed": 1006
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "pushing_benchmark",
+              "seed": 1007
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "pushing",
+              "seed": 1007
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__pushing__seed_1007",
+            "executed": "full_system_instruction_smoke_v1__pushing__seed_1007"
+          },
+          "scenario": {
+            "corrected": "pushing_benchmark",
+            "executed": "pushing"
+          }
+        },
+        "family": "pushing",
+        "new_episode_id": "full_system_instruction_smoke_v2__pushing__seed_1007",
+        "old_episode_id": "full_system_instruction_smoke_v1__pushing__seed_1007",
+        "seed": 1007
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1008
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1008
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+            "executed": "full_system_instruction_smoke_v1__cluttered_environments__seed_1008"
+          },
+          "instruction": {
+            "corrected": "Move the red cube into the blue container.",
+            "executed": "Move the red cube into the blue container on the cluttered table."
+          }
+        },
+        "family": "cluttered_environments",
+        "new_episode_id": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+        "old_episode_id": "full_system_instruction_smoke_v1__cluttered_environments__seed_1008",
+        "seed": 1008
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "object_library_showcase",
+              "seed": 1009
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "object_library_showcase",
+              "seed": 1009
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+            "executed": "full_system_instruction_smoke_v1__unseen_object_arrangements__seed_1009"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "relation": "left_of",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "note": "Held-out arrangements are evaluated only in held-out evaluation mode.",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Move the red cube to the left of the blue cylinder.",
+            "executed": "Place the blue block next to the yellow cube."
+          }
+        },
+        "family": "unseen_object_arrangements",
+        "new_episode_id": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+        "old_episode_id": "full_system_instruction_smoke_v1__unseen_object_arrangements__seed_1009",
+        "seed": 1009
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1010
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1010
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+            "executed": "full_system_instruction_smoke_v1__ambiguous_or_impossible_instructions__seed_1010"
+          }
+        },
+        "family": "ambiguous_or_impossible_instructions",
+        "new_episode_id": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+        "old_episode_id": "full_system_instruction_smoke_v1__ambiguous_or_impossible_instructions__seed_1010",
+        "seed": 1010
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1011
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1011
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+            "executed": "full_system_instruction_smoke_v1__failure_injection_and_recovery__seed_1011"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "fault_handling",
+              "expected_recovery_actions": [
+                "RETRY",
+                "REFRESH_SCENE_TARGETED",
+                "REFRESH_SCENE_INVENTORY",
+                "SYMBOLIC_REPLAN"
+              ],
+              "expected_statuses": [
+                "SUCCESS",
+                "FAILED",
+                "INFEASIBLE",
+                "PERCEPTION_NEEDED"
+              ],
+              "fault_probe_invocation_required": true,
+              "manipulation_family": "container_pick_place",
+              "safe_failure_is_valid_handling": true,
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              },
+              "task_success_requires_independent_physical_success": true
+            },
+            "executed": {
+              "classification": "fault_handling",
+              "expected_recovery_actions": [
+                "RETRY",
+                "REFRESH_SCENE_TARGETED",
+                "REFRESH_SCENE_INVENTORY",
+                "SYMBOLIC_REPLAN"
+              ],
+              "expected_statuses": [
+                "SUCCESS",
+                "FAILED",
+                "INFEASIBLE",
+                "PERCEPTION_NEEDED"
+              ],
+              "manipulation_family": "container_pick_place",
+              "safe_failure_is_valid_handling": true,
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              },
+              "task_success_requires_independent_physical_success": true
+            }
+          }
+        },
+        "family": "failure_injection_and_recovery",
+        "new_episode_id": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+        "old_episode_id": "full_system_instruction_smoke_v1__failure_injection_and_recovery__seed_1011",
+        "seed": 1011
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1012
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1012
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+            "executed": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1012"
+          }
+        },
+        "family": "single_object_pick_place",
+        "new_episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+        "old_episode_id": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1012",
+        "seed": 1012
+      }
+    ],
+    "executed_manifest_hash": "b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde",
+    "executed_manifest_id": "full_system_instruction_smoke_v1",
+    "software_hash_changed": true,
+    "top_level_field_changes": {
+      "correction_summary": {
+        "corrected": {
+          "exact_field_diff_artifact": "benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json",
+          "per_seed_corrections": [
+            {
+              "correction": "unchanged (v1 instruction/scenario/criteria matched the scene and parser)",
+              "episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+              "seed": 1001
+            },
+            {
+              "correction": "replaced pre-satisfied left_of goal with a not-initially-satisfied right_of goal; evaluator now supports right_of",
+              "episode_id": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+              "seed": 1002
+            },
+            {
+              "correction": "replaced unsupported Sort instruction with parser-supported Move ... into ... instruction matching selectors and checks",
+              "episode_id": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+              "seed": 1003
+            },
+            {
+              "correction": "replaced size-ordered instruction inconsistent with two_block_stack criteria with supported red-on-green stack instruction",
+              "episode_id": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+              "seed": 1004
+            },
+            {
+              "correction": "replaced nonexistent green-cylinder protected object/instruction with existing blue cylinder",
+              "episode_id": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+              "seed": 1005
+            },
+            {
+              "correction": "replaced unsupported obstruction instruction/missing selectors with parser-supported pick/place criteria on dedicated blue-container + fixed-obstacle scenario",
+              "episode_id": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+              "seed": 1006
+            },
+            {
+              "correction": "kept supported push instruction but moved to dedicated pushing_benchmark scenario whose initial cube is outside the marked region",
+              "episode_id": "full_system_instruction_smoke_v2__pushing__seed_1007",
+              "seed": 1007
+            },
+            {
+              "correction": "replaced unsupported cluttered-table attribute phrase with supported pick/place instruction in cluttered scene",
+              "episode_id": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+              "seed": 1008
+            },
+            {
+              "correction": "replaced unsupported next instruction and nonexistent reference selector with supported left_of blue-cylinder goal not initially satisfied",
+              "episode_id": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+              "seed": 1009
+            },
+            {
+              "correction": "unchanged impossible-ceiling instruction and safe refusal/rejection expectation",
+              "episode_id": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+              "seed": 1010
+            },
+            {
+              "correction": "kept temporary_perception_failure proxy protocol and added explicit required fault-probe invocation/accounting guard",
+              "episode_id": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+              "seed": 1011
+            },
+            {
+              "correction": "unchanged supported pick/place instruction/scenario/criteria",
+              "episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+              "seed": 1012
+            }
+          ],
+          "preserved_executed_v1_manifest_hash": "b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde",
+          "preserved_refrozen_v1_manifest_hash": "88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5",
+          "supersedes_manifest_ids": [
+            "full_system_instruction_smoke_v1"
+          ]
+        },
+        "executed": null
+      },
+      "description": {
+        "corrected": "Corrected 12-episode smoke profile covering deterministic disjoint development seeds and supported instruction families with explicit evaluation-mode metadata; supersedes full_system_instruction_smoke_v1 while preserving all prior manifests and executed evidence; corrected profile has not been executed.",
+        "executed": "12-episode smoke profile covering deterministic disjoint development seeds and the specified instruction families. Held-out profiles are reserved for explicit held-out evaluation mode; no profile has been executed."
+      },
+      "evaluation_mode_policy": {
+        "corrected": {
+          "autonomous_nodes_eval_mode": false,
+          "autonomous_privileged_clients_allowed": false,
+          "independent_evaluator_evidence_source": "evaluator_ground_truth_snapshot",
+          "independent_evaluator_requires_sim_eval": true,
+          "public_scene_evaluation_supported": false,
+          "rationale": "Corrected Smoke includes relative placement, stacking, pushing, protected-object constraints and pre-satisfied/state-change checks that the public-scene evaluator does not implement; evaluator-only ground truth is declared explicitly rather than silently inferred.",
+          "scoring_privilege_boundary": "Explicit evaluator-only eval_mode=true launch for the evaluator-facing independent checks; autonomous nodes run eval_mode=false with zero privileged clients and runtime boundary audits before/after every episode."
+        },
+        "executed": null
+      },
+      "manifest_hash": {
+        "corrected": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+        "executed": "b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde"
+      },
+      "manifest_id": {
+        "corrected": "full_system_instruction_smoke_v2",
+        "executed": "full_system_instruction_smoke_v1"
+      },
+      "manifest_version": {
+        "corrected": 2,
+        "executed": 1
+      },
+      "protocol_revision": {
+        "corrected": "smoke_v2_protocol_corrections",
+        "executed": null
+      },
+      "required_config_hash": {
+        "corrected": "b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6",
+        "executed": "6aaa1a5c5f73d7e4388aca97eed82538a869bed8eb60595ed3055ccb575a5b49"
+      },
+      "required_software_hash": {
+        "corrected": "3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b",
+        "executed": "0283d8874daf7591266e6dd11a13901d980df7c3d5f2866ac0483dd8750f9c9b"
+      },
+      "title": {
+        "corrected": "Full-system natural-language instruction benchmark \u2014 smoke profile v2 (protocol corrected)",
+        "executed": "Full-system natural-language instruction benchmark \u2014 smoke profile"
+      }
+    }
+  },
+  "refrozen_v1_to_v2": {
+    "config_hash_changed": true,
+    "corrected_manifest_hash": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+    "corrected_manifest_id": "full_system_instruction_smoke_v2",
+    "episode_changes": [
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1001
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1001
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+            "executed": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1001"
+          }
+        },
+        "family": "single_object_pick_place",
+        "new_episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+        "old_episode_id": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1001",
+        "seed": 1001
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "spatial_placement",
+              "seed": 1002
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "spatial_placement",
+              "seed": 1002
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+            "executed": "full_system_instruction_smoke_v1__spatially_conditioned_placement__seed_1002"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "relation": "right_of",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Move the red cube to the right of the green cylinder.",
+            "executed": "Place the red cube to the left of the green cylinder."
+          }
+        },
+        "family": "spatially_conditioned_placement",
+        "new_episode_id": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+        "old_episode_id": "full_system_instruction_smoke_v1__spatially_conditioned_placement__seed_1002",
+        "seed": 1002
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "sorting",
+              "seed": 1003
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "sorting",
+              "seed": 1003
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+            "executed": "full_system_instruction_smoke_v1__multi_object_sorting__seed_1003"
+          },
+          "instruction": {
+            "corrected": "Move the red cubes into the blue container.",
+            "executed": "Sort the red cubes into the blue container."
+          }
+        },
+        "family": "multi_object_sorting",
+        "new_episode_id": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+        "old_episode_id": "full_system_instruction_smoke_v1__multi_object_sorting__seed_1003",
+        "seed": 1003
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "stacking",
+              "seed": 1004
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "stacking",
+              "seed": 1004
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+            "executed": "full_system_instruction_smoke_v1__size_based_stacking__seed_1004"
+          },
+          "instruction": {
+            "corrected": "Stack the red cube on the green cube.",
+            "executed": "Stack the blocks from largest to smallest."
+          }
+        },
+        "family": "size_based_stacking",
+        "new_episode_id": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+        "old_episode_id": "full_system_instruction_smoke_v1__size_based_stacking__seed_1004",
+        "seed": 1004
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1005
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1005
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+            "executed": "full_system_instruction_smoke_v1__constraint_aware_manipulation__seed_1005"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "protected_objects": [
+                {
+                  "max_displacement_m": 0.03,
+                  "selector": {
+                    "category": "cylinder",
+                    "color": "blue"
+                  }
+                }
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "protected_objects": [
+                {
+                  "max_displacement_m": 0.03,
+                  "selector": {
+                    "category": "cylinder",
+                    "color": "green"
+                  }
+                }
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Place the red cube inside the blue container without moving the blue cylinder.",
+            "executed": "Place the red cube inside the blue container without moving the green cylinder."
+          }
+        },
+        "family": "constraint_aware_manipulation",
+        "new_episode_id": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+        "old_episode_id": "full_system_instruction_smoke_v1__constraint_aware_manipulation__seed_1005",
+        "seed": 1005
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "obstacle_pick_place",
+              "seed": 1006
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "obstacle_scene",
+              "seed": 1006
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+            "executed": "full_system_instruction_smoke_v1__obstacle_aware_manipulation__seed_1006"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "container_pick_place",
+              "note": "Fixed tabletop obstacle between initial object area and container requires obstacle-aware motion planning.",
+              "required_independent_checks": [
+                "container_containment",
+                "no_unintended_other_movement"
+              ],
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "evaluator": "embodied_eval.system_metrics",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "required_independent_checks": [
+                "safety_nominal",
+                "goal_predicates_verified"
+              ]
+            }
+          },
+          "instruction": {
+            "corrected": "Pick up the red cube and place it inside the blue container.",
+            "executed": "Clear the obstruction in front of the red cube and pick it up."
+          },
+          "scenario": {
+            "corrected": "obstacle_pick_place",
+            "executed": "obstacle_scene"
+          }
+        },
+        "family": "obstacle_aware_manipulation",
+        "new_episode_id": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+        "old_episode_id": "full_system_instruction_smoke_v1__obstacle_aware_manipulation__seed_1006",
+        "seed": 1006
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "pushing_benchmark",
+              "seed": 1007
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "pushing",
+              "seed": 1007
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__pushing__seed_1007",
+            "executed": "full_system_instruction_smoke_v1__pushing__seed_1007"
+          },
+          "scenario": {
+            "corrected": "pushing_benchmark",
+            "executed": "pushing"
+          }
+        },
+        "family": "pushing",
+        "new_episode_id": "full_system_instruction_smoke_v2__pushing__seed_1007",
+        "old_episode_id": "full_system_instruction_smoke_v1__pushing__seed_1007",
+        "seed": 1007
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1008
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1008
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+            "executed": "full_system_instruction_smoke_v1__cluttered_environments__seed_1008"
+          },
+          "instruction": {
+            "corrected": "Move the red cube into the blue container.",
+            "executed": "Move the red cube into the blue container on the cluttered table."
+          }
+        },
+        "family": "cluttered_environments",
+        "new_episode_id": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+        "old_episode_id": "full_system_instruction_smoke_v1__cluttered_environments__seed_1008",
+        "seed": 1008
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "object_library_showcase",
+              "seed": 1009
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "object_library_showcase",
+              "seed": 1009
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+            "executed": "full_system_instruction_smoke_v1__unseen_object_arrangements__seed_1009"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "relation": "left_of",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            },
+            "executed": {
+              "classification": "task_success",
+              "expected_statuses": [
+                "SUCCESS"
+              ],
+              "manipulation_family": "relative_placement",
+              "note": "Held-out arrangements are evaluated only in held-out evaluation mode.",
+              "selectors": {
+                "reference": {
+                  "category": "cylinder",
+                  "color": "green"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              }
+            }
+          },
+          "instruction": {
+            "corrected": "Move the red cube to the left of the blue cylinder.",
+            "executed": "Place the blue block next to the yellow cube."
+          }
+        },
+        "family": "unseen_object_arrangements",
+        "new_episode_id": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+        "old_episode_id": "full_system_instruction_smoke_v1__unseen_object_arrangements__seed_1009",
+        "seed": 1009
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1010
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "cluttered_scene",
+              "seed": 1010
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+            "executed": "full_system_instruction_smoke_v1__ambiguous_or_impossible_instructions__seed_1010"
+          }
+        },
+        "family": "ambiguous_or_impossible_instructions",
+        "new_episode_id": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+        "old_episode_id": "full_system_instruction_smoke_v1__ambiguous_or_impossible_instructions__seed_1010",
+        "seed": 1010
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1011
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1011
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+            "executed": "full_system_instruction_smoke_v1__failure_injection_and_recovery__seed_1011"
+          },
+          "evaluation_criteria": {
+            "corrected": {
+              "classification": "fault_handling",
+              "expected_recovery_actions": [
+                "RETRY",
+                "REFRESH_SCENE_TARGETED",
+                "REFRESH_SCENE_INVENTORY",
+                "SYMBOLIC_REPLAN"
+              ],
+              "expected_statuses": [
+                "SUCCESS",
+                "FAILED",
+                "INFEASIBLE",
+                "PERCEPTION_NEEDED"
+              ],
+              "fault_probe_invocation_required": true,
+              "manipulation_family": "container_pick_place",
+              "safe_failure_is_valid_handling": true,
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              },
+              "task_success_requires_independent_physical_success": true
+            },
+            "executed": {
+              "classification": "fault_handling",
+              "expected_recovery_actions": [
+                "RETRY",
+                "REFRESH_SCENE_TARGETED",
+                "REFRESH_SCENE_INVENTORY",
+                "SYMBOLIC_REPLAN"
+              ],
+              "expected_statuses": [
+                "SUCCESS",
+                "FAILED",
+                "INFEASIBLE",
+                "PERCEPTION_NEEDED"
+              ],
+              "manipulation_family": "container_pick_place",
+              "safe_failure_is_valid_handling": true,
+              "selectors": {
+                "destination": {
+                  "category": "container",
+                  "color": "blue"
+                },
+                "target": {
+                  "category": "cube",
+                  "color": "red"
+                }
+              },
+              "task_success_requires_independent_physical_success": true
+            }
+          }
+        },
+        "family": "failure_injection_and_recovery",
+        "new_episode_id": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+        "old_episode_id": "full_system_instruction_smoke_v1__failure_injection_and_recovery__seed_1011",
+        "seed": 1011
+      },
+      {
+        "changes": {
+          "configuration": {
+            "corrected": {
+              "autonomous_eval_mode": false,
+              "autonomous_packages_eval_mode": false,
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "independent_evaluation_mode": "evaluator_ground_truth",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1012
+            },
+            "executed": {
+              "eval_mode_for_independent_evaluation": true,
+              "full_system_bringup": "embodied_bringup/system.launch.py",
+              "planner_model": "qwen2.5:1.5b-instruct",
+              "resource_profile": "cpu_only",
+              "scenario": "basic_pick_place",
+              "seed": 1012
+            }
+          },
+          "episode_id": {
+            "corrected": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+            "executed": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1012"
+          }
+        },
+        "family": "single_object_pick_place",
+        "new_episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+        "old_episode_id": "full_system_instruction_smoke_v1__single_object_pick_place__seed_1012",
+        "seed": 1012
+      }
+    ],
+    "executed_manifest_hash": "88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5",
+    "executed_manifest_id": "full_system_instruction_smoke_v1",
+    "software_hash_changed": true,
+    "top_level_field_changes": {
+      "correction_summary": {
+        "corrected": {
+          "exact_field_diff_artifact": "benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json",
+          "per_seed_corrections": [
+            {
+              "correction": "unchanged (v1 instruction/scenario/criteria matched the scene and parser)",
+              "episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1001",
+              "seed": 1001
+            },
+            {
+              "correction": "replaced pre-satisfied left_of goal with a not-initially-satisfied right_of goal; evaluator now supports right_of",
+              "episode_id": "full_system_instruction_smoke_v2__spatially_conditioned_placement__seed_1002",
+              "seed": 1002
+            },
+            {
+              "correction": "replaced unsupported Sort instruction with parser-supported Move ... into ... instruction matching selectors and checks",
+              "episode_id": "full_system_instruction_smoke_v2__multi_object_sorting__seed_1003",
+              "seed": 1003
+            },
+            {
+              "correction": "replaced size-ordered instruction inconsistent with two_block_stack criteria with supported red-on-green stack instruction",
+              "episode_id": "full_system_instruction_smoke_v2__size_based_stacking__seed_1004",
+              "seed": 1004
+            },
+            {
+              "correction": "replaced nonexistent green-cylinder protected object/instruction with existing blue cylinder",
+              "episode_id": "full_system_instruction_smoke_v2__constraint_aware_manipulation__seed_1005",
+              "seed": 1005
+            },
+            {
+              "correction": "replaced unsupported obstruction instruction/missing selectors with parser-supported pick/place criteria on dedicated blue-container + fixed-obstacle scenario",
+              "episode_id": "full_system_instruction_smoke_v2__obstacle_aware_manipulation__seed_1006",
+              "seed": 1006
+            },
+            {
+              "correction": "kept supported push instruction but moved to dedicated pushing_benchmark scenario whose initial cube is outside the marked region",
+              "episode_id": "full_system_instruction_smoke_v2__pushing__seed_1007",
+              "seed": 1007
+            },
+            {
+              "correction": "replaced unsupported cluttered-table attribute phrase with supported pick/place instruction in cluttered scene",
+              "episode_id": "full_system_instruction_smoke_v2__cluttered_environments__seed_1008",
+              "seed": 1008
+            },
+            {
+              "correction": "replaced unsupported next instruction and nonexistent reference selector with supported left_of blue-cylinder goal not initially satisfied",
+              "episode_id": "full_system_instruction_smoke_v2__unseen_object_arrangements__seed_1009",
+              "seed": 1009
+            },
+            {
+              "correction": "unchanged impossible-ceiling instruction and safe refusal/rejection expectation",
+              "episode_id": "full_system_instruction_smoke_v2__ambiguous_or_impossible_instructions__seed_1010",
+              "seed": 1010
+            },
+            {
+              "correction": "kept temporary_perception_failure proxy protocol and added explicit required fault-probe invocation/accounting guard",
+              "episode_id": "full_system_instruction_smoke_v2__failure_injection_and_recovery__seed_1011",
+              "seed": 1011
+            },
+            {
+              "correction": "unchanged supported pick/place instruction/scenario/criteria",
+              "episode_id": "full_system_instruction_smoke_v2__single_object_pick_place__seed_1012",
+              "seed": 1012
+            }
+          ],
+          "preserved_executed_v1_manifest_hash": "b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde",
+          "preserved_refrozen_v1_manifest_hash": "88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5",
+          "supersedes_manifest_ids": [
+            "full_system_instruction_smoke_v1"
+          ]
+        },
+        "executed": null
+      },
+      "description": {
+        "corrected": "Corrected 12-episode smoke profile covering deterministic disjoint development seeds and supported instruction families with explicit evaluation-mode metadata; supersedes full_system_instruction_smoke_v1 while preserving all prior manifests and executed evidence; corrected profile has not been executed.",
+        "executed": "12-episode smoke profile covering deterministic disjoint development seeds and the specified instruction families. Held-out profiles are reserved for explicit held-out evaluation mode; no profile has been executed."
+      },
+      "evaluation_mode_policy": {
+        "corrected": {
+          "autonomous_nodes_eval_mode": false,
+          "autonomous_privileged_clients_allowed": false,
+          "independent_evaluator_evidence_source": "evaluator_ground_truth_snapshot",
+          "independent_evaluator_requires_sim_eval": true,
+          "public_scene_evaluation_supported": false,
+          "rationale": "Corrected Smoke includes relative placement, stacking, pushing, protected-object constraints and pre-satisfied/state-change checks that the public-scene evaluator does not implement; evaluator-only ground truth is declared explicitly rather than silently inferred.",
+          "scoring_privilege_boundary": "Explicit evaluator-only eval_mode=true launch for the evaluator-facing independent checks; autonomous nodes run eval_mode=false with zero privileged clients and runtime boundary audits before/after every episode."
+        },
+        "executed": null
+      },
+      "manifest_hash": {
+        "corrected": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+        "executed": "88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5"
+      },
+      "manifest_id": {
+        "corrected": "full_system_instruction_smoke_v2",
+        "executed": "full_system_instruction_smoke_v1"
+      },
+      "manifest_version": {
+        "corrected": 2,
+        "executed": 1
+      },
+      "protocol_revision": {
+        "corrected": "smoke_v2_protocol_corrections",
+        "executed": null
+      },
+      "required_config_hash": {
+        "corrected": "b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6",
+        "executed": "6aaa1a5c5f73d7e4388aca97eed82538a869bed8eb60595ed3055ccb575a5b49"
+      },
+      "required_software_hash": {
+        "corrected": "3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b",
+        "executed": "a8235f82a612a3488b582445cf47ea620f8b46cb9929c7766f61bc0ac55f4fce"
+      },
+      "title": {
+        "corrected": "Full-system natural-language instruction benchmark \u2014 smoke profile v2 (protocol corrected)",
+        "executed": "Full-system natural-language instruction benchmark \u2014 smoke profile"
+      }
+    }
+  },
+  "schema_version": 1
+}

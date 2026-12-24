@@ -394,14 +394,14 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `a5629e7e23889745146f62f5748e86eb4dfaebb3ccc223008f084550a22a1a9c` |
-| `full_system_instruction_smoke_v1.json` | full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families | `88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `3182040e2ac3f450430eef62a688e3eb9a9c87bd7eea7ab0e992741530187773` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `38029f80292ea8de9708ea1ef95ec7410375bcd341601f8d6c698cdd377b1d8c` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `205bd48f2666eeae099aa6596ebb297dd3efea4b90c0511f3a9f6af8d2af2116` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `96adb5f2e6180cfb88816819f9e222b03c4fe0ada8e1da96b15339da8fe744e0` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `64dc10918d0d004fe05e7e9d1e24c56058402dca26df2b38beae6d02f6108377` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `7da4daac1e4e101589ef2e99594ed6e04325c2f1fe122723f5864a5688855497` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `2c79b285264bc4c8c29ad3a3fcead086d92b37a3ecadeb95749393d00cb41c40` |
+| `full_system_instruction_smoke_v2.json` | corrected full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families, protocol-validated | `0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `0f29985f62a845bd59b49f79e7fbbc8536b22af0bbb963e5ece744209c3d4bfb` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `056df6775e9f4860d028fddf5a359759ed79b7ed4a7565b2fb53cda0d25ff3b9` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `a112fa753c9d3ac08007fb9f5c6c1ac0710fbc8ac054f881bce1c4630199e1f8` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `0cb72e43f7fd7230f73b163d6e2114af659d68c99edbadce7b8bdfd21ac01cd9` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `2f9d95021ead0fb50e1857f98d6d0a8b8cee05860d38b22ef403b0c93b1f6d92` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `5d2bdecdd59911688723e8abe338fa11e272ca480278c797d84445d9ef4eed77` |
 
 **Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
 episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
@@ -422,12 +422,39 @@ Earlier manifest hashes from each explicit refreeze are preserved in
 `benchmarks/manifests/archive/` and `manifest_history.jsonl`. Held-out seeds
 9001–9100 remain untouched/reserved; `full_system_instruction_standard_v1` and
 `extended_v1` are rejected in development execution mode and require explicit
-`--execution-mode held_out_evaluation`. The full-system Smoke profile has been
-executed; its executed manifest hash was
+`--execution-mode held_out_evaluation`. The original full-system Smoke profile
+was executed under manifest hash
 `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` (software
-`0283d887…`, config `6aaa1a5c…`) and is preserved in `archive/`; the table shows
-the current refrozen hashes after post-execution evaluator/runner reporting
-fixes and task-deadline classification/integration synchronization fixes (software `a8235f82…`, identical config hash).
+`0283d887…`, config `6aaa1a5c…`) and is preserved in `archive/`; its later
+refrozen v1 hash `88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5`
+is also archived. Corrected Smoke v2 (`full_system_instruction_smoke_v2`,
+manifest version 2) supersedes v1 with explicit per-seed protocol corrections,
+evaluation-mode metadata and required fault-probe invocation accounting; its
+exact field-level differences from both preserved v1 manifests are recorded in
+`benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json`. The current
+table hashes reflect the committed runtime profile, thread caps, protocol
+validator and evaluator/accounting changes; standard/extended/deferred/
+physical/ablation/qualification episode definitions are unchanged apart from
+hash rebinding.
+
+**Static protocol validation.** `scripts/validation/benchmark_protocol_validation.py`
+validates corrected Smoke v2 during build/freeze/verify without launching the
+stack. It checks scenario/seed generation, selector/object/protected-object/
+destination/region existence and uniqueness, instruction parser support and
+attribute/color/relation consistency, criteria/instruction family alignment,
+pre-satisfied initial goals, expected-status/classification consistency,
+required evaluation-mode metadata, fault-probe triggerability and invocation
+rules, and documented cross-profile seed overlaps. Running it against the
+preserved executed Smoke v1 manifest reproduces the documented defects
+(pre-satisfied goals for seeds 1002/1007, unsupported instructions for seeds
+1003/1006/1008/1009, size-order/two-block criteria mismatch for 1004, missing
+green-cylinder reference/protected object for 1005, missing physical selectors
+for 1006, selector/scene mismatch for 1009, missing fault-probe invocation rule
+for 1011 and missing evaluation-mode metadata). Cross-profile seed overlaps
+(Standard nested in Extended; development-seed reuse across Smoke v2,
+qualification, physical cohort, deferred nominal/fault and ablations) are
+explicitly registered and audited; an undocumented overlap fails validation.
+Other frozen profiles were not modified or executed in this revision.
 
 ## 14. Resumable runner and accounting rules (runner verified; Smoke 12 executed, larger suites NOT RUN)
 
@@ -447,16 +474,23 @@ Before launching a live episode the runner records host preflight evidence
 autonomy/harness/ROS-daemon processes, local Ollama process placement and
 loaded models, thermal telemetry availability, and a bounded per-CPU scheduler
 canary) and stops without launching when the host is clearly overloaded.
-Runtime tuning is explicit via `--auxiliary-cpus`, `--safety-core-placement`
-(`auto`, explicit CPU or disabled), `--ollama-cpus` and `--ollama-nice`; the
-unified launch reserves a safety CPU for simulator physics/state and the
-independent monitor when at least eight logical CPUs are available, pins
-auxiliary nodes away from it and applies `nice` priority. A lightweight
-in-run scheduler-gap monitor records host-stall evidence; readiness failures
-are categorized (`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`,
-`READINESS_TIMEOUT`, `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`) and fail promptly
-on a safety latch with actual safety/monitor state, active faults and blocking
-reasons instead of waiting out the full timeout.
+Runtime tuning is explicit via the committed `config/benchmark_runtime.yaml`
+profile plus `--auxiliary-cpus`, `--safety-core-placement` (`auto`, explicit
+CPU or disabled), `--ollama-cpus` and `--ollama-nice`; the unified launch
+reserves a safety CPU for simulator physics/state and the independent monitor
+when at least eight logical CPUs are available, pins auxiliary nodes away from
+it and applies `nice` priority. The runner propagates single-thread
+BLAS/OpenMP/OpenCV caps and `LP_NUM_THREADS=2` to the unified launch, fault
+proxies and CLI, passes `planner_num_thread` from `config/planning.yaml`,
+warms the local Ollama model with explicit CPU-only options and re-applies
+Ollama affinity/nice after model load, and records actual process-tree
+affinity/nice/thread counts, per-CPU utilization and `/clock`,
+`/joint_states`, `/tf` arrival-gap evidence. A lightweight in-run
+scheduler-gap monitor records host-stall evidence; readiness failures are
+categorized (`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`, `READINESS_TIMEOUT`,
+`STARTUP_RACE`, `CODE_FAILURE`, `FAULT_PROBE_NOT_INVOKED`, `OTHER`) and fail
+promptly on a safety latch with actual safety/monitor state, active faults and
+blocking reasons instead of waiting out the full timeout.
 
 Operator safety resets are never performed by the executive or ordinary
 benchmark runs. For the bounded unified-system qualification only, an explicit
@@ -485,10 +519,21 @@ Accounting is explicit:
   runner never auto-clear e-stops or perform operator resets, and any
   qualification-only startup operator reset is recorded separately and never
   silently improves the first-attempt success rate.
+- Independent outcome categories are enforced: `task_success` (genuine
+  independent physical manipulation/state change), `clarification_or_rejection`
+  (valid safe refusal/clarification), `fault_handling_success` (intended fault
+  probe invoked and recorded, with independent physical success or safe
+  handling), `infrastructure_interruption` (host stall/readiness/timeout/
+  cancellation/crash/operator reset/fault probe not invoked),
+  `invalid_benchmark_case` (pre-satisfied goal or missing required state
+  change) and `task_failure`. First-attempt and retry category counts are
+  reported separately, and conditional task-success denominators exclude
+  infrastructure/invalid cases.
 - Evaluation-only fault-injection metadata is recorded separately from task
   success; safe rejection or explicit safe failure after fault injection is
   valid fault-handling behavior but is not counted as a successful
-  manipulation/task outcome.
+  manipulation/task outcome. A configured fault probe that was never invoked
+  is classified as infrastructure interruption, never fault-handling success.
 - A partial run is never reported as a complete benchmark; the aggregate
   summary is `NOT_RUN` with zero evaluated episodes, `PARTIAL` while scheduled
   episodes remain unrun, and `COMPLETE` only when all scheduled episodes have
@@ -763,3 +808,132 @@ evaluation-only temporary perception fault proxy).
   nominal 20, deferred repeated fault 33, Standard 50 held-out, Extended 100
   held-out, all ablation configurations, and explicit held-out evaluation on
   seeds 9001–9100 remain **NOT RUN**; held-out seeds remain untouched.
+
+## 19. Runtime reliability audit, protocol remediation and corrected Smoke v2 status
+
+**Status: corrected Smoke v2 protocol/manifests are finalized and statically
+validated; live execution is BLOCKED/PARTIAL by external WSL2 host scheduling
+stalls; all other benchmark suites remain NOT RUN.** The finalized corrected
+manifest is `full_system_instruction_smoke_v2` (manifest version 2, schema
+version 2, final hash
+`0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d`,
+software hash
+`3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b`,
+config hash
+`b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6`).
+Preserved executed/refrozen v1 manifests and intermediate v2 refreezes remain
+in `benchmarks/manifests/archive/`; exact field-level diffs from both v1
+manifests to final v2 are recorded in
+`benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json`.
+
+### 19.1 Runtime audit and committed mitigations
+
+- The benchmark runner and prior unified qualification share the same
+  `SystemLaunchProcess`/`system.launch.py` argument surface
+  (`auxiliary_cpus=1-7`, `safety_core_placement=auto`, `auxiliary_nice=10`,
+  camera 0.25 Hz 640×480, planner keep-alive 10m, timeouts 300/420/60/10,
+  CPU-only). No safety threshold, stale-state timer, validation rule,
+  collision margin, success definition, model/prompt/threshold or seed was
+  changed; no stale discount, fake heartbeat, disabled monitoring or automatic
+  e-stop clearing was added.
+- `config/benchmark_runtime.yaml` is now the committed runtime profile consumed
+  explicitly by the runner and passed to `system.launch.py`: camera
+  rate/resolution, timeouts, planner keep-alive, executive tick period,
+  auxiliary nice value, and explicit thread environment caps
+  (`OMP/OPENBLAS/MKL/NUMEXPR/VECLIB/OPENCV_FOR_THREADS_NUM=1`,
+  `LP_NUM_THREADS=2`). `scripts/env.sh` defaults `OPENCV_FOR_THREADS_NUM=1`;
+  the perception inference worker sets OpenCV threads to 1 and records it.
+- The runner propagates the thread environment to the unified launch, fault
+  proxies and instruction CLI, passes `planner_num_thread=6` from committed
+  `config/planning.yaml`, warms the local Ollama model with CPU-only
+  `num_thread=6`/`num_gpu=0`/`num_ctx=4096`, re-applies Ollama affinity/nice
+  after load, and records actual process-tree affinity/nice/thread counts,
+  per-CPU utilization and `/clock`, `/joint_states`, `/tf` arrival-gap
+  evidence. The live attempt record below confirms these fields were captured
+  (sim_node/safety_monitor on CPU0 nice 0; auxiliary nodes on CPUs 1–7 nice
+  10; explicit env dictionary; 175 peak tree threads; per-CPU busy fractions;
+  all three ROS streams observed).
+
+### 19.2 Protocol validation and evaluator/accounting remediation
+
+- Static protocol validator `scripts/validation/benchmark_protocol_validation.py`
+  checks scenario/seed generation, selector/object/protected-object/
+  destination/region existence/uniqueness, instruction parser support and
+  attribute/color/relation consistency, criteria/instruction family alignment,
+  pre-satisfied initial goals, expected-status/classification consistency,
+  required evaluation-mode metadata, fault-probe triggerability/invocation
+  rules and documented cross-profile overlaps. It runs during corrected Smoke
+  build/freeze/verify and runner manifest loading; the preserved executed v1
+  manifest fails with 87 findings covering all documented defect classes, while
+  corrected v2 passes with zero errors.
+- Corrected per-seed changes: 1002 right-of goal not initially satisfied and
+  evaluator relation support; 1003 supported move-red-cubes instruction; 1004
+  red-on-green stack matching two-block criteria; 1005 existing blue-cylinder
+  protected object; 1006 dedicated `obstacle_pick_place` scenario with
+  blue container/fixed obstacle and container-pick-place selectors/checks; 1007
+  dedicated `pushing_benchmark` scenario with initial cube outside the green
+  marked region; 1008 supported pick/place in `cluttered_scene`; 1009 supported
+  left-of-blue-cylinder goal not initially satisfied; 1011 explicit required
+  fault-probe invocation rule; 1001/1010/1012 unchanged goals. Evaluation
+  policy is explicitly declared (`eval_mode_for_independent_evaluation=true`,
+  autonomous_eval_mode/autonomous_packages_eval_mode false, evaluator-only
+  ground truth; public-scene evaluator does not implement all corrected
+  families) rather than inferred.
+- Evaluator/accounting changes: relative relations (`right_of`,
+  `in_front_of`, `behind`, `near`) supported; pre-satisfied goals and missing
+  required state change reported as `invalid_benchmark_case`; configured fault
+  probes must be invoked/recorded for fault-handling success; independent
+  outcome categories (`task_success`, `clarification_or_rejection`,
+  `fault_handling_success`, `infrastructure_interruption`,
+  `invalid_benchmark_case`, `task_failure`) enforced with separate
+  first-attempt/retry category counts and conditional denominators excluding
+  infrastructure/invalid cases. Generic runner exceptions with host-stall
+  evidence or infrastructure secondary categories are classified as
+  infrastructure interruption (never task success/failure). Other frozen
+  profiles were not executed or content-modified; only hash rebinding occurred
+  on refreeze.
+
+### 19.3 Live corrected Smoke attempt and host-stall block evidence
+
+- **Pre-final corrected v2 attempt (preserved under superseded manifest hash
+  `5cd763e541dd08b5870ad8c140fdaa51e7122aa55aedb4099bb65873d6fe90e4`,
+  archived):** run directory
+  `artifacts/benchmarks/runs/5cd763e5…/`; episode seed 1001
+  (`single_object_pick_place`, `basic_pick_place`). Preflight canary before
+  launch was clean (max gap 0.026 s, load1 ~1.0, available RAM ~7.4 GiB).
+  Readiness was reached `NOMINAL` and the instruction was submitted; scene
+  update accepted for initial observation. During that observation, external
+  WSL2 scheduling gaps escalated: per-CPU scheduler monitor max gap **4.2737 s**
+  across all CPUs (CPU0 4.2737, CPU1 4.1476, CPU2 4.1538, CPU3 4.1569, CPU4
+  4.2166, CPU5 4.1489, CPU6 3.9610, CPU7 4.1268); `/clock` max gap 4.129 s
+  (37 gaps ≥0.5 s), `/joint_states` 4.129 s (36), `/tf` 4.1342 s (37);
+  monitor log recorded 2.770 s scheduling gap, `joint_state_stale: joint state
+  age 4.145 s wall` and `clock_stall`, latching `ESTOP` at ~114 s after launch.
+  Perception completed after 232.44 s; the maintenance shell hit its 600 s
+  bounded command timeout and terminated the wrapper/CLI with SIGTERM; CLI
+  returned `CANCELLED`/`CANCEL_GRACE_EXPIRED` (exit 7, 562.203 s). The runner
+  then hit an invalid rcl context while attempting final snapshots because of
+  the same external termination signal and recorded `status=error`,
+  `outcome_category=task_failure` (pre-fix generic classification; preserved
+  raw attempt, no independent evaluation). Peak load1 16.836, peak system CPU
+  busy fraction 0.9958 (7.972 cores), peak tree RSS 4436.84 MiB, minimum
+  available RAM 2883.14 MiB, 12 tree processes/175 threads; final launch
+  shutdown returncode -15 with no remaining autonomy processes; no operator
+  reset and no auto recovery helper. This attempt is disclosed as pre-fix
+  host-stall/interruption evidence, not a task outcome.
+- **Post-fix final manifest preflight (blocked):** after fixing runner generic
+  exception classification and refreezing final corrected v2, the bounded
+  preflight canary at 2026-12-24T08:45:06Z blocked with max scheduling gap
+  **1.2067 s** (`host_scheduling_stall_canary:max_gap=1.2067s`; load1 0.325,
+  load5 4.705, available RAM 7456.32 MiB). No stack was launched and no
+  attempt was consumed under final manifest hash `0929837f…`. Evidence is
+  saved under `artifacts/benchmarks/preflight_sessions/smoke_v2/` (clean
+  pre-attempt canaries and blocked final preflight).
+- **Outcome:** corrected Smoke v2 live execution is **BLOCKED/PARTIAL — 1
+  pre-final corrected-protocol attempt preserved, 0 final-manifest launches,
+  0 completed independent evaluations, 11/12 episodes not_run under the final
+  manifest**; repeated identical retries were intentionally not performed per
+  safety/reliability policy. All remaining benchmark suites and held-out seeds
+  9001–9100 remain **NOT RUN** and untouched. The failed attempt evidence and
+  preflight block are host-reliability evidence, not manipulation reliability
+  estimates.

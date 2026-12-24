@@ -25,7 +25,7 @@ genuine live qualification evidence (exact outcomes documented in
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
 | Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
-| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + resumable bounded runner + independent system evaluator; eval_mode=false startup audit and one bounded end-to-end live qualification episode passed; full-system Smoke 12 executed and aggregated in bounded batches with host-stall-dominated outcomes; consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN) |
+| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + static protocol validator + resumable bounded runner with committed runtime profile/process/stream audit + independent system evaluator/outcome categories; eval_mode=false startup audit and one bounded live qualification episode passed; original Smoke 12 executed/aggregated in bounded batches with host-stall-dominated outcomes; protocol-corrected Smoke v2 statically validated with one pre-final host-stall-interrupted attempt preserved and final-manifest preflight blocked by a 1.2067 s host scheduling canary; consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN) |
 | Release hardening and final documentation | Planned |
 
 ## Validated capabilities
@@ -440,6 +440,23 @@ full-system benchmark suites remain **NOT RUN**.
   for success/clarification/infeasible/perception-needed/failure/timeout/
   cancellation/e-stop/scene-change/readiness error. It exposes no unsafe
   overrides and never executes model-generated code/commands.
+- **Runtime reliability and protocol validation:** committed
+  `config/benchmark_runtime.yaml` profile consumed explicitly by the runner and
+  unified launch (camera/timeouts/keep-alive/executive tick/auxiliary nice and
+  single-thread BLAS/OpenMP/OpenCV caps), explicit thread-environment
+  propagation to launch/fault proxies/CLI, planner thread count from
+  `config/planning.yaml`, CPU-only Ollama warmup with post-load affinity/nice
+  re-application, actual process-tree affinity/nice/thread audit, per-CPU
+  utilization and `/clock`/`/joint_states`/`/tf` arrival-gap evidence.
+  `scripts/validation/benchmark_protocol_validation.py` statically validates
+  scenario/selector/protected-object/instruction/criteria consistency,
+  pre-satisfied goals, expected-outcome/fault-probe rules, evaluation-mode
+  metadata and documented profile overlaps. Corrected Smoke v2 supersedes v1
+  with explicit per-seed corrections and exact field-level diff artifact while
+  preserving executed/refrozen v1 manifests; evaluator/accounting now enforces
+  independent outcome categories, pre-satisfied/no-state-change invalidation,
+  relative relation support, fault-probe invocation guards and separate
+  first-attempt/retry category counts.
 - **Versioned benchmark protocol and manifests:** strict schema/hash validation
   (`embodied_eval.benchmark_manifest`) and frozen manifests under
   `benchmarks/manifests/` for the consolidated 80-episode physical manipulation
@@ -477,28 +494,39 @@ full-system benchmark suites remain **NOT RUN**.
   development seed 1012 with real local models, fresh public scene-graph
   independent evaluation, final `NOMINAL` safety and clean shutdown (prior
   host-stall attempts preserved; no thresholds weakened).
-- **Full-system Smoke 12 execution:** frozen development Smoke manifest
-  (`full_system_instruction_smoke_v1`, executed hash `b4395f69…` archived;
-  current refrozen hash `88209efb…` after reporting/metadata and task-deadline classification fixes) was
-  attempted in bounded one-episode batches with 31 preflight reports (18 pass,
-  13 host-stall blocked without consuming attempts), 12/12 scheduled episodes
-  attempted, 18 preserved attempts (12 first attempts + six allowed one-time
-  pre-instruction retries exhausted), 12/12 terminal records. Outcomes:
-  `success=1` (seed 1002 independent `left_of` already true initially vs
-  autonomous `PERCEPTION_NEEDED` discrepancy), `failed=7`, `error=3`,
-  `safety_stopped=1`; 0 `safe_termination`/timeout/cancelled/interrupted/
-  not_run; 6/12 instruction submissions, 0 skill executions, 0 contact faults,
-  0 operator resets, 0 auto-cleared e-stops. External WSL2 host stalls affected
-  18/18 attempts (max gap 4.7431 s; 10 primary `HOST_SCHEDULING_STALL` episodes);
-  results are documented honestly in [BENCHMARKS.md](BENCHMARKS.md) and are not
-  a reliability estimate. Smoke-exposed reporting defects (fault-injection
+- **Full-system Smoke 12 execution:** the original frozen development Smoke
+  manifest (`full_system_instruction_smoke_v1`, executed hash `b4395f69…`
+  archived; refrozen hash `88209efb…` also archived) was attempted in bounded
+  one-episode batches with 31 preflight reports (18 pass, 13 host-stall blocked
+  without consuming attempts), 12/12 scheduled episodes attempted, 18 preserved
+  attempts (12 first attempts + six allowed one-time pre-instruction retries
+  exhausted), 12/12 terminal records. Outcomes: `success=1` (seed 1002
+  independent `left_of` already true initially vs autonomous
+  `PERCEPTION_NEEDED` discrepancy), `failed=7`, `error=3`, `safety_stopped=1`;
+  0 `safe_termination`/timeout/cancelled/interrupted/not_run; 6/12 instruction
+  submissions, 0 skill executions, 0 contact faults, 0 operator resets, 0
+  auto-cleared e-stops. External WSL2 host stalls affected 18/18 attempts (max
+  gap 4.7431 s; 10 primary `HOST_SCHEDULING_STALL` episodes); results are
+  documented honestly in [BENCHMARKS.md](BENCHMARKS.md) and are not a
+  reliability estimate. Smoke-exposed reporting defects (fault-injection
   aggregate count, host-pause count, explicit error ratio, instruction-submitted
-  metadata) were fixed with regression tests; frozen protocol/scenario
-  findings (1002 pre-satisfied relation, 1005/1009 criteria/scenario mismatches,
-  1006 missing selectors, 1011 fault proxy unexercised) are documented for
-  future versioned revision. Consolidated 80-episode cohort, deferred
-  nominal/fault populations, Standard/Extended profiles, ablations and
-  held-out evaluation remain **NOT RUN**; held-out seeds 9001–9100 untouched.
+  metadata) were fixed with regression tests. Corrected Smoke v2
+  (`full_system_instruction_smoke_v2`, manifest version 2) replaces the
+  protocol-invalid v1 definitions with explicit per-seed corrections,
+  evaluation-mode metadata and fault-probe invocation accounting; executed and
+  refrozen v1 manifests remain archived with an exact field-level diff artifact.
+  Corrected Smoke v2 live execution is **BLOCKED/PARTIAL** by persistent
+  external WSL2 host scheduling stalls: one pre-final corrected-protocol
+  attempt reached nominal readiness/submitted the seed-1001 instruction, then
+  the independent monitor latched `ESTOP` on scheduling gaps (monitor
+  `joint_state_stale 4.145 s`, `clock_stall`, per-CPU scheduler max 4.2737 s,
+  stream max gaps 4.129–4.1342 s) and was bounded-cancelled; after fixing
+  host-stall exception classification and refreezing final v2
+  (`0929837f…`), preflight blocked on a 1.2067 s canary without launching
+  (0 final-manifest attempts/evaluations, 11/12 episodes not_run; no repeated
+  identical retries). Consolidated 80-episode cohort, deferred nominal/fault
+  populations, Standard/Extended profiles, ablations and held-out evaluation
+  remain **NOT RUN**; held-out seeds 9001–9100 untouched.
 
 ## Planned capabilities
 

@@ -1068,9 +1068,20 @@ layer over the existing subsystems:
   manifests and execute bounded resumable batches with preflight checks,
   scheduler-gap evidence, readiness failure categories, explicit `--force`
   requalification preserving older attempts, and compatibility checks.
-  Aggregated summaries distinguish fault-injection metadata presence, primary
-  structured host-pause failures, and explicit terminal error outcomes, and
-  record CLI invocation separately from confirmed instruction submission.
+  `benchmark_protocol_validation.py` statically validates scenario/selector/
+  protected-object/instruction/criteria consistency, pre-satisfied goals,
+  expected-outcome and fault-probe rules, evaluation-mode metadata and
+  documented profile overlaps before execution. The runner consumes the
+  committed `config/benchmark_runtime.yaml` profile explicitly, propagates
+  single-thread BLAS/OpenMP/OpenCV caps and planner thread count, warms Ollama
+  CPU-only options, re-applies Ollama affinity/nice after load, and records
+  actual process affinity/nice/threads, per-CPU utilization and ROS stream
+  arrival gaps. Aggregated summaries distinguish independent outcome categories
+  (task success, clarification/rejection, fault-handling success,
+  infrastructure interruption, invalid benchmark case, task failure) with
+  separate first-attempt/retry counts, fault-injection metadata presence,
+  primary structured host-pause failures, and explicit terminal error outcomes,
+  and record CLI invocation separately from confirmed instruction submission.
 - **Runtime/static isolation:** `embodied_bringup` runtime modules and launch
   files contain no evaluator/fault-injection imports or privileged interface
   references; `instruction_cli.py` has no privileged clients or dynamic
@@ -1082,11 +1093,15 @@ layer over the existing subsystems:
   instruction qualification passed on development seed 1012 with
   `eval_mode=false`, real local models, independent public-scene evaluation,
   final safety `NOMINAL` and clean shutdown (no operator resets; prior
-  host-stall attempts preserved). The full-system Smoke 12 profile was executed
-  and aggregated in bounded batches (12/12 scheduled terminal, 18 attempts,
-  host-stall-dominated; per-episode/aggregate results in BENCHMARKS.md); all
-  larger benchmark profiles, cohorts, ablations and held-out evaluation remain
-  **NOT RUN**.
+  host-stall attempts preserved). The original full-system Smoke 12 v1 profile
+  was executed and aggregated in bounded batches (12/12 scheduled terminal, 18
+  attempts, host-stall-dominated; per-episode/aggregate results in
+  BENCHMARKS.md). Corrected Smoke v2 is protocol-validated and frozen
+  (`0929837f…`), with a pre-final corrected-protocol attempt preserved under
+  archived hash `5cd763e5…` and the final-manifest preflight blocked by a
+  1.2067 s host scheduling canary (0 final-manifest attempts/evaluations;
+  BLOCKED/PARTIAL; Section 19 of BENCHMARKS.md); all larger benchmark profiles,
+  cohorts, ablations and held-out evaluation remain **NOT RUN**.
 
 ## 9. Verified vs planned summary
 

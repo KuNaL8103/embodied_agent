@@ -472,10 +472,10 @@ python3 scripts/validation/system_qualification.py startup-audit \
 python3 scripts/validation/benchmark_manifests.py verify
 python3 scripts/validation/benchmark_manifests.py write --replace   # archive prior manifest on refreeze
 python3 scripts/validation/system_benchmark_runner.py list \
-    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
     --pending --json
 python3 scripts/validation/system_benchmark_runner.py run \
-    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
     --family single_object_pick_place --max-episodes 1 --dry-run
 # Bounded live qualification (single qualification episode; evidence under
 # artifacts/system_integration/qualification/):
@@ -509,6 +509,21 @@ Notes and resource assumptions:
   immediate model unload uses the string duration `planner_keep_alive=0s`, and
   proprioceptive `held_grasp_visual_verification=config` defaults to `false`
   while fresh post-placement/final verification remains mandatory.
+- Benchmark/qualification launches consume the committed
+  `config/benchmark_runtime.yaml` profile explicitly (camera 0.25 Hz 640×480,
+  planner/perception/scene timeouts, `planner_keep_alive=10m`, executive tick
+  period, auxiliary nice value and thread caps `OMP/OPENBLAS/MKL/NUMEXPR/
+  VECLIB/OPENCV_FOR_THREADS_NUM=1`, `LP_NUM_THREADS=2`). The runner propagates
+  those environment values to the unified launch, fault proxies and CLI,
+  passes `planner_num_thread` from `config/planning.yaml`, warms the local
+  Ollama model with explicit CPU-only `num_thread`/`num_gpu=0`/`num_ctx`
+  options, re-applies Ollama process affinity/nice after model load, and
+  records actual process affinity/nice/thread counts plus per-CPU utilization
+  and `/clock`, `/joint_states`, `/tf` arrival-gap evidence. Start the local
+  Ollama server with `OLLAMA_MODELS="$PWD/models/ollama" CUDA_VISIBLE_DEVICES=""
+  OLLAMA_KEEP_ALIVE=0 "$HOME/.local/bin/ollama" serve &` before live runner
+  invocations; the runner verifies the pinned model digest and unloads the
+  model after each episode.
 - On WSL2, external host scheduling stalls of 1–4 s can trigger the
   conservative independent-monitor wall-stale e-stop during startup or long
   inference. Stop, verify the robot is stationary, use the existing explicit
@@ -536,7 +551,8 @@ Notes and resource assumptions:
 | `config/safety.yaml` | Monitor topics/service, joint/velocity/workspace tolerances, warning margins, stale-state/clock-stall/startup/reset/sustained timings, evaluation/publish rates, e-stop retry interval |
 | `config/perception.yaml` | Pinned model IDs/revisions, thresholds, inventory prompt groups, canonical categories/synonyms/color terms, duplicate/nested policy, color classifier palette/thresholds, classical region HSV bands, observation-buffer freshness/limits, worker/action/output/resource settings |
 | `config/scene.yaml` | Scene output/robot-base frames and D9 convention, observation freshness/stable-aged planning limits, point-cloud/table-plane/geometry estimation settings, semantic consistency labels/duplicates, unknown-obstacle discovery and robot exclusion, tracking lifecycle/thresholds, spatial-relation thresholds, collision conversion padding/container/offline policy, scene interface/output/node settings |
-| `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `obstacle_scene`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
+| `config/scenarios/*.yaml` | Development scenes (`basic_pick_place`, `spatial_placement`, `sorting`, `stacking`, `pushing`, `pushing_benchmark`, `obstacle_scene`, `obstacle_pick_place`, `cluttered_scene`), `object_library_showcase`, `camera_calibration`, and isolated `grasp_validation_cube`/`grasp_validation_cylinder` fixtures |
+| `config/benchmark_runtime.yaml` | Committed bounded runtime tuning consumed explicitly by the benchmark runner and passed to `system.launch.py`: camera rate/resolution, planner/perception/scene timeouts, keep-alive, executive tick period, auxiliary nice value and explicit single-thread BLAS/OpenMP/OpenCV environment caps |
 | `config/planning.yaml` | Local Ollama endpoint/selected model tag and expected digest, deterministic generation options (`think:false`, temperature/seed/context/output/thread limits), prompt version/examples/scene-view bounds, bounded repair and plan/scene/reference limits, trace directory, and `task_planner_node` action/topic/service/timeout settings |
 | `config/executive.yaml` | Executive interface names, instruction/resource-profile limits, scene freshness/age limits, wall/simulation deadlines, global/per-step/retry/grasp/scene-refresh/motion-replan/symbolic-replan budgets, ordered recovery chains, safe-termination authorization and gates, verification tolerances, ablation switches (`recovery_enabled`, `closed_loop_verification`, reserved `validator_enabled` which must remain true), trace/snapshot directories, and node timings |
 | `config/validation.yaml` | Frozen contact-physics validation fixture thresholds |

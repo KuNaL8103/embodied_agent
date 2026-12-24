@@ -1,0 +1,26 @@
+# Committed bounded runtime tuning for full-system benchmark and qualification
+# launches. Values are consumed by the benchmark runner and passed explicitly
+# to system.launch.py; no one-off shell environment overrides are required.
+benchmark_runtime:
+  schema_version: 1
+  camera_rate_hz: 0.25
+  camera_width: 640
+  camera_height: 480
+  rtf: 1.0
+  planner_timeout_s: 300.0
+  planner_keep_alive: "10m"
+  perception_timeout_s: 420.0
+  scene_timeout_s: 420.0
+  observation_wait_timeout_s: 60.0
+  action_result_timeout_margin_s: 10.0
+  executive_tick_period_s: 0.02
+  auxiliary_nice: 10
+  preflight_canary_s: 10.0
+  thread_env:
+    OMP_NUM_THREADS: "1"
+    OPENBLAS_NUM_THREADS: "1"
+    MKL_NUM_THREADS: "1"
+    NUMEXPR_NUM_THREADS: "1"
+    VECLIB_MAXIMUM_THREADS: "1"
+    LP_NUM_THREADS: "2"
+    OPENCV_FOR_THREADS_NUM: "1"

@@ -143,10 +143,18 @@ def _configure_worker_process_resources(config: Any) -> dict[str, Any]:
         "MKL_NUM_THREADS",
         "NUMEXPR_NUM_THREADS",
         "VECLIB_MAXIMUM_THREADS",
+        "OPENCV_FOR_THREADS_NUM",
     ):
         os.environ.setdefault(name, "1")
     requested = max(1, int(getattr(config.worker, "cpu_threads", 1)))
     info: dict[str, Any] = {"requested_threads": requested}
+    try:
+        import cv2
+
+        cv2.setNumThreads(1)
+        info["opencv_threads"] = int(cv2.getNumThreads())
+    except Exception:  # noqa: BLE001
+        info["opencv_threads"] = None
     try:
         cpus = sorted(int(v) for v in os.sched_getaffinity(0))
     except Exception:  # noqa: BLE001

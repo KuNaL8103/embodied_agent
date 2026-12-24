@@ -2,6 +2,80 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Runtime reliability audit, protocol remediation and corrected Smoke v2
+
+### Added / changed
+
+- **Runtime reliability audit and committed tuning:** runner and qualification
+  launch parity confirmed; previous Smoke v1 host stalls identified as external
+  WSL2 scheduling pauses without weakening any safety threshold, stale timer,
+  validation rule, collision margin, success criterion, model/prompt/threshold
+  or seed. Added committed `config/benchmark_runtime.yaml` consumed explicitly
+  by the runner and unified launch (camera/timeouts/keep-alive/executive
+  tick/auxiliary nice plus `OMP/OPENBLAS/MKL/NUMEXPR/VECLIB/
+  OPENCV_FOR_THREADS_NUM=1` and `LP_NUM_THREADS=2`), propagation to launch/
+  fault proxies/CLI, `planner_num_thread` from `config/planning.yaml`,
+  CPU-only Ollama warmup with post-load affinity/nice reapplied, process-tree
+  affinity/nice/thread audit, per-CPU utilization and `/clock`/
+  `/joint_states`/`/tf` arrival-gap evidence; `scripts/env.sh` defaults
+  `OPENCV_FOR_THREADS_NUM=1` and the perception worker caps OpenCV threads and
+  records it.
+- **Static benchmark protocol validation:** new
+  `scripts/validation/benchmark_protocol_validation.py` checks scenario/seed
+  generation, selector/object/protected-object/destination/region existence and
+  uniqueness, instruction parser support and attribute/color/relation
+  consistency, criteria/instruction alignment, pre-satisfied goals,
+  expected-status/classification consistency, evaluation-mode metadata,
+  fault-probe triggerability/invocation rules and documented cross-profile
+  overlaps; integrated into corrected Smoke build/freeze/verify and runner
+  manifest loading. Preserved executed Smoke v1 fails with 87 findings covering
+  all documented defect classes.
+- **Corrected Smoke v2 manifest and exact diff:** new
+  `full_system_instruction_smoke_v2` (manifest version 2, final hash
+  `0929837f…`) replaces invalid v1 definitions with supported per-seed goals
+  (right-of placement, supported sorting/cluttered/obstacle/stacking/relative
+  instructions, existing protected object, dedicated `obstacle_pick_place` and
+  `pushing_benchmark` scenarios, required fault-probe invocation rule) and
+  explicit evaluation-mode metadata. Preserved executed v1 (`b4395f69…`),
+  refrozen v1 (`88209efb…`) and intermediate refreezes remain in
+  `benchmarks/manifests/archive/`; exact field-level differences are in
+  `archive/smoke_v1_to_v2_field_diff.json`. Other frozen profile definitions
+  were not modified or executed (hash rebinding only).
+- **Evaluator and accounting remediation:** added `right_of`/`in_front_of`/
+  `behind`/`near` relative relation support; pre-satisfied goals and missing
+  required state change report `invalid_benchmark_case`; configured fault
+  probes must be invoked/recorded for fault-handling success; independent
+  outcome categories (`task_success`, `clarification_or_rejection`,
+  `fault_handling_success`, `infrastructure_interruption`,
+  `invalid_benchmark_case`, `task_failure`) with separate first-attempt/retry
+  category counts and conditional denominators excluding infrastructure/invalid
+  cases; generic runner exceptions with host-stall evidence or infrastructure
+  secondary categories classify as infrastructure interruption.
+- **Corrected Smoke v2 live execution status:** static protocol validation
+  passes zero errors. One pre-final corrected-protocol attempt (archived hash
+  `5cd763e5…`) reached nominal readiness and submitted the seed-1001
+  instruction, then the independent monitor latched `ESTOP` on external host
+  scheduling gaps (`joint_state_stale 4.145 s wall`, `clock_stall`; per-CPU
+  scheduler max 4.2737 s; `/clock`/`/joint_states`/`/tf` max gaps
+  4.129–4.1342 s; peak load1 16.836; peak RSS 4436.84 MiB; min available
+  2883.14 MiB). The bounded maintenance shell terminated the wrapper/CLI at its
+  600 s timeout (`CANCELLED`/`CANCEL_GRACE_EXPIRED`, 562.203 s); the runner
+  then hit an invalid rcl context while final snapshots, recorded raw
+  `status=error` with no independent evaluation (pre-fix classification).
+  After fixing host-stall exception classification and refreezing final v2,
+  preflight blocked with a **1.2067 s** host scheduling canary without
+  launching (0 final-manifest attempts/evaluations; 11/12 episodes not_run; no
+  repeated identical retries). Evidence under `artifacts/benchmarks/runs/
+  5cd763e5…/` and `artifacts/benchmarks/preflight_sessions/smoke_v2/`; status
+  is BLOCKED/PARTIAL and not a manipulation reliability estimate.
+- **Tests/verification:** Ruff check/format clean (290 files); **502 unit
+  passed**; **48 architecture passed**; **16 sim non-render passed**;
+  **8 render passed**; **45 integration non-render non-model passed**; colcon
+  build 10 packages 1m21s; colcon test 22/0/0/0 1m2s; manifest verify PASS
+  (live hashes, protocol validation, documented profile overlaps); `git
+  diff --check` clean. Larger suites and held-out seeds 9001–9100 remain
+  **NOT RUN** and untouched.
+
 ## [Unreleased] — Full-system Smoke benchmark execution
 
 ### Added / executed

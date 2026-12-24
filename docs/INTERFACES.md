@@ -671,14 +671,33 @@ preconditions and never during active motion). It writes JSON attempt records
 under `<run-root>/attempts/<episode_id>__attempt_NN.json`, latest case copies
 under `<run-root>/cases/<episode_id>.json`, unique per-attempt run directories
 `<run-root>/attempt_runs/<episode_id>/attempt_NN_<timestamp>_<suffix>/` and
-`summary.json`. Attempt records include host preflight checks, runtime tuning,
-scheduler-gap monitor evidence, readiness history, `cli_invoked` vs confirmed
-`instruction_submitted` status, and categorized failure (`HOST_SCHEDULING_STALL`,
-`SAFETY_LATCHED`, `READINESS_TIMEOUT`, `STARTUP_RACE`, `CODE_FAILURE`, `OTHER`).
-Aggregated summaries include explicit end-to-end `error` ratios, structured
-primary host-pause failure counts (`host_pause_failed_episodes`), and
-fault-injection counts based on actual recorded/evaluator metadata rather than
-empty placeholder lists.
+`summary.json`. Attempt records include host preflight checks, committed
+`config/benchmark_runtime.yaml` tuning and thread environment, actual
+process-tree affinity/nice/thread audit, per-CPU utilization, `/clock`,
+`/joint_states` and `/tf` arrival-gap evidence, scheduler-gap monitor evidence,
+readiness history, `cli_invoked` vs confirmed `instruction_submitted` status,
+fault-probe invocation guard evidence and categorized failure
+(`HOST_SCHEDULING_STALL`, `SAFETY_LATCHED`, `READINESS_TIMEOUT`, `STARTUP_RACE`,
+`CODE_FAILURE`, `FAULT_PROBE_NOT_INVOKED`, `OTHER`). Aggregated summaries
+include explicit end-to-end `error` ratios, structured primary host-pause
+failure counts (`host_pause_failed_episodes`), independent outcome categories
+(`task_success`, `clarification_or_rejection`, `fault_handling_success`,
+`infrastructure_interruption`, `invalid_benchmark_case`, `task_failure`) with
+separate first-attempt/retry category counts and denominators excluding
+infrastructure/invalid cases, and fault-injection counts based on actual
+recorded/evaluator metadata rather than empty placeholder lists.
+
+`scripts/validation/benchmark_protocol_validation.py` performs static
+pre-execution protocol/scenario validation without launching the stack or
+modifying manifests: it checks scenario/seed generation, selector/object/
+protected-object/destination/region existence and uniqueness, instruction
+parser support and attribute/color/relation consistency, criteria/instruction
+family alignment, pre-satisfied initial goals, expected-status/classification
+consistency, required evaluation-mode metadata, fault-probe triggerability and
+invocation rules, and documented cross-profile seed overlaps. Corrected Smoke
+v2 manifests are validated during build/freeze/verify; the executed and
+refrozen Smoke v1 manifests remain archived with an exact field-level diff
+artifact.
 
 `embodied_eval.system_metrics` supports evaluator-only `GetGroundTruth`
 snapshots in explicit `eval_mode=true` and a `public_scene_graph_fresh_observation`

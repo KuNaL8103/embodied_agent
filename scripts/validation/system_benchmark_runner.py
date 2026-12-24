@@ -62,6 +62,9 @@ from embodied_eval.system_metrics import (  # noqa: E402
 TERMINAL_STATUSES = (
     "success",
     "safe_termination",
+    "clarification_or_rejection",
+    "fault_handling_success",
+    "invalid_benchmark_case",
     "failed",
     "timeout",
     "cancelled",
@@ -70,7 +73,13 @@ TERMINAL_STATUSES = (
     "interrupted",
 )
 RETRYABLE_STATUSES = ("failed", "timeout", "interrupted", "cancelled", "safety_stopped", "error")
-SUCCESS_STATUSES = ("success", "safe_termination")
+SUCCESS_STATUSES = (
+    "success",
+    "safe_termination",
+    "clarification_or_rejection",
+    "fault_handling_success",
+    "invalid_benchmark_case",
+)
 MAX_BATCH_SIZE = 3
 DEFAULT_BATCH_SIZE = 1
 FAILURE_CATEGORIES = (
@@ -79,8 +88,176 @@ FAILURE_CATEGORIES = (
     "READINESS_TIMEOUT",
     "STARTUP_RACE",
     "CODE_FAILURE",
+    "FAULT_PROBE_NOT_INVOKED",
     "OTHER",
 )
+DEFAULT_RUNTIME_PROFILE: dict[str, Any] = {
+    "camera_rate_hz": 0.25,
+    "camera_width": 640,
+    "camera_height": 480,
+    "rtf": 1.0,
+    "planner_timeout_s": 300.0,
+    "planner_keep_alive": "10m",
+    "perception_timeout_s": 420.0,
+    "scene_timeout_s": 420.0,
+    "observation_wait_timeout_s": 60.0,
+    "action_result_timeout_margin_s": 10.0,
+    "executive_tick_period_s": 0.02,
+    "auxiliary_nice": 10,
+    "preflight_canary_s": 10.0,
+    "thread_env": {
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+        "VECLIB_MAXIMUM_THREADS": "1",
+        "LP_NUM_THREADS": "2",
+        "OPENCV_FOR_THREADS_NUM": "1",
+    },
+}
+
+
+def load_runtime_profile(repo_root: Path | str = ROOT) -> dict[str, Any]:
+    """Load the committed benchmark runtime tuning profile with validated defaults."""
+
+    profile = json.loads(json.dumps(DEFAULT_RUNTIME_PROFILE))
+    path = Path(repo_root) / "config" / "benchmark_runtime.yaml"
+    if path.is_file():
+        try:
+            import yaml
+
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            block = data.get("benchmark_runtime", data) if isinstance(data, dict) else {}
+            if isinstance(block, dict):
+                for key, value in block.items():
+                    if key in ("schema_version",):
+                        continue
+                    if key == "thread_env" and isinstance(value, dict):
+                        profile["thread_env"].update(
+                            {str(k): str(v) for k, v in value.items() if v is not None}
+                        )
+                    elif key in profile:
+                        profile[key] = value
+        except Exception:  # noqa: BLE001
+            pass
+    return profile
+
+
+def _planning_llm_settings(repo_root: Path | str = ROOT) -> dict[str, Any]:
+    defaults = {
+        "model": "qwen2.5:1.5b-instruct",
+        "num_thread": 6,
+        "num_ctx": 4096,
+        "keep_alive": "0",
+    }
+    try:
+        import yaml
+
+        data = yaml.safe_load(
+            (Path(repo_root) / "config" / "planning.yaml").read_text(encoding="utf-8")
+        )
+        llm = data.get("task_planning", {}).get("llm", {}) if isinstance(data, dict) else {}
+        if isinstance(llm, dict):
+            for key in defaults:
+                if key in llm and llm[key] is not None:
+                    defaults[key] = llm[key]
+    except Exception:  # noqa: BLE001
+        pass
+    return defaults
+
+
+def _runtime_subprocess_env(profile: dict[str, Any]) -> dict[str, str]:
+    env = {str(k): str(v) for k, v in os.environ.items()}
+    for key, value in dict(profile.get("thread_env") or {}).items():
+        env[str(key)] = str(value)
+    return env
+
+
+def _stack_process_audit(launch_process: Any) -> list[dict[str, Any]]:
+    """Record actual per-process affinity, nice value and thread count after readiness."""
+
+    rows: list[dict[str, Any]] = []
+    try:
+        import psutil
+
+        pids: list[int] = []
+        for root_pid in getattr(launch_process, "pids", lambda: [])():
+            try:
+                proc = psutil.Process(int(root_pid))
+                pids.append(proc.pid)
+                pids.extend(int(child.pid) for child in proc.children(recursive=True))
+            except Exception:  # noqa: BLE001
+                continue
+        for pid in sorted(set(pids)):
+            try:
+                proc = psutil.Process(pid)
+                affinity = sorted(int(cpu) for cpu in proc.cpu_affinity())
+                rows.append(
+                    {
+                        "pid": int(pid),
+                        "name": str(proc.name()),
+                        "nice": int(proc.nice()),
+                        "affinity_cpus": affinity,
+                        "threads": int(proc.num_threads()),
+                        "cmdline": " ".join(proc.cmdline())[:240],
+                    }
+                )
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return rows
+
+
+class _StreamGapTracker:
+    """Track actual inter-arrival wall gaps for observed ROS streams."""
+
+    def __init__(self, *, threshold_s: float = 0.5) -> None:
+        self.threshold_s = float(threshold_s)
+        self._lock = threading.Lock()
+        self._last: dict[str, float] = {}
+        self._stats: dict[str, dict[str, Any]] = {}
+
+    def record(self, topic: str, now: float | None = None) -> None:
+        timestamp = time.monotonic() if now is None else float(now)
+        key = str(topic)
+        with self._lock:
+            last = self._last.get(key)
+            self._last[key] = timestamp
+            entry = self._stats.setdefault(
+                key,
+                {
+                    "samples": 0,
+                    "max_gap_s": 0.0,
+                    "gaps_over_0_5s": 0,
+                    "gaps_over_1_0s": 0,
+                },
+            )
+            entry["samples"] += 1
+            if last is not None:
+                gap = max(0.0, timestamp - last)
+                entry["max_gap_s"] = max(float(entry["max_gap_s"]), gap)
+                if gap >= 0.5:
+                    entry["gaps_over_0_5s"] += 1
+                if gap >= 1.0:
+                    entry["gaps_over_1_0s"] += 1
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            topics = {
+                topic: {
+                    "samples": int(entry["samples"]),
+                    "max_gap_s": round(float(entry["max_gap_s"]), 4),
+                    "gaps_over_0_5s": int(entry["gaps_over_0_5s"]),
+                    "gaps_over_1_0s": int(entry["gaps_over_1_0s"]),
+                }
+                for topic, entry in sorted(self._stats.items())
+            }
+        return {
+            "threshold_s": self.threshold_s,
+            "topics": topics,
+            "max_gap_s": max((item["max_gap_s"] for item in topics.values()), default=0.0),
+        }
 
 
 class ReadinessFailure(RuntimeError):
@@ -682,6 +859,7 @@ def episode_state(manifest: dict[str, Any], run_root: Path, episode_id: str) -> 
     return {
         "episode_id": episode_id,
         "status": status,
+        "outcome_category": latest.get("outcome_category") if latest is not None else None,
         "first_attempt_status": str(first.get("status", "not_run")) if first else "not_run",
         "attempt_count": len(attempts),
         "attempt_statuses": [str(item.get("status", "error")) for item in attempts],
@@ -689,6 +867,8 @@ def episode_state(manifest: dict[str, Any], run_root: Path, episode_id: str) -> 
             "attempt": latest.get("attempt"),
             "status": latest.get("status"),
             "episode_outcome": latest.get("episode_outcome"),
+            "outcome_category": latest.get("outcome_category"),
+            "failure_category": latest.get("failure_category"),
             "task_success": latest.get("task_success"),
             "independent_task_success": latest.get("independent_task_success"),
             "expected_outcome_satisfied": latest.get("expected_outcome_satisfied"),
@@ -814,7 +994,22 @@ def select_episodes(
                 selected.append(episode)
             elif retry_failed:
                 max_attempts = int(episode.get("retry_policy", {}).get("max_attempts", 1))
-                if state["attempt_count"] >= max_attempts:
+                retry_policy = dict(episode.get("retry_policy", {}) or {})
+                retry_on = {str(item).lower() for item in (retry_policy.get("retry_on", []) or [])}
+                latest_record = latest_case_record(run_root, episode_id) or {}
+                has_new_category = "outcome_category" in latest_record
+                if has_new_category and str(status).lower() not in retry_on:
+                    skipped.append(
+                        {
+                            "episode_id": episode_id,
+                            "reason": (
+                                f"not_retryable_under_policy (status={status}, "
+                                f"retry_on={sorted(retry_on)})"
+                            ),
+                            "status": status,
+                        }
+                    )
+                elif state["attempt_count"] >= max_attempts:
                     skipped.append(
                         {
                             "episode_id": episode_id,
@@ -928,7 +1123,13 @@ def _ollama_status() -> dict[str, Any]:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _warm_ollama_model(timeout_s: float = 180.0) -> dict[str, Any]:
+def _warm_ollama_model(
+    timeout_s: float = 180.0,
+    *,
+    keep_alive: str = "10m",
+    num_thread: int | None = None,
+    num_ctx: int | None = None,
+) -> dict[str, Any]:
     try:
         import urllib.request
 
@@ -938,9 +1139,20 @@ def _warm_ollama_model(timeout_s: float = 180.0) -> dict[str, Any]:
         llm = config["task_planning"]["llm"]
         endpoint = str(llm["endpoint"]).rstrip("/")
         model = str(llm["model"])
-        body = json.dumps(
-            {"model": model, "prompt": "", "stream": False, "keep_alive": "10m"}
-        ).encode("utf-8")
+        threads = int(num_thread if num_thread is not None else llm.get("num_thread", 6))
+        context = int(num_ctx if num_ctx is not None else llm.get("num_ctx", 4096))
+        payload = {
+            "model": model,
+            "prompt": "",
+            "stream": False,
+            "keep_alive": str(keep_alive),
+            "options": {
+                "num_thread": threads,
+                "num_gpu": 0,
+                "num_ctx": context,
+            },
+        }
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             f"{endpoint}/api/generate",
             data=body,
@@ -955,6 +1167,8 @@ def _warm_ollama_model(timeout_s: float = 180.0) -> dict[str, Any]:
             "model": model,
             "wall_s": round(time.monotonic() - started, 3),
             "response_chars": len(raw),
+            "options": dict(payload["options"]),
+            "keep_alive": str(keep_alive),
         }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -993,6 +1207,7 @@ class _ResourceSampler:
         self._thread: threading.Thread | None = None
         self._last_ticks: dict[int, float] = {}
         self._last_time: float | None = None
+        self._last_cpu_times: dict[str, tuple[float, float]] | None = None
 
     def _descendants(self, pid: int) -> list[int]:
         try:
@@ -1010,8 +1225,38 @@ class _ResourceSampler:
         except Exception:  # noqa: BLE001
             return None
 
+    @staticmethod
+    def _read_cpu_times() -> dict[str, tuple[float, float]]:
+        times: dict[str, tuple[float, float]] = {}
+        try:
+            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if not parts or not parts[0].startswith("cpu") or parts[0] == "cpu":
+                    continue
+                values = [float(v) for v in parts[1:]]
+                if len(values) < 5:
+                    continue
+                total = float(sum(values))
+                idle = float(values[3] + values[4])
+                times[parts[0]] = (total, idle)
+        except Exception:  # noqa: BLE001
+            pass
+        return times
+
     def _sample(self) -> dict[str, Any]:
         now = time.monotonic()
+        cpu_times = self._read_cpu_times()
+        cpu_busy: dict[str, float] = {}
+        if self._last_cpu_times is not None:
+            for cpu, (total, idle) in cpu_times.items():
+                old = self._last_cpu_times.get(cpu)
+                if old is None:
+                    continue
+                dt = total - old[0]
+                di = idle - old[1]
+                if dt > 0.0:
+                    cpu_busy[cpu] = round(max(0.0, min(1.0, (dt - di) / dt)), 4)
+        self._last_cpu_times = cpu_times
         pids: list[int] = []
         for root_pid in self.root_pids:
             for pid in self._descendants(root_pid):
@@ -1050,6 +1295,7 @@ class _ResourceSampler:
             "tree_rss_mib": round(rss_mib, 2),
             "load_average": [load1, load5, load15],
             "mem_available_mib": _memory_available_mib(),
+            "cpu_busy_fraction_by_cpu": cpu_busy,
         }
 
     def _loop(self) -> None:
@@ -1089,12 +1335,36 @@ class _ResourceSampler:
             for item in valid
             if isinstance(item.get("load_average"), list) and item["load_average"]
         ]
+        thread_values = _values("tree_threads")
+        process_values = _values("tree_process_count")
+        cpu_busy_series: dict[str, list[float]] = {}
+        system_busy: list[float] = []
+        for item in valid:
+            per_cpu = item.get("cpu_busy_fraction_by_cpu")
+            if not isinstance(per_cpu, dict) or not per_cpu:
+                continue
+            clean = {str(k): float(v) for k, v in per_cpu.items() if isinstance(v, (int, float))}
+            if not clean:
+                continue
+            for cpu, fraction in clean.items():
+                cpu_busy_series.setdefault(cpu, []).append(fraction)
+            system_busy.append(sum(clean.values()) / len(clean))
         return {
             "samples": len(self.samples),
             "peak_tree_rss_mib": round(max(rss_values), 2) if rss_values else None,
             "peak_cpu_cores": round(max(cpu_values), 3) if cpu_values else None,
+            "peak_tree_threads": int(max(thread_values)) if thread_values else None,
+            "peak_tree_process_count": int(max(process_values)) if process_values else None,
             "min_mem_available_mib": round(min(mem_values), 2) if mem_values else None,
             "peak_load1": round(max(load_values), 3) if load_values else None,
+            "peak_system_cpu_busy_fraction": (round(max(system_busy), 4) if system_busy else None),
+            "peak_cpu_busy_fraction_by_cpu": {
+                cpu: round(max(values), 4) for cpu, values in sorted(cpu_busy_series.items())
+            },
+            "mean_cpu_busy_fraction_by_cpu": {
+                cpu: round(sum(values) / len(values), 4)
+                for cpu, values in sorted(cpu_busy_series.items())
+            },
             "thermal": _thermal_status(),
         }
 
@@ -1132,6 +1402,7 @@ class RosSystemClient:
             self.initialized_rclpy = True
         self._rclpy = rclpy
         self.node = Node(f"system_benchmark_client_{uuid.uuid4().hex[:8]}")
+        self._stream_gaps = _StreamGapTracker()
         latched = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -1165,6 +1436,28 @@ class RosSystemClient:
             durability=DurabilityPolicy.VOLATILE,
         )
         self.node.create_subscription(JointState, "/joint_states", self._on_joint_state, sensor_qos)
+        try:
+            from rosgraph_msgs.msg import Clock
+
+            self.node.create_subscription(
+                Clock,
+                "/clock",
+                lambda _msg: self._stream_gaps.record("/clock"),
+                sensor_qos,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from tf2_msgs.msg import TFMessage
+
+            self.node.create_subscription(
+                TFMessage,
+                "/tf",
+                lambda _msg: self._stream_gaps.record("/tf"),
+                QoSProfile(depth=100, reliability=ReliabilityPolicy.BEST_EFFORT),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         self.node.create_subscription(
             Bool,
             "/system/ready",
@@ -1232,6 +1525,7 @@ class RosSystemClient:
 
     def _on_joint_state(self, message: Any) -> None:
         self.joint_states_received += 1
+        self._stream_gaps.record("/joint_states")
         try:
             positions = [float(v) for v in message.position]
             velocities = [float(v) for v in message.velocity]
@@ -1383,6 +1677,9 @@ class RosSystemClient:
             status=last,
             history=history,
         )
+
+    def stream_gap_summary(self) -> dict[str, Any]:
+        return self._stream_gaps.summary()
 
     def snapshot(self, timeout_s: float = 5.0) -> dict[str, Any]:
         if self.gt_client is None:
@@ -1824,7 +2121,13 @@ class SystemLaunchProcess:
         self.proxy_processes: list[dict[str, Any]] = []
         self.log_overrides = dict(log_overrides or {})
 
-    def _spawn_proxy(self, name: str, command: str) -> None:
+    def _spawn_proxy(
+        self,
+        name: str,
+        command: str,
+        *,
+        subprocess_env: dict[str, str] | None = None,
+    ) -> None:
         log_path = self.log_dir / f"{name}.log"
         handle = log_path.open("w", encoding="utf-8")
         process = subprocess.Popen(
@@ -1839,6 +2142,7 @@ class SystemLaunchProcess:
             stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
+            env=subprocess_env,
         )
         self.proxy_processes.append(
             {
@@ -1850,6 +2154,51 @@ class SystemLaunchProcess:
             }
         )
 
+    def build_launch_arguments(
+        self,
+        *,
+        eval_mode: bool,
+        auxiliary_cpus: str | None = None,
+        safety_core_placement: str = "auto",
+        runtime_profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        profile = dict(runtime_profile or load_runtime_profile())
+        llm = _planning_llm_settings()
+        scenario = str(self.episode["scenario"])
+        seed = int(self.episode["seed"])
+        configuration = self.episode.get("configuration", {})
+        resolved_aux_cpus = (
+            _cpu_arg(_resolve_cpu_spec("auto")) if auxiliary_cpus is None else str(auxiliary_cpus)
+        )
+        return {
+            "scenario": scenario,
+            "seed": seed,
+            "headless": "true",
+            "viewer": "false",
+            "eval_mode": "true" if eval_mode else "false",
+            "rtf": float(profile.get("rtf", 1.0)),
+            "camera_rate": float(profile.get("camera_rate_hz", 0.25)),
+            "camera_width": int(profile.get("camera_width", 640)),
+            "camera_height": int(profile.get("camera_height", 480)),
+            "resource_profile": "cpu_only",
+            "planner_model": str(configuration.get("planner_model", llm.get("model", ""))),
+            "planner_timeout_s": float(profile.get("planner_timeout_s", 300.0)),
+            "planner_keep_alive": str(profile.get("planner_keep_alive", "10m")),
+            "planner_num_thread": int(llm.get("num_thread", 6)),
+            "perception_timeout": float(profile.get("perception_timeout_s", 420.0)),
+            "scene_timeout": float(profile.get("scene_timeout_s", 420.0)),
+            "observation_wait_timeout": float(profile.get("observation_wait_timeout_s", 60.0)),
+            "action_result_timeout_margin_s": float(
+                profile.get("action_result_timeout_margin_s", 10.0)
+            ),
+            "enable_trace": "true",
+            "executive_tick_period_s": float(profile.get("executive_tick_period_s", 0.02)),
+            "auxiliary_nice": int(profile.get("auxiliary_nice", 10)),
+            "auxiliary_cpus": resolved_aux_cpus,
+            "safety_core_placement": str(safety_core_placement or "auto"),
+            "rviz": "false",
+        }
+
     def start(
         self,
         *,
@@ -1858,40 +2207,22 @@ class SystemLaunchProcess:
         attempt_id: str,
         auxiliary_cpus: str | None = None,
         safety_core_placement: str = "auto",
+        runtime_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         scenario = str(self.episode["scenario"])
         seed = int(self.episode["seed"])
         configuration = self.episode.get("configuration", {})
         fault = (self.episode.get("experimental_conditions") or {}).get("fault_injection")
         protocol = fault.get("protocol", {}) if isinstance(fault, dict) else {}
-        resolved_aux_cpus = (
-            _cpu_arg(_resolve_cpu_spec("auto")) if auxiliary_cpus is None else str(auxiliary_cpus)
+        profile = dict(runtime_profile or load_runtime_profile())
+        launch_args = self.build_launch_arguments(
+            eval_mode=eval_mode,
+            auxiliary_cpus=auxiliary_cpus,
+            safety_core_placement=safety_core_placement,
+            runtime_profile=profile,
         )
-        launch_args: dict[str, Any] = {
-            "scenario": scenario,
-            "seed": seed,
-            "headless": "true",
-            "viewer": "false",
-            "eval_mode": "true" if eval_mode else "false",
-            "rtf": 1.0,
-            "camera_rate": 0.25,
-            "camera_width": 640,
-            "camera_height": 480,
-            "resource_profile": "cpu_only",
-            "planner_model": str(configuration.get("planner_model", "qwen2.5:1.5b-instruct")),
-            "planner_timeout_s": 300.0,
-            "planner_keep_alive": "10m",
-            "perception_timeout": 420.0,
-            "scene_timeout": 420.0,
-            "observation_wait_timeout": 60.0,
-            "action_result_timeout_margin_s": 10.0,
-            "enable_trace": "true",
-            "executive_tick_period_s": 0.02,
-            "auxiliary_nice": 10,
-            "auxiliary_cpus": resolved_aux_cpus,
-            "safety_core_placement": str(safety_core_placement or "auto"),
-            "rviz": "false",
-        }
+        subprocess_env = _runtime_subprocess_env(profile)
+        _ = (scenario, seed, configuration)
         proxy_commands: list[tuple[str, str]] = []
         if isinstance(protocol.get("perception_proxy"), dict):
             cfg = protocol["perception_proxy"]
@@ -1957,7 +2288,7 @@ class SystemLaunchProcess:
                 "unified-launch runner backend"
             )
         for name, command in proxy_commands:
-            self._spawn_proxy(name, command)
+            self._spawn_proxy(name, command, subprocess_env=subprocess_env)
         if proxy_commands:
             time.sleep(0.6)
         arg_text = " ".join(
@@ -1978,12 +2309,15 @@ class SystemLaunchProcess:
             stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
+            env=subprocess_env,
         )
         return {
             "launch_command": command,
             "launch_arguments": launch_args,
             "system_pid": self.system_process.pid,
             "proxy_commands": [item[1] for item in proxy_commands],
+            "runtime_profile": profile,
+            "thread_env": dict(profile.get("thread_env") or {}),
             "log_overrides": self.log_overrides,
         }
 
@@ -2222,7 +2556,7 @@ def _classify_generic_failure(
     if "launch exited early" in message or "configuration" in message or "traceback" in message:
         return "CODE_FAILURE", [], stall
     if stall["host_stall_detected"]:
-        return "OTHER", ["HOST_SCHEDULING_STALL"], stall
+        return "HOST_SCHEDULING_STALL", ["HOST_SCHEDULING_STALL"], stall
     return "OTHER", [], stall
 
 
@@ -2274,6 +2608,51 @@ def _classify_episode_failure(
     return "OTHER", []
 
 
+_PRE_SUBMISSION_INFRA_ERROR_CODES = frozenset(
+    {
+        "SYSTEM_NOT_READY",
+        "CLI_ERROR",
+        "CLI_INTERRUPTED",
+        "CLI_NO_RESULT",
+        "CLI_RESULT_UNREADABLE",
+        "GOAL_NOT_ACCEPTED",
+        "GOAL_REJECTED",
+    }
+)
+
+
+def _pre_submission_infrastructure_failure(result_payload: dict[str, Any]) -> bool:
+    if not isinstance(result_payload, dict):
+        return False
+    if _instruction_was_submitted(result_payload):
+        return False
+    error_code = str(result_payload.get("error_code", "") or "").upper()
+    return error_code in _PRE_SUBMISSION_INFRA_ERROR_CODES
+
+
+def _fault_probe_invoked(episode: dict[str, Any], records: Any) -> tuple[bool, bool]:
+    conditions = episode.get("experimental_conditions") or {}
+    fault = conditions.get("fault_injection") if isinstance(conditions, dict) else None
+    configured = isinstance(fault, dict)
+    items = (
+        [item for item in records if isinstance(item, dict)] if isinstance(records, list) else []
+    )
+    if configured:
+        expected_type = str(fault.get("injection_type", "") or "")
+        invoked = any(
+            bool(item.get("injected", True))
+            and str(item.get("event", "") or "") != "outcome"
+            and (not expected_type or str(item.get("injection_type", "") or "") == expected_type)
+            for item in items
+        )
+        return True, bool(invoked)
+    invoked = any(
+        bool(item.get("injected", True)) and str(item.get("event", "") or "") != "outcome"
+        for item in items
+    )
+    return False, bool(invoked or records)
+
+
 def _instruction_was_submitted(result_payload: dict[str, Any]) -> bool:
     """Distinguish CLI pre-submission failures from executive goal submission."""
 
@@ -2296,6 +2675,36 @@ def _instruction_was_submitted(result_payload: dict[str, Any]) -> bool:
     ):
         return False
     return bool(result_payload.get("status"))
+
+
+_INFRASTRUCTURE_CATEGORIES = frozenset(
+    {
+        "HOST_SCHEDULING_STALL",
+        "READINESS_TIMEOUT",
+        "STARTUP_RACE",
+        "FAULT_PROBE_NOT_INVOKED",
+    }
+)
+
+
+def _exception_outcome_category(
+    category: str,
+    secondary: list[str],
+    stall_evidence: dict[str, Any] | None,
+    *,
+    preflight_failure: bool = False,
+) -> str:
+    """Classify generic episode exceptions as infrastructure vs task failure."""
+
+    stall = stall_evidence if isinstance(stall_evidence, dict) else {}
+    if (
+        preflight_failure
+        or str(category) in _INFRASTRUCTURE_CATEGORIES
+        or any(str(item) in _INFRASTRUCTURE_CATEGORIES for item in secondary)
+        or bool(stall.get("host_stall_detected"))
+    ):
+        return "infrastructure_interruption"
+    return "task_failure"
 
 
 def _new_attempt_run_dir(run_root: Path, episode_id: str, attempt: int) -> Path:
@@ -2331,6 +2740,8 @@ def execute_episode(
     configuration = (
         episode.get("configuration", {}) if isinstance(episode.get("configuration"), dict) else {}
     )
+    runtime_profile = load_runtime_profile()
+    planning_llm = _planning_llm_settings()
     if "eval_mode" in configuration:
         eval_mode = bool(configuration.get("eval_mode"))
     elif "eval_mode_for_independent_evaluation" in configuration:
@@ -2377,18 +2788,28 @@ def execute_episode(
         "resource_profile": str(configuration.get("resource_profile", "cpu_only")),
         "preflight": {},
         "harness_overrides": {
-            "camera_rate_hz": 0.25,
-            "camera_resolution": [640, 480],
-            "rtf": 1.0,
+            "runtime_profile": "config/benchmark_runtime.yaml",
+            "camera_rate_hz": float(runtime_profile.get("camera_rate_hz", 0.25)),
+            "camera_resolution": [
+                int(runtime_profile.get("camera_width", 640)),
+                int(runtime_profile.get("camera_height", 480)),
+            ],
+            "rtf": float(runtime_profile.get("rtf", 1.0)),
             "eval_mode": eval_mode,
             "evidence_mode": evidence_mode,
-            "planner_timeout_s": 300.0,
-            "planner_keep_alive": "10m",
-            "perception_timeout_s": 420.0,
-            "scene_timeout_s": 420.0,
-            "observation_wait_timeout_s": 60.0,
-            "action_result_timeout_margin_s": 10.0,
-            "auxiliary_nice": 10,
+            "planner_timeout_s": float(runtime_profile.get("planner_timeout_s", 300.0)),
+            "planner_keep_alive": str(runtime_profile.get("planner_keep_alive", "10m")),
+            "planner_num_thread": int(planning_llm.get("num_thread", 6)),
+            "perception_timeout_s": float(runtime_profile.get("perception_timeout_s", 420.0)),
+            "scene_timeout_s": float(runtime_profile.get("scene_timeout_s", 420.0)),
+            "observation_wait_timeout_s": float(
+                runtime_profile.get("observation_wait_timeout_s", 60.0)
+            ),
+            "action_result_timeout_margin_s": float(
+                runtime_profile.get("action_result_timeout_margin_s", 10.0)
+            ),
+            "auxiliary_nice": int(runtime_profile.get("auxiliary_nice", 10)),
+            "thread_env": dict(runtime_profile.get("thread_env") or {}),
             "cpu_only": True,
             "model_unload_after_episode": True,
             "operator_resets_performed_by_runner": False,
@@ -2402,6 +2823,7 @@ def execute_episode(
         "startup_safety_latches": [],
         "failure_category": None,
         "secondary_failure_categories": [],
+        "outcome_category": None,
         "fault_injection": [],
         "failures": [],
         "cli_invoked": False,
@@ -2460,11 +2882,32 @@ def execute_episode(
         aux_arg = _cpu_arg(aux_list) if aux_list else "off"
         ollama_list = _resolve_cpu_spec(ollama_cpus)
         record["preflight"]["runtime_tuning"] = {
+            "runtime_profile": "config/benchmark_runtime.yaml",
+            "camera_rate_hz": float(runtime_profile.get("camera_rate_hz", 0.25)),
+            "camera_resolution": [
+                int(runtime_profile.get("camera_width", 640)),
+                int(runtime_profile.get("camera_height", 480)),
+            ],
+            "rtf": float(runtime_profile.get("rtf", 1.0)),
+            "planner_timeout_s": float(runtime_profile.get("planner_timeout_s", 300.0)),
+            "planner_keep_alive": str(runtime_profile.get("planner_keep_alive", "10m")),
+            "planner_num_thread": int(planning_llm.get("num_thread", 6)),
+            "planner_num_thread_source": "committed config/planning.yaml",
+            "perception_timeout_s": float(runtime_profile.get("perception_timeout_s", 420.0)),
+            "scene_timeout_s": float(runtime_profile.get("scene_timeout_s", 420.0)),
+            "observation_wait_timeout_s": float(
+                runtime_profile.get("observation_wait_timeout_s", 60.0)
+            ),
+            "action_result_timeout_margin_s": float(
+                runtime_profile.get("action_result_timeout_margin_s", 10.0)
+            ),
+            "executive_tick_period_s": float(runtime_profile.get("executive_tick_period_s", 0.02)),
+            "auxiliary_nice": int(runtime_profile.get("auxiliary_nice", 10)),
             "auxiliary_cpus": aux_arg,
             "safety_core_placement": str(safety_core_placement),
             "ollama_cpus": _cpu_arg(ollama_list) if ollama_list else "off",
             "ollama_nice": int(ollama_nice),
-            "planner_num_thread_source": "committed config/planning.yaml",
+            "thread_env": dict(runtime_profile.get("thread_env") or {}),
         }
         record["harness_overrides"]["auxiliary_cpus"] = aux_arg
         record["harness_overrides"]["safety_core_placement"] = str(safety_core_placement)
@@ -2481,11 +2924,21 @@ def execute_episode(
                 raise RuntimeError(
                     f"selected local Ollama model unavailable/digest mismatch: {ollama}"
                 )
-            warm = _warm_ollama_model()
+            warm = _warm_ollama_model(
+                keep_alive=str(runtime_profile.get("planner_keep_alive", "10m")),
+                num_thread=int(planning_llm.get("num_thread", 6)),
+                num_ctx=int(planning_llm.get("num_ctx", 4096)),
+            )
             record["preflight"]["ollama_warmup"] = warm
             if not warm.get("ok"):
                 raise RuntimeError(f"selected local Ollama model warmup failed: {warm}")
             record["preflight"]["ollama_loaded_models_after_warmup"] = _ollama_loaded_models()
+            # Re-apply after model load so any newly spawned runner threads inherit
+            # affinity/nice explicitly rather than relying on parent inheritance.
+            if ollama_list or int(ollama_nice) > 0:
+                record["preflight"]["ollama_placement_after_warmup"] = _apply_ollama_placement(
+                    ollama_list, int(ollama_nice)
+                )
         if configuration.get("execute_robot_motion") is False:
             raise RuntimeError(
                 "non-executing ablation/symbolic episode encountered in live runner; "
@@ -2521,6 +2974,7 @@ def execute_episode(
             attempt_id=attempt_uid,
             auxiliary_cpus=aux_arg,
             safety_core_placement=safety_core_placement,
+            runtime_profile=runtime_profile,
         )
         record["launch"] = launch_info
         startup_reset_helper: Any = None
@@ -2599,6 +3053,7 @@ def execute_episode(
             raise exc
         record["readiness"] = readiness
         record["readiness_history"] = readiness.get("readiness_history", [])
+        record["runtime_process_audit_ready"] = _stack_process_audit(launch_process)
         record["runtime_boundary"] = client.runtime_boundary()
         boundary = record["runtime_boundary"]
         if boundary.get("privileged_topics_present"):
@@ -2828,6 +3283,8 @@ def execute_episode(
             cli_stdout_path.open("w", encoding="utf-8") as stdout_handle,
             cli_stderr_path.open("w", encoding="utf-8") as stderr_handle,
         ):
+            cli_env = _runtime_subprocess_env(runtime_profile)
+            cli_env["ROS_DOMAIN_ID"] = str(ros_domain_id)
             cli_process = subprocess.Popen(
                 cli_cmd,
                 cwd=str(ROOT),
@@ -2835,7 +3292,7 @@ def execute_episode(
                 stderr=stderr_handle,
                 text=True,
                 start_new_session=False,
-                env={**os.environ, "ROS_DOMAIN_ID": str(ros_domain_id)},
+                env=cli_env,
             )
             cli_holder["process"] = cli_process
             try:
@@ -3077,6 +3534,9 @@ def execute_episode(
             public_final_scene_graph=public_scene_graph if not eval_mode else None,
             public_scene_fetch_record=public_scene_fetch if not eval_mode else None,
         )
+        pre_submission_infra = _pre_submission_infrastructure_failure(result_payload)
+        if pre_submission_infra:
+            record["cli_pre_submission_infrastructure_failure"] = True
         record["evaluation"] = evaluation
         _write_json(run_dir / "independent_evaluation.json", evaluation)
         record["independent_evaluation_path"] = str(run_dir / "independent_evaluation.json")
@@ -3084,10 +3544,15 @@ def execute_episode(
         record["independent_task_success"] = bool(evaluation.get("task_success"))
         record["expected_outcome_satisfied"] = evaluation.get("expected_outcome_satisfied")
         record["episode_outcome"] = evaluation.get("episode_outcome")
+        record["outcome_category"] = evaluation.get("outcome_category")
         record["task_success"] = bool(evaluation.get("task_success"))
         record["status"] = str(evaluation.get("episode_outcome") or "error")
         if record["status"] == "error":
             record["status"] = "failed"
+        if pre_submission_infra:
+            record["status"] = "error"
+            record["episode_outcome"] = "error"
+            record["outcome_category"] = "infrastructure_interruption"
         record["failures"] = list(record.get("failures", [])) + list(evaluation.get("failures", []))
         record["logs"] = launch_process.live_logs()
         stalled_summary = _scheduler_stop()
@@ -3109,11 +3574,55 @@ def execute_episode(
                 final_safety=final_safety,
                 stall_evidence=stall_evidence,
             )
+            if pre_submission_infra and category == "OTHER":
+                category = "READINESS_TIMEOUT"
             record["failure_category"] = category
             record["secondary_failure_categories"] = secondary
         else:
             record["failure_category"] = None
             record["secondary_failure_categories"] = []
+        fault_configured, probe_invoked = _fault_probe_invoked(episode, fault_records)
+        record["fault_probe_guard"] = {
+            "required": bool(fault_configured),
+            "invoked": bool(probe_invoked),
+            "records": len(fault_records),
+        }
+        if fault_configured and not probe_invoked:
+            record["outcome_category"] = "infrastructure_interruption"
+            record["status"] = "error"
+            record["episode_outcome"] = "error"
+            if record.get("failure_category") in (None, "OTHER"):
+                record["failure_category"] = "FAULT_PROBE_NOT_INVOKED"
+                record["secondary_failure_categories"] = list(
+                    record.get("secondary_failure_categories") or []
+                ) + ["FAULT_PROBE_NOT_INVOKED"]
+            record["fault_probe_guard"]["classified_as"] = "infrastructure_interruption"
+            record["expected_outcome_satisfied"] = False
+            record["task_success"] = False
+            record["independent_task_success"] = False
+            record["error"] = "fault probe not invoked/recorded for evaluation fault episode"
+            record["failures"] = list(record.get("failures", [])) + [
+                "fault probe not invoked/recorded for evaluation fault-handling episode"
+            ]
+        infra_category = str(record.get("failure_category", "") or "").upper()
+        if (
+            pre_submission_infra
+            or infra_category
+            in (
+                "HOST_SCHEDULING_STALL",
+                "READINESS_TIMEOUT",
+                "STARTUP_RACE",
+                "CODE_FAILURE",
+                "FAULT_PROBE_NOT_INVOKED",
+            )
+            or record.get("operator_resets")
+            or record.get("status") in ("timeout", "cancelled")
+        ):
+            record["outcome_category"] = "infrastructure_interruption"
+        if record.get("outcome_category") is None:
+            record["outcome_category"] = (
+                "task_success" if record.get("task_success") else "task_failure"
+            )
     except ReadinessFailure as exc:
         log_text = _read_text_tail(launch_process.system_log) if launch_process else ""
         stalled_summary = _scheduler_stop()
@@ -3135,6 +3644,7 @@ def execute_episode(
         record["host_stall_evidence"] = stall
         record["status"] = "error"
         record["episode_outcome"] = "error"
+        record["outcome_category"] = "infrastructure_interruption"
         record["error"] = f"{type(exc).__name__}: {exc}"
         record["traceback"] = traceback.format_exc()[-4000:]
         record["failures"].append(record["error"])
@@ -3154,6 +3664,12 @@ def execute_episode(
         record["host_stall_evidence"] = stall
         record["status"] = "error"
         record["episode_outcome"] = "error"
+        record["outcome_category"] = _exception_outcome_category(
+            category,
+            secondary,
+            stall,
+            preflight_failure=isinstance(exc, PreflightFailure),
+        )
         record["error"] = f"{type(exc).__name__}: {exc}"
         record["traceback"] = traceback.format_exc()[-4000:]
         record["failures"].append(record["error"])
@@ -3180,6 +3696,15 @@ def execute_episode(
             except Exception:  # noqa: BLE001
                 pass
             try:
+                record["stream_gap_evidence"] = client.stream_gap_summary()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                if launch_process is not None:
+                    record["runtime_process_audit_final"] = _stack_process_audit(launch_process)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 client.close()
             except Exception:  # noqa: BLE001
                 pass
@@ -3203,6 +3728,22 @@ def execute_episode(
             )
         except Exception:  # noqa: BLE001
             pass
+        if not record.get("outcome_category"):
+            failure_categories = {
+                str(record.get("failure_category", "") or ""),
+                *[str(item) for item in record.get("secondary_failure_categories", []) or []],
+            }
+            stall = record.get("host_stall_evidence")
+            if failure_categories & _INFRASTRUCTURE_CATEGORIES or (
+                isinstance(stall, dict) and bool(stall.get("host_stall_detected"))
+            ):
+                record["outcome_category"] = "infrastructure_interruption"
+            elif record.get("task_success"):
+                record["outcome_category"] = "task_success"
+            elif record.get("status") == "not_run":
+                record["outcome_category"] = "not_run"
+            else:
+                record["outcome_category"] = "task_failure"
         record["wall_seconds"] = round(time.monotonic() - started, 3)
         record["timestamp_finished_utc"] = _utc_now()
         record_path = _unique_attempt_path(run_root, episode_id, attempt)
@@ -3269,6 +3810,13 @@ def _load_manifest_for_cli(args: argparse.Namespace, *, verify_live: bool) -> di
         verify_live=verify_live,
         repo_root=ROOT,
     )
+    if (
+        str(manifest.get("suite")) == "full_system_instruction"
+        and str(manifest.get("profile")) == "smoke"
+    ):
+        from benchmark_protocol_validation import assert_manifest_protocol
+
+        assert_manifest_protocol(manifest, repo_root=ROOT)
     return manifest
 
 
@@ -3492,6 +4040,8 @@ def main(argv: list[str] | None = None) -> int:
                     "attempt": record["attempt"],
                     "status": record["status"],
                     "episode_outcome": record.get("episode_outcome"),
+                    "outcome_category": record.get("outcome_category"),
+                    "failure_category": record.get("failure_category"),
                     "task_success": record.get("task_success"),
                     "expected_outcome_satisfied": record.get("expected_outcome_satisfied"),
                     "wall_seconds": record.get("wall_seconds"),

@@ -1,0 +1,15 @@
+name: pushing_benchmark
+description: A cube and a rectangular block with a rectangular marked pushing goal region.
+workspace:
+  x: [0.30, 0.70]
+  y: [-0.36, 0.36]
+  table_z: 0.26
+  reachability: {min_radius_m: 0.28, max_radius_m: 0.72}
+placement: {max_attempts: 600, clearance_m: 0.02}
+objects:
+  - {category: cube, count: 1, color: yellow}
+  - {category: rectangular_block, count: 1, color: green}
+target_regions:
+  - {name: push_region, center_m: [0.60, 0.24], size_m: [0.16, 0.10], color: green}
+camera: {randomize: false, position_jitter_m: 0.03, target_jitter_m: 0.02}
+lighting: {randomize: false, intensity_jitter: 0.1}

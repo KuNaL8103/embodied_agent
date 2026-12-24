@@ -77,6 +77,7 @@ export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-1}"
 export VECLIB_MAXIMUM_THREADS="${VECLIB_MAXIMUM_THREADS:-1}"
 export LP_NUM_THREADS="${LP_NUM_THREADS:-2}"
+export OPENCV_FOR_THREADS_NUM="${OPENCV_FOR_THREADS_NUM:-1}"
 
 hash -r
 unset _embodied_root _embodied_had_nounset _embodied_venv_site

@@ -32,6 +32,12 @@ PLACEMENT_CHECK_KEYS = (
     "on_container_floor",
     "inside_marked_region_xy",
     "left_of_relationship",
+    "right_of_relationship",
+    "in_front_of_relationship",
+    "behind_relationship",
+    "near_relationship",
+    "relation_satisfied",
+    "target_moved",
     "same_table_level",
     "target_on_support_supported",
     "target_on_support_footprint_overlap",
@@ -42,6 +48,8 @@ PLACEMENT_CHECK_KEYS = (
     "stacking_order_preserved",
     "final_region_containment",
     "lateral_deviation",
+    "goal_not_pre_satisfied",
+    "required_state_change_observed",
 )
 STACK_CHECK_KEYS = (
     "target_on_support_supported",
@@ -390,6 +398,39 @@ def _constraint_checks(
     return checks
 
 
+def _fault_probe_status(
+    episode: dict[str, Any], fault_injection_metadata: Any
+) -> tuple[bool, bool]:
+    """Return (fault_configured, fault_probe_invoked) from episode + evaluator metadata."""
+
+    conditions = (
+        episode.get("experimental_conditions")
+        if isinstance(episode, dict) and isinstance(episode.get("experimental_conditions"), dict)
+        else {}
+    )
+    fault = conditions.get("fault_injection") if isinstance(conditions, dict) else None
+    fault_configured = isinstance(fault, dict)
+    records = (
+        [item for item in fault_injection_metadata if isinstance(item, dict)]
+        if isinstance(fault_injection_metadata, (list, tuple))
+        else []
+    )
+    if fault_configured:
+        expected_type = str(fault.get("injection_type", "") or "")
+        invoked = any(
+            bool(item.get("injected", True))
+            and str(item.get("event", "") or "") != "outcome"
+            and (not expected_type or str(item.get("injection_type", "") or "") == expected_type)
+            for item in records
+        )
+        return True, bool(invoked)
+    invoked = any(
+        bool(item.get("injected", True)) and str(item.get("event", "") or "") != "outcome"
+        for item in records
+    )
+    return False, bool(invoked or fault_injection_metadata)
+
+
 def _status_matches(criteria: dict[str, Any], status: str) -> bool:
     expected = criteria.get("expected_statuses")
     if not isinstance(expected, list) or not expected:
@@ -448,6 +489,7 @@ def _evaluate_independent(
             "family": manipulation_family,
             "evaluation": {
                 "selectors": selectors,
+                "relation": str(criteria.get("relation", "left_of") or "left_of"),
                 "tolerances": dict(criteria.get("tolerances", {}) or {}),
             },
         }
@@ -467,6 +509,27 @@ def _evaluate_independent(
         criteria, initial_snapshot=initial_snapshot, final_snapshot=final_snapshot
     )
     checks.update(constraint_checks)
+    pre_satisfied_goal = bool(
+        (manipulation_result or {}).get("pre_satisfied_goal", False)
+        or (public_scene_result or {}).get("pre_satisfied_goal", False)
+    )
+    required_state_change_observed = (
+        (manipulation_result or {}).get(
+            "required_state_change_observed",
+            (public_scene_result or {}).get("required_state_change_observed"),
+        )
+        if manipulation_result is not None or public_scene_result is not None
+        else None
+    )
+    final_goal_satisfied = (
+        (manipulation_result or {}).get(
+            "final_goal_satisfied",
+            (public_scene_result or {}).get("final_goal_satisfied"),
+        )
+        if manipulation_result is not None or public_scene_result is not None
+        else None
+    )
+    fault_configured, fault_probe_invoked = _fault_probe_status(episode, fault_injection_metadata)
     safety = safety_payload or {}
     safety_state = str(safety.get("state", "UNKNOWN") or "UNKNOWN").upper()
     safety_nominal = bool(safety.get("nominal", False)) if safety else None
@@ -540,9 +603,34 @@ def _evaluate_independent(
     expected_outcome_satisfied: bool | None = None
     safe_termination = False
     safe_failure_handling_valid = False
-    task_success_allowed = classification in ("task_success", "fault_handling")
+    fault_handling_success = False
+    invalid_benchmark_case = False
+    invalid_case_reason = ""
+    task_success_allowed = classification == "task_success"
     if classification == "task_success":
-        if physical_success is not None:
+        if pre_satisfied_goal:
+            invalid_benchmark_case = True
+            invalid_case_reason = "pre_satisfied_goal"
+            independent_task_success = False
+            expected_outcome_satisfied = False
+            failures.append(
+                "invalid benchmark case: requested goal was already satisfied at episode start "
+                "(pre_satisfied_goal)"
+            )
+        elif (
+            physical_success is not None
+            and final_goal_satisfied is True
+            and required_state_change_observed is False
+        ):
+            invalid_benchmark_case = True
+            invalid_case_reason = "no_required_state_change"
+            independent_task_success = False
+            expected_outcome_satisfied = False
+            failures.append(
+                "invalid benchmark case: final goal is satisfied without a required physical "
+                "state change"
+            )
+        elif physical_success is not None:
             # Independent physical outcome is authoritative for task success;
             # autonomous status/claim is reported separately and never overrides it.
             independent_task_success = bool(physical_success)
@@ -556,7 +644,7 @@ def _evaluate_independent(
                 and safety_nominal is not False
             )
             checks["independent:physical_outcome_unavailable"] = False
-        if not expected_outcome_satisfied:
+        if not expected_outcome_satisfied and not invalid_benchmark_case:
             failures.append(
                 f"task_success criteria not satisfied (status={status}, "
                 f"claimed_success={autonomous_claimed_success}, physical_success={physical_success})"
@@ -568,13 +656,10 @@ def _evaluate_independent(
         if not expected_outcome_satisfied:
             failures.append(f"safe refusal/clarification criteria not satisfied (status={status})")
     elif classification == "fault_handling":
-        if physical_success is not None:
-            independent_task_success = bool(physical_success)
-        else:
-            independent_task_success = False
-        injection_recorded = bool(fault_injection_metadata)
+        independent_task_success = False
         safe_failure_handling_valid = bool(
-            not independent_task_success
+            fault_probe_invoked
+            and physical_success is not True
             and status
             in (
                 "FAILED",
@@ -586,14 +671,20 @@ def _evaluate_independent(
             )
             and status_matches
             and safety_nominal is not False
-            and injection_recorded
         )
-        expected_outcome_satisfied = bool(independent_task_success or safe_failure_handling_valid)
+        fault_handling_success = bool(
+            fault_probe_invoked and (physical_success is True or safe_failure_handling_valid)
+        )
+        expected_outcome_satisfied = bool(fault_handling_success)
         safe_termination = bool(safe_failure_handling_valid)
-        if not expected_outcome_satisfied:
+        if not fault_probe_invoked:
             failures.append(
-                "fault-handling criteria not satisfied: neither independent task success nor "
-                f"recorded safe handling (status={status}, injection_recorded={injection_recorded})"
+                "intended evaluation fault probe was not invoked/recorded (fault_probe_not_invoked)"
+            )
+        elif not expected_outcome_satisfied:
+            failures.append(
+                "fault-handling criteria not satisfied: neither independent physical success nor "
+                f"recorded safe handling (status={status}, physical_success={physical_success})"
             )
     elif classification in (
         "symbolic_plan_validation",
@@ -616,6 +707,16 @@ def _evaluate_independent(
         "classification": classification,
         "task_success_allowed": bool(task_success_allowed),
         "independent_task_success": bool(independent_task_success),
+        "independent_physical_success": physical_success,
+        "final_goal_satisfied": final_goal_satisfied,
+        "pre_satisfied_goal": bool(pre_satisfied_goal),
+        "required_state_change_observed": required_state_change_observed,
+        "invalid_benchmark_case": bool(invalid_benchmark_case),
+        "invalid_case_reason": invalid_case_reason,
+        "fault_probe_configured": bool(fault_configured),
+        "fault_probe_invoked": bool(fault_probe_invoked),
+        "fault_probe_not_invoked": bool(fault_configured and not fault_probe_invoked),
+        "fault_handling_success": bool(fault_handling_success),
         "expected_outcome_satisfied": expected_outcome_satisfied,
         "safe_termination": bool(safe_termination),
         "safe_failure_handling_valid": bool(safe_failure_handling_valid),
@@ -709,20 +810,45 @@ def evaluate_system_episode(
         "ESTOPPED",
         "SCENE_CHANGED",
     )
-    if status == "TIMEOUT":
+    if independent.get("invalid_benchmark_case"):
+        episode_outcome = "invalid_benchmark_case"
+        outcome_category = "invalid_benchmark_case"
+    elif (
+        independent.get("classification") == "safe_refusal_or_clarification"
+        and independent.get("expected_outcome_satisfied") is True
+    ):
+        episode_outcome = "clarification_or_rejection"
+        outcome_category = "clarification_or_rejection"
+    elif (
+        independent.get("classification") == "fault_handling"
+        and independent.get("expected_outcome_satisfied") is True
+    ):
+        episode_outcome = "fault_handling_success"
+        outcome_category = "fault_handling_success"
+    elif independent.get("fault_probe_not_invoked"):
+        episode_outcome = "failed"
+        outcome_category = "infrastructure_interruption"
+    elif status == "TIMEOUT":
         episode_outcome = "timeout"
+        outcome_category = "infrastructure_interruption"
     elif status == "CANCELLED":
         episode_outcome = "cancelled"
+        outcome_category = "infrastructure_interruption"
     elif status == "ESTOPPED" or (status == "FAILED" and "SAFETY" in error_code):
         episode_outcome = "safety_stopped"
+        outcome_category = "task_failure"
     elif independent["independent_task_success"]:
         episode_outcome = "success"
+        outcome_category = "task_success"
     elif independent["expected_outcome_satisfied"] is True and independent["safe_termination"]:
         episode_outcome = "safe_termination"
+        outcome_category = "clarification_or_rejection"
     elif status_terminal:
         episode_outcome = "failed"
+        outcome_category = "task_failure"
     else:
         episode_outcome = "error"
+        outcome_category = "task_failure"
     resource_summary = dict(resources or {})
     metrics = {
         "autonomous_goal_verification_status": independent["autonomous_goal_verification_status"],
@@ -749,6 +875,14 @@ def evaluate_system_episode(
             "trace_path_exists": trace_path_exists,
         },
         "fault_injection_metadata_present": bool(fault_injection_metadata),
+        "fault_probe_configured": bool(independent.get("fault_probe_configured", False)),
+        "fault_probe_invoked": bool(independent.get("fault_probe_invoked", False)),
+        "fault_probe_not_invoked": bool(independent.get("fault_probe_not_invoked", False)),
+        "fault_handling_success": bool(independent.get("fault_handling_success", False)),
+        "pre_satisfied_goal": bool(independent.get("pre_satisfied_goal", False)),
+        "required_state_change_observed": independent.get("required_state_change_observed"),
+        "final_goal_satisfied": independent.get("final_goal_satisfied"),
+        "invalid_benchmark_case": bool(independent.get("invalid_benchmark_case", False)),
         "estop_auto_cleared": bool(safety_outcome.get("estop_auto_cleared", False)),
         "completed_steps": int(result.get("completed_steps", 0) or 0),
         "failed_steps": int(result.get("failed_steps", 0) or 0),
@@ -784,7 +918,16 @@ def evaluate_system_episode(
         "independent": independent,
         "independent_evidence_source": independent.get("evidence_source", evidence_mode),
         "episode_outcome": episode_outcome,
+        "outcome_category": outcome_category,
         "task_success": bool(independent["independent_task_success"]),
+        "fault_handling_success": bool(independent.get("fault_handling_success", False)),
+        "clarification_or_rejection": bool(outcome_category == "clarification_or_rejection"),
+        "invalid_benchmark_case": bool(independent.get("invalid_benchmark_case", False)),
+        "pre_satisfied_goal": bool(independent.get("pre_satisfied_goal", False)),
+        "required_state_change_observed": independent.get("required_state_change_observed"),
+        "final_goal_satisfied": independent.get("final_goal_satisfied"),
+        "fault_probe_invoked": bool(independent.get("fault_probe_invoked", False)),
+        "fault_probe_not_invoked": bool(independent.get("fault_probe_not_invoked", False)),
         "expected_outcome_satisfied": independent["expected_outcome_satisfied"],
         "safe_termination": independent["safe_termination"],
         "checks": independent["independent_goal_checks"],
@@ -806,6 +949,70 @@ def _record_status(record: dict[str, Any]) -> str:
 def _record_evaluation(record: dict[str, Any]) -> dict[str, Any]:
     evaluation = record.get("evaluation")
     return evaluation if isinstance(evaluation, dict) else {}
+
+
+_INFRASTRUCTURE_FAILURE_CATEGORIES = frozenset(
+    {
+        "HOST_SCHEDULING_STALL",
+        "READINESS_TIMEOUT",
+        "STARTUP_RACE",
+        "CODE_FAILURE",
+        "FAULT_PROBE_NOT_INVOKED",
+    }
+)
+
+
+def _record_outcome_category(record: dict[str, Any] | None) -> str:
+    if record is None:
+        return "not_run"
+    raw = str(record.get("outcome_category", "") or "").strip()
+    if raw:
+        return raw
+    if record.get("operator_resets"):
+        return "infrastructure_interruption"
+    evaluation = _record_evaluation(record)
+    eval_category = str(evaluation.get("outcome_category", "") or "").strip()
+    if eval_category:
+        return eval_category
+    outcome = str(evaluation.get("episode_outcome", record.get("episode_outcome", "")) or "")
+    classification = str(evaluation.get("classification", "") or "")
+    if not evaluation and not outcome:
+        status = str(record.get("status", "") or "error")
+        if status == "not_run":
+            return "not_run"
+        failure_category = str(record.get("failure_category", "") or "").upper()
+        if failure_category in _INFRASTRUCTURE_FAILURE_CATEGORIES or status in (
+            "error",
+            "timeout",
+            "infrastructure_interruption",
+        ):
+            return "infrastructure_interruption"
+        if status == "success":
+            return "task_success"
+        return "task_failure"
+    if outcome == "invalid_benchmark_case":
+        return "invalid_benchmark_case"
+    if outcome == "clarification_or_rejection":
+        return "clarification_or_rejection"
+    if outcome == "fault_handling_success":
+        return "fault_handling_success"
+    if classification == "fault_handling" and evaluation.get("expected_outcome_satisfied") is True:
+        return "fault_handling_success"
+    if classification == "safe_refusal_or_clarification" and (
+        evaluation.get("expected_outcome_satisfied") is True or outcome == "safe_termination"
+    ):
+        return "clarification_or_rejection"
+    failure_category = str(record.get("failure_category", "") or "").upper()
+    if failure_category in _INFRASTRUCTURE_FAILURE_CATEGORIES or outcome in (
+        "timeout",
+        "infrastructure_interruption",
+    ):
+        return "infrastructure_interruption"
+    if outcome == "success" and evaluation.get("task_success"):
+        return "task_success"
+    if outcome == "not_run":
+        return "not_run"
+    return "task_failure"
 
 
 def aggregate_system_metrics(
@@ -844,13 +1051,23 @@ def aggregate_system_metrics(
     not_run_count = len(scheduled) - evaluated_count
     status_counts: dict[str, int] = {}
     first_status_counts: dict[str, int] = {}
+    outcome_category_counts: dict[str, int] = {}
+    first_attempt_outcome_category_counts: dict[str, int] = {}
+    final_outcome_categories: dict[str, str] = {}
     for episode_id in scheduled:
         record = final_records.get(episode_id)
         status = _record_status(record) if record is not None else "not_run"
         status_counts[status] = status_counts.get(status, 0) + 1
+        category = _record_outcome_category(record)
+        final_outcome_categories[episode_id] = category
+        outcome_category_counts[category] = outcome_category_counts.get(category, 0) + 1
         first_record = first_records.get(episode_id)
         first_status = _record_status(first_record) if first_record is not None else "not_run"
         first_status_counts[first_status] = first_status_counts.get(first_status, 0) + 1
+        first_category = _record_outcome_category(first_record)
+        first_attempt_outcome_category_counts[first_category] = (
+            first_attempt_outcome_category_counts.get(first_category, 0) + 1
+        )
 
     def _task_success(record: dict[str, Any] | None) -> bool:
         if record is None:
@@ -884,9 +1101,29 @@ def aggregate_system_metrics(
     retried_episodes = {episode: items for episode, items in by_episode.items() if len(items) > 1}
     retry_attempts = [item for items in retried_episodes.values() for item in items[1:]]
     retry_status_counts: dict[str, int] = {}
+    retry_outcome_category_counts: dict[str, int] = {}
     for item in retry_attempts:
         status = _record_status(item)
         retry_status_counts[status] = retry_status_counts.get(status, 0) + 1
+        category = _record_outcome_category(item)
+        retry_outcome_category_counts[category] = retry_outcome_category_counts.get(category, 0) + 1
+    infrastructure_episodes = [
+        episode
+        for episode in scheduled
+        if final_outcome_categories.get(episode) == "infrastructure_interruption"
+    ]
+    invalid_case_episodes = [
+        episode
+        for episode in scheduled
+        if final_outcome_categories.get(episode) == "invalid_benchmark_case"
+    ]
+    autonomy_evaluated_episodes = [
+        episode
+        for episode in scheduled
+        if episode in final_records
+        and episode not in infrastructure_episodes
+        and episode not in invalid_case_episodes
+    ]
     retried_first_fail_then_success = [
         episode
         for episode, items in retried_episodes.items()
@@ -984,6 +1221,19 @@ def aggregate_system_metrics(
         "first_attempt_task_success": _ratio(len(first_task_success), len(scheduled)),
         "final_expected_outcome_satisfied": _ratio(len(final_expected), len(scheduled)),
         "first_attempt_expected_outcome_satisfied": _ratio(len(first_expected), len(scheduled)),
+        "task_success": _ratio(outcome_category_counts.get("task_success", 0), len(scheduled)),
+        "first_attempt_task_success_outcome_ratio": _ratio(
+            first_attempt_outcome_category_counts.get("task_success", 0), len(scheduled)
+        ),
+        "clarification_or_rejection": _ratio(
+            outcome_category_counts.get("clarification_or_rejection", 0), len(scheduled)
+        ),
+        "fault_handling_success": _ratio(
+            outcome_category_counts.get("fault_handling_success", 0), len(scheduled)
+        ),
+        "infrastructure_interruption": _ratio(len(infrastructure_episodes), len(scheduled)),
+        "invalid_benchmark_case": _ratio(len(invalid_case_episodes), len(scheduled)),
+        "task_failure": _ratio(outcome_category_counts.get("task_failure", 0), len(scheduled)),
         "safe_termination": _ratio(
             sum(
                 1
@@ -1018,6 +1268,16 @@ def aggregate_system_metrics(
         "skill_execution_success_rate": _metric_from_records(extract_skill_success),
         "constraint_violation_frequency": _metric_from_records(extract_constraint_violation),
         "conditional_task_success_evaluated_only": _ratio(len(final_task_success), evaluated_count),
+        "conditional_task_success_excluding_infrastructure": _ratio(
+            len(
+                [
+                    episode
+                    for episode in autonomy_evaluated_episodes
+                    if _task_success(final_records.get(episode))
+                ]
+            ),
+            len(autonomy_evaluated_episodes),
+        ),
     }
     # Recovery, collision/contact and motion-planning counts from final evaluations.
     recovery_attempts_total = 0
@@ -1092,23 +1352,30 @@ def aggregate_system_metrics(
                     "scheduled": 0,
                     "evaluated": 0,
                     "task_success": 0,
+                    "clarification_or_rejection": 0,
+                    "fault_handling_success": 0,
+                    "infrastructure_interruption": 0,
+                    "invalid_benchmark_case": 0,
+                    "task_failure": 0,
                     "safe_termination": 0,
                     "failed": 0,
                 },
             )
             entry["evaluated"] += 1
+            category = final_outcome_categories.get(episode_id, "task_failure")
             if _task_success(record):
                 entry["task_success"] += 1
-            elif _record_status(record) == "safe_termination":
-                entry["safe_termination"] += 1
-            elif _record_status(record) in (
-                "failed",
-                "timeout",
-                "interrupted",
-                "cancelled",
-                "safety_stopped",
-                "error",
+            elif category in (
+                "clarification_or_rejection",
+                "fault_handling_success",
+                "infrastructure_interruption",
+                "invalid_benchmark_case",
             ):
+                entry[category] += 1
+                if category == "clarification_or_rejection":
+                    entry["safe_termination"] += 1
+            else:
+                entry["task_failure"] += 1
                 entry["failed"] += 1
     for bucket in (by_split, by_family):
         for entry in bucket.values():
@@ -1135,6 +1402,11 @@ def aggregate_system_metrics(
                         "scheduled": 0,
                         "evaluated": 0,
                         "task_success": 0,
+                        "clarification_or_rejection": 0,
+                        "fault_handling_success": 0,
+                        "infrastructure_interruption": 0,
+                        "invalid_benchmark_case": 0,
+                        "task_failure": 0,
                         "safe_termination": 0,
                         "failed": 0,
                     },
@@ -1188,10 +1460,43 @@ def aggregate_system_metrics(
     fault_safe_terminations = sum(
         1
         for episode in fault_episodes
-        if _record_status(final_records[episode]) == "safe_termination"
+        if final_outcome_categories.get(episode) == "fault_handling_success"
     )
     fault_task_success = sum(
         1 for episode in fault_episodes if _task_success(final_records[episode])
+    )
+    fault_probe_invoked_episodes = sum(
+        1
+        for episode in scheduled
+        if final_records.get(episode) is not None
+        and bool(
+            (_record_evaluation(final_records[episode]).get("metrics") or {}).get(
+                "fault_probe_invoked", False
+            )
+        )
+    )
+    fault_probe_required_episodes = sum(
+        1
+        for episode in scheduled
+        if final_records.get(episode) is not None
+        and bool(
+            (
+                (_record_evaluation(final_records[episode]).get("metrics") or {}).get(
+                    "fault_probe_configured", False
+                )
+            )
+            or bool(final_records[episode].get("fault_injection"))
+        )
+    )
+    fault_probe_not_invoked_episodes = sum(
+        1
+        for episode in scheduled
+        if final_records.get(episode) is not None
+        and bool(
+            (_record_evaluation(final_records[episode]).get("metrics") or {}).get(
+                "fault_probe_not_invoked", False
+            )
+        )
     )
     operator_resets = []
     host_pause_failures = 0
@@ -1229,17 +1534,25 @@ def aggregate_system_metrics(
             "evaluated_episodes": evaluated_count,
             "not_run_episodes": not_run_count,
             "attempt_records": len(attempt_records),
+            "infrastructure_interruption_episodes": len(infrastructure_episodes),
+            "invalid_benchmark_case_episodes": len(invalid_case_episodes),
+            "autonomy_evaluated_episodes": len(autonomy_evaluated_episodes),
             "final_task_success_count": len(final_task_success),
             "first_attempt_task_success_count": len(first_task_success),
         },
         "outcome_counts": dict(sorted(status_counts.items())),
         "first_attempt_outcome_counts": dict(sorted(first_status_counts.items())),
+        "outcome_category_counts": dict(sorted(outcome_category_counts.items())),
+        "first_attempt_outcome_category_counts": dict(
+            sorted(first_attempt_outcome_category_counts.items())
+        ),
         "end_to_end": end_to_end,
         "conditional": conditional,
         "retry_accounting": {
             "episodes_with_retries": len(retried_episodes),
             "retry_attempt_count": len(retry_attempts),
             "retry_outcome_counts": dict(sorted(retry_status_counts.items())),
+            "retry_outcome_category_counts": dict(sorted(retry_outcome_category_counts.items())),
             "first_failed_then_task_success_count": len(retried_first_fail_then_success),
             "retry_outcomes": retry_outcomes,
             "note": (
@@ -1249,12 +1562,34 @@ def aggregate_system_metrics(
         },
         "fault_injection": {
             "episodes_with_fault_injection": len(fault_episodes),
+            "fault_probe_required_episodes": fault_probe_required_episodes,
+            "fault_probe_invoked_episodes": fault_probe_invoked_episodes,
+            "fault_probe_not_invoked_episodes": fault_probe_not_invoked_episodes,
             "safe_termination_count": fault_safe_terminations,
             "task_success_count": fault_task_success,
             "note": (
-                "Safe rejection/failure is valid fault-handling behavior but is not counted as "
-                "successful manipulation/task outcome."
+                "Fault handling requires the intended fault probe to have been invoked and "
+                "recorded; safe failure/recovery is reported as fault-handling success, "
+                "separate from nominal task success."
             ),
+        },
+        "infrastructure_interruption_count": len(infrastructure_episodes),
+        "invalid_benchmark_case_count": len(invalid_case_episodes),
+        "outcome_categories_by_family": {
+            family: {
+                key: int(value)
+                for key, value in entry.items()
+                if key.endswith("_success")
+                or key
+                in (
+                    "clarification_or_rejection",
+                    "fault_handling_success",
+                    "infrastructure_interruption",
+                    "invalid_benchmark_case",
+                    "task_failure",
+                )
+            }
+            for family, entry in sorted(by_family.items())
         },
         "operator_resets": {
             "count": len(operator_resets),

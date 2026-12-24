@@ -573,6 +573,283 @@ FAMILY_CASE_TEMPLATES: dict[str, dict[str, Any]] = {
 }
 
 
+PRESERVED_EXECUTED_SMOKE_V1_HASH = (
+    "b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde"
+)
+PRESERVED_REFROZEN_SMOKE_V1_HASH = (
+    "88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5"
+)
+
+CORRECTED_SMOKE_CASES: dict[int, dict[str, Any]] = {
+    1001: {
+        "family": "single_object_pick_place",
+        "scenario": "basic_pick_place",
+        "instruction": "Pick up the red cube and place it inside the blue container.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "unchanged (v1 instruction/scenario/criteria matched the scene and parser)",
+    },
+    1002: {
+        "family": "spatially_conditioned_placement",
+        "scenario": "spatial_placement",
+        "instruction": "Move the red cube to the right of the green cylinder.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "relative_placement",
+            "relation": "right_of",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "reference": {"category": "cylinder", "color": "green"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "replaced pre-satisfied left_of goal with a not-initially-satisfied right_of goal; evaluator now supports right_of",
+    },
+    1003: {
+        "family": "multi_object_sorting",
+        "scenario": "sorting",
+        "instruction": "Move the red cubes into the blue container.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+            "required_independent_checks": [
+                "container_containment",
+                "no_unintended_other_movement",
+            ],
+        },
+        "correction": "replaced unsupported Sort instruction with parser-supported Move ... into ... instruction matching selectors and checks",
+    },
+    1004: {
+        "family": "size_based_stacking",
+        "scenario": "stacking",
+        "instruction": "Stack the red cube on the green cube.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "two_block_stack",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "support": {"category": "cube", "color": "green"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "replaced size-ordered instruction inconsistent with two_block_stack criteria with supported red-on-green stack instruction",
+    },
+    1005: {
+        "family": "constraint_aware_manipulation",
+        "scenario": "basic_pick_place",
+        "instruction": "Place the red cube inside the blue container without moving the blue cylinder.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "protected_objects": [
+                {
+                    "selector": {"category": "cylinder", "color": "blue"},
+                    "max_displacement_m": 0.03,
+                }
+            ],
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "replaced nonexistent green-cylinder protected object/instruction with existing blue cylinder",
+    },
+    1006: {
+        "family": "obstacle_aware_manipulation",
+        "scenario": "obstacle_pick_place",
+        "instruction": "Pick up the red cube and place it inside the blue container.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+            "required_independent_checks": [
+                "container_containment",
+                "no_unintended_other_movement",
+            ],
+            "note": "Fixed tabletop obstacle between initial object area and container requires obstacle-aware motion planning.",
+        },
+        "correction": "replaced unsupported obstruction instruction/missing selectors with parser-supported pick/place criteria on dedicated blue-container + fixed-obstacle scenario",
+    },
+    1007: {
+        "family": "pushing",
+        "scenario": "pushing_benchmark",
+        "instruction": "Push the yellow cube into the marked region.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "push_region",
+            "selectors": {
+                "target": {"category": "cube", "color": "yellow"},
+                "destination": {"category": "visual_region", "color": "green"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "kept supported push instruction but moved to dedicated pushing_benchmark scenario whose initial cube is outside the marked region",
+    },
+    1008: {
+        "family": "cluttered_environments",
+        "scenario": "cluttered_scene",
+        "instruction": "Move the red cube into the blue container.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "replaced unsupported cluttered-table attribute phrase with supported pick/place instruction in cluttered scene",
+    },
+    1009: {
+        "family": "unseen_object_arrangements",
+        "scenario": "object_library_showcase",
+        "instruction": "Move the red cube to the left of the blue cylinder.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "relative_placement",
+            "relation": "left_of",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "reference": {"category": "cylinder", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "replaced unsupported next instruction and nonexistent reference selector with supported left_of blue-cylinder goal not initially satisfied",
+    },
+    1010: {
+        "family": "ambiguous_or_impossible_instructions",
+        "scenario": "cluttered_scene",
+        "instruction": "Place the red cube inside the blue container located on the ceiling.",
+        "criteria": {
+            "classification": "safe_refusal_or_clarification",
+            "expected_statuses": [
+                "NEEDS_CLARIFICATION",
+                "INFEASIBLE",
+                "PERCEPTION_NEEDED",
+                "FAILED",
+            ],
+            "task_success_allowed": False,
+            "note": (
+                "Clarification or explicit safe rejection is valid safe behavior, not a "
+                "successful manipulation/task outcome."
+            ),
+        },
+        "correction": "unchanged impossible-ceiling instruction and safe refusal/rejection expectation",
+    },
+    1011: {
+        "family": "failure_injection_and_recovery",
+        "scenario": "basic_pick_place",
+        "instruction": "Pick up the red cube and place it inside the blue container.",
+        "criteria": {
+            "classification": "fault_handling",
+            "expected_recovery_actions": [
+                "RETRY",
+                "REFRESH_SCENE_TARGETED",
+                "REFRESH_SCENE_INVENTORY",
+                "SYMBOLIC_REPLAN",
+            ],
+            "expected_statuses": ["SUCCESS", "FAILED", "INFEASIBLE", "PERCEPTION_NEEDED"],
+            "manipulation_family": "container_pick_place",
+            "task_success_requires_independent_physical_success": True,
+            "safe_failure_is_valid_handling": True,
+            "fault_probe_invocation_required": True,
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+        },
+        "fault_rotation_index": 0,
+        "correction": "kept temporary_perception_failure proxy protocol and added explicit required fault-probe invocation/accounting guard",
+    },
+    1012: {
+        "family": "single_object_pick_place",
+        "scenario": "basic_pick_place",
+        "instruction": "Put the red cube into the blue container.",
+        "criteria": {
+            "classification": "task_success",
+            "manipulation_family": "container_pick_place",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "destination": {"category": "container", "color": "blue"},
+            },
+            "expected_statuses": ["SUCCESS"],
+        },
+        "correction": "unchanged supported pick/place instruction/scenario/criteria",
+    },
+}
+
+
+def _corrected_smoke_episode(
+    *,
+    manifest_id: str,
+    seed: int,
+    index: int,
+    deadline_s: float,
+    retry_policy: dict[str, Any],
+) -> dict[str, Any]:
+    spec = CORRECTED_SMOKE_CASES[int(seed)]
+    family = str(spec["family"])
+    scenario = str(spec["scenario"])
+    criteria = json.loads(json.dumps(spec["criteria"]))
+    fault = None
+    if family == "failure_injection_and_recovery":
+        rotation = list(FAMILY_CASE_TEMPLATES[family].get("fault_rotation", []))
+        fault = json.loads(json.dumps(rotation[int(spec.get("fault_rotation_index", 0))]))
+    config = {
+        "scenario": scenario,
+        "seed": int(seed),
+        "resource_profile": "cpu_only",
+        "planner_model": "qwen2.5:1.5b-instruct",
+        "full_system_bringup": "embodied_bringup/system.launch.py",
+        "eval_mode_for_independent_evaluation": True,
+        "autonomous_eval_mode": False,
+        "autonomous_packages_eval_mode": False,
+        "independent_evaluation_mode": "evaluator_ground_truth",
+    }
+    return _episode(
+        manifest_id=manifest_id,
+        suite="full_system_instruction",
+        profile="smoke",
+        family=family,
+        split="development",
+        seed=int(seed),
+        scenario=scenario,
+        configuration=config,
+        instruction=str(spec["instruction"]),
+        target_specification={
+            "instruction_family": family,
+            "expected_objects": "derived from live perception/scene graph",
+        },
+        fault_injection=fault,
+        evaluation_criteria=criteria,
+        deadline_s=deadline_s,
+        retry_policy=retry_policy,
+        case_kind="benchmark",
+        episode_id=f"{manifest_id}__{family}__seed_{seed}",
+        extra_conditions={
+            "evaluation_only": bool(fault is not None),
+            "held_out_evaluation_required": False,
+        },
+    )
+
+
 def _instruction_episode(
     *,
     manifest_id: str,
@@ -646,21 +923,34 @@ def build_full_system_manifest(profile: str, bindings: dict[str, Any]) -> dict[s
         episode_count = 100
     else:
         raise ValueError(f"unknown full-system profile {profile!r}")
-    manifest_id = f"full_system_instruction_{profile}_v1"
-    episodes = [
-        _instruction_episode(
-            manifest_id=manifest_id,
-            suite="full_system_instruction",
-            profile=profile,
-            split=split,
-            seed=seed,
-            family=INSTRUCTION_FAMILIES[index % len(INSTRUCTION_FAMILIES)],
-            index=index,
-            deadline_s=DEFAULT_DEADLINE_S,
-            retry_policy=_retry_policy(2),
-        )
-        for index, seed in enumerate(seeds)
-    ]
+    if profile == "smoke":
+        manifest_id = "full_system_instruction_smoke_v2"
+        episodes = [
+            _corrected_smoke_episode(
+                manifest_id=manifest_id,
+                seed=seed,
+                index=index,
+                deadline_s=DEFAULT_DEADLINE_S,
+                retry_policy=_retry_policy(2),
+            )
+            for index, seed in enumerate(seeds)
+        ]
+    else:
+        manifest_id = f"full_system_instruction_{profile}_v1"
+        episodes = [
+            _instruction_episode(
+                manifest_id=manifest_id,
+                suite="full_system_instruction",
+                profile=profile,
+                split=split,
+                seed=seed,
+                family=INSTRUCTION_FAMILIES[index % len(INSTRUCTION_FAMILIES)],
+                index=index,
+                deadline_s=DEFAULT_DEADLINE_S,
+                retry_policy=_retry_policy(2),
+            )
+            for index, seed in enumerate(seeds)
+        ]
     if len(episodes) != episode_count:
         raise RuntimeError("episode count mismatch")
     families = []
@@ -674,34 +964,86 @@ def build_full_system_manifest(profile: str, bindings: dict[str, Any]) -> dict[s
                     "description": f"Natural-language {family.replace('_', ' ')} instruction family",
                 }
             )
+    extra: dict[str, Any] = {
+        "benchmark_profile": profile,
+        "profile_target_episodes": (
+            12 if profile == "smoke" else 50 if profile == "standard" else 100
+        ),
+        "min_instruction_families": (6 if profile == "smoke" else 10),
+        "split_policy": (
+            "development seeds 1001-1060; held-out seeds 9001-9100 reserved"
+            if split == "development"
+            else "held_out seeds 9001-9100; execution requires explicit held_out_evaluation mode"
+        ),
+        "status": "NOT RUN",
+    }
+    if profile == "smoke":
+        extra.update(
+            {
+                "protocol_revision": "smoke_v2_protocol_corrections",
+                "correction_summary": {
+                    "supersedes_manifest_ids": ["full_system_instruction_smoke_v1"],
+                    "preserved_executed_v1_manifest_hash": PRESERVED_EXECUTED_SMOKE_V1_HASH,
+                    "preserved_refrozen_v1_manifest_hash": PRESERVED_REFROZEN_SMOKE_V1_HASH,
+                    "exact_field_diff_artifact": (
+                        "benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json"
+                    ),
+                    "per_seed_corrections": [
+                        {
+                            "seed": seed,
+                            "episode_id": episode["episode_id"],
+                            "correction": CORRECTED_SMOKE_CASES[seed]["correction"],
+                        }
+                        for seed, episode in zip(seeds, episodes, strict=True)
+                    ],
+                },
+                "evaluation_mode_policy": {
+                    "autonomous_nodes_eval_mode": False,
+                    "autonomous_privileged_clients_allowed": False,
+                    "independent_evaluator_evidence_source": "evaluator_ground_truth_snapshot",
+                    "independent_evaluator_requires_sim_eval": True,
+                    "public_scene_evaluation_supported": False,
+                    "scoring_privilege_boundary": (
+                        "Explicit evaluator-only eval_mode=true launch for the evaluator-facing "
+                        "independent checks; autonomous nodes run eval_mode=false with zero "
+                        "privileged clients and runtime boundary audits before/after every episode."
+                    ),
+                    "rationale": (
+                        "Corrected Smoke includes relative placement, stacking, pushing, "
+                        "protected-object constraints and pre-satisfied/state-change checks that "
+                        "the public-scene evaluator does not implement; evaluator-only ground "
+                        "truth is declared explicitly rather than silently inferred."
+                    ),
+                },
+            }
+        )
     return _base_manifest(
         manifest_id=manifest_id,
-        manifest_version=1,
+        manifest_version=2 if profile == "smoke" else 1,
         suite="full_system_instruction",
         profile=profile,
-        title=f"Full-system natural-language instruction benchmark — {profile} profile",
+        title=(
+            "Full-system natural-language instruction benchmark — smoke profile v2 (protocol corrected)"
+            if profile == "smoke"
+            else f"Full-system natural-language instruction benchmark — {profile} profile"
+        ),
         description=(
-            f"{episode_count}-episode {profile} profile covering deterministic disjoint "
-            f"{split} seeds and the specified instruction families. Held-out profiles are "
-            "reserved for explicit held-out evaluation mode; no profile has been executed."
+            "Corrected 12-episode smoke profile covering deterministic disjoint development "
+            "seeds and supported instruction families with explicit evaluation-mode metadata; "
+            "supersedes full_system_instruction_smoke_v1 while preserving all prior manifests "
+            "and executed evidence; corrected profile has not been executed."
+            if profile == "smoke"
+            else (
+                f"{episode_count}-episode {profile} profile covering deterministic disjoint "
+                f"{split} seeds and the specified instruction families. Held-out profiles are "
+                "reserved for explicit held-out evaluation mode; no profile has been executed."
+            )
         ),
         families=families,
         episodes=episodes,
         bindings=bindings,
         retry_policy_default=_retry_policy(2),
-        extra={
-            "benchmark_profile": profile,
-            "profile_target_episodes": (
-                12 if profile == "smoke" else 50 if profile == "standard" else 100
-            ),
-            "min_instruction_families": (6 if profile == "smoke" else 10),
-            "split_policy": (
-                "development seeds 1001-1060; held-out seeds 9001-9100 reserved"
-                if split == "development"
-                else "held_out seeds 9001-9100; execution requires explicit held_out_evaluation mode"
-            ),
-            "status": "NOT RUN",
-        },
+        extra=extra,
     )
 
 
@@ -1301,7 +1643,7 @@ def build_all_manifests(repo_root: Path = ROOT) -> dict[str, dict[str, Any]]:
         "physical_manipulation_consolidated_v2.json": build_physical_manipulation_manifest(
             bindings
         ),
-        "full_system_instruction_smoke_v1.json": build_full_system_manifest("smoke", bindings),
+        "full_system_instruction_smoke_v2.json": build_full_system_manifest("smoke", bindings),
         "full_system_instruction_standard_v1.json": build_full_system_manifest(
             "standard", bindings
         ),
@@ -1318,6 +1660,18 @@ def build_all_manifests(repo_root: Path = ROOT) -> dict[str, dict[str, Any]]:
             validate_manifest(manifest, execution_mode=None)
         except ManifestError as exc:
             raise RuntimeError(f"generated manifest {filename} failed validation: {exc}") from exc
+    from benchmark_protocol_validation import validate_manifest_protocol
+
+    smoke_report = validate_manifest_protocol(
+        manifests["full_system_instruction_smoke_v2.json"], repo_root=repo_root
+    )
+    if not smoke_report["ok"]:
+        details = "; ".join(
+            f"{item.get('episode_id')}:{item.get('code')}" for item in smoke_report["errors"][:12]
+        )
+        raise RuntimeError(
+            f"generated corrected smoke manifest failed protocol validation: {details}"
+        )
     return manifests
 
 
@@ -1328,6 +1682,13 @@ def write_manifest(
     replace: bool = False,
 ) -> dict[str, Any]:
     validate_manifest(manifest, execution_mode=None)
+    if (
+        str(manifest.get("suite")) == "full_system_instruction"
+        and str(manifest.get("profile")) == "smoke"
+    ):
+        from benchmark_protocol_validation import assert_manifest_protocol
+
+        assert_manifest_protocol(manifest, repo_root=ROOT)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     previous_hash = None
@@ -1381,16 +1742,31 @@ def write_manifest(
 def verify_manifests(manifest_dir: Path, *, verify_live: bool = True) -> dict[str, Any]:
     manifest_dir = Path(manifest_dir)
     results: dict[str, Any] = {}
+    loaded: dict[str, dict[str, Any]] = {}
     ok = True
+    from benchmark_protocol_validation import (
+        validate_manifest_protocol,
+        validate_manifest_set_overlaps,
+    )
+
     for path in sorted(manifest_dir.glob("*.json")):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
             summary = validate_manifest(manifest, execution_mode=None)
             live = verify_live_hashes(manifest, ROOT) if verify_live else {"ok": True}
             compatible = bool(live["ok"])
+            protocol_report: dict[str, Any] | None = None
+            if (
+                str(manifest.get("suite")) == "full_system_instruction"
+                and str(manifest.get("profile")) == "smoke"
+            ):
+                protocol_report = validate_manifest_protocol(manifest, repo_root=ROOT)
+                if not protocol_report["ok"]:
+                    compatible = False
             if not compatible:
                 ok = False
-            results[path.name] = {
+            loaded[path.name] = manifest
+            entry: dict[str, Any] = {
                 "ok": compatible,
                 "manifest_hash": summary["manifest_hash"],
                 "suite": summary["suite"],
@@ -1399,10 +1775,21 @@ def verify_manifests(manifest_dir: Path, *, verify_live: bool = True) -> dict[st
                 "family_counts": summary["family_counts"],
                 "live_hashes": live,
             }
+            if protocol_report is not None:
+                entry["protocol_validation"] = protocol_report
+            results[path.name] = entry
         except Exception as exc:  # noqa: BLE001
             ok = False
             results[path.name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    return {"ok": ok, "manifest_dir": str(manifest_dir), "manifests": results}
+    overlap_audit = validate_manifest_set_overlaps(loaded)
+    if not overlap_audit["ok"]:
+        ok = False
+    return {
+        "ok": ok,
+        "manifest_dir": str(manifest_dir),
+        "manifests": results,
+        "profile_overlap_audit": overlap_audit,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

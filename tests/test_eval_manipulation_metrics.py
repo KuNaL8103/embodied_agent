@@ -231,7 +231,7 @@ def test_relative_placement_checks_left_of_and_neighbor_displacement():
             "cube_0",
             "cube",
             "red",
-            [0.40, 0.10, 0.285],
+            [0.40, -0.10, 0.285],
             {"kind": "box", "size": [0.05, 0.05, 0.05]},
         ),
         _obj(
@@ -249,9 +249,11 @@ def test_relative_placement_checks_left_of_and_neighbor_displacement():
             {"kind": "box", "size": [0.05, 0.05, 0.05]},
         ),
     ]
+    final_objects = copy.deepcopy(objects)
+    final_objects[0]["pose"]["position_m"] = [0.40, 0.10, 0.285]
     initial = _snap(objects)
-    final = _snap(objects)
-    settled = _snap(objects)
+    final = _snap(final_objects)
+    settled = _snap(final_objects)
     case = {
         "family": "relative_placement",
         "evaluation": {
@@ -266,6 +268,7 @@ def test_relative_placement_checks_left_of_and_neighbor_displacement():
     )
     assert result["success"] is True
     assert result["checks"]["left_of_relationship"] is True
+    assert result["pre_satisfied_goal"] is False
     # Overlapping the reference center with only the target's edge beyond the
     # reference center must fail independent footprint separation.
     overlap = copy.deepcopy(objects)
@@ -280,12 +283,42 @@ def test_relative_placement_checks_left_of_and_neighbor_displacement():
     assert overlap_failed["checks"]["left_of_relationship"] is False
     # Moving the relation target to negative y violates left_of and moves neighbor.
     bad = copy.deepcopy(objects)
-    bad[0]["pose"]["position_m"] = [0.40, -0.10, 0.285]
+    bad[0]["pose"]["position_m"] = [0.40, -0.14, 0.285]
     failed = evaluate_episode(
         case, initial_snapshot=initial, final_snapshot=_snap(bad), settled_snapshot=_snap(bad)
     )
     assert failed["success"] is False
     assert failed["checks"]["left_of_relationship"] is False
+    # A goal already satisfied initially and left unchanged is an invalid case.
+    pre_satisfied = evaluate_episode(
+        case,
+        initial_snapshot=_snap(final_objects),
+        final_snapshot=_snap(final_objects),
+        settled_snapshot=_snap(final_objects),
+    )
+    assert pre_satisfied["success"] is False
+    assert pre_satisfied["pre_satisfied_goal"] is True
+    assert pre_satisfied["checks"]["goal_not_pre_satisfied"] is False
+    # Right-of relation support and no-movement invalidation.
+    right_case = {
+        "family": "relative_placement",
+        "evaluation": {
+            "relation": "right_of",
+            "selectors": {
+                "target": {"category": "cube", "color": "red"},
+                "reference": {"category": "cylinder", "color": "green"},
+            },
+        },
+    }
+    right_result = evaluate_episode(
+        right_case,
+        initial_snapshot=initial,
+        final_snapshot=_snap(objects),
+        settled_snapshot=_snap(objects),
+    )
+    assert right_result["success"] is False  # no target movement
+    assert right_result["checks"]["target_moved"] is False
+    assert right_result["checks"]["right_of_relationship"] is True
 
 
 def test_two_and_three_block_stack_checks_support_overlap_and_order():

@@ -1392,11 +1392,11 @@ python3 scripts/validation/benchmark_manifests.py verify
 # Inspect pending episodes (development mode rejects held-out seeds; use
 # --execution-mode held_out_evaluation only for explicit held-out evaluation):
 python3 scripts/validation/system_benchmark_runner.py list \
-    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
     --pending --json
 # Bounded dry-run (batch must be 1-3, default 1):
 python3 scripts/validation/system_benchmark_runner.py run \
-    --manifest benchmarks/manifests/full_system_instruction_smoke_v1.json \
+    --manifest benchmarks/manifests/full_system_instruction_smoke_v2.json \
     --family single_object_pick_place --max-episodes 1 --dry-run
 # Bounded live qualification (preflight + unified launch + instruction CLI;
 # evidence preserved under artifacts/system_integration/qualification/):
@@ -1408,13 +1408,29 @@ python3 scripts/validation/system_benchmark_runner.py summary \
 python3 scripts/validation/system_qualification.py startup-audit --ros-domain-id 93
 ```
 
-The frozen full-system Smoke 12 profile has been executed and aggregated in
+Benchmark and qualification launches consume the committed
+`config/benchmark_runtime.yaml` profile explicitly (camera rate/resolution,
+planner/perception/scene timeouts, keep-alive, executive tick period,
+auxiliary nice and single-thread BLAS/OpenMP/OpenCV caps), propagate the
+environment to the unified launch/fault proxies/CLI, warm the local Ollama
+model with explicit CPU-only options, re-apply Ollama affinity/nice after load,
+and record actual process affinity/nice/threads, per-CPU utilization and
+`/clock`, `/joint_states`, `/tf` arrival gaps. Static protocol validation
+(`scripts/validation/benchmark_protocol_validation.py`) checks corrected Smoke
+v2 scenario/selector/protected-object/instruction/criteria consistency,
+pre-satisfied goals, expected-outcome and fault-probe rules, evaluation-mode
+metadata and documented profile overlaps before execution.
+
+The original full-system Smoke 12 profile was executed and aggregated in
 bounded batches (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for all 18
-attempts, per-episode outcomes, aggregate metrics and host-stall caveats). All
-other benchmark profile/cohort executions, deferred populations, ablations and
+attempts, per-episode outcomes, aggregate metrics and host-stall caveats). Its
+executed and refrozen v1 manifests are preserved in
+`benchmarks/manifests/archive/`; corrected Smoke v2
+(`full_system_instruction_smoke_v2`) supersedes v1 with explicit per-seed
+protocol corrections and an exact field-level diff artifact. All other
+benchmark profile/cohort executions, deferred populations, ablations and
 held-out evaluation remain **NOT RUN**; frozen manifests define them without
-fabricating results, and the executed Smoke 12 results are reported in
-[docs/BENCHMARKS.md](docs/BENCHMARKS.md). See [docs/TESTING.md](docs/TESTING.md) for verification
+fabricating results. See [docs/TESTING.md](docs/TESTING.md) for verification
 results and limitations.
 
 ## Testing and validation
@@ -1485,21 +1501,22 @@ Detailed test categories, commands, CI coverage, and measured results are in
 
 | Check | Result |
 | --- | --- |
-| `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 288 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **486 passed** (71 deselected, 50.31 s; includes unified bringup/readiness, CLI, manifest validation, public-scene and ground-truth system evaluation/aggregation, runner preflight/classification/requalification/accounting, runtime affinity and existing core suites) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **48 passed** (9.34 s; including bringup/CLI/runner/manifest privileged-boundary, held-out gating and ORACLE-isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | 15 passed, 1 host-contention failure (skill three-block/push) passed on isolated rerun (63.48 s) |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** (60.82 s; local headless EGL) |
-| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | 43 passed, 2 host-contention failures (`test_executive_clarification_and_infeasibility_propagation`, `test_trigger_estop_guard_rejects_request_older_than_newer_safety_reset`) each passed isolated rerun (21.33 s / 14.62 s; 430.56 s full run); targeted executive deadline test passed 3 consecutive runs; motion integration file 5 passed |
+| `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 290 files formatted) |
+| Unit tests (`pytest -m unit tests`) | **502 passed** (71 deselected, 78.57 s final clean run; includes unified bringup/readiness, CLI, manifest/protocol validation, corrected Smoke v2 metadata, public-scene and ground-truth system evaluation/aggregation/outcome categories, pre-satisfied/fault-probe guards, runner runtime-profile wiring/preflight/classification/requalification/accounting, runtime affinity and existing core suites; one earlier timing-sensitive perception worker cancel test passed on isolated rerun before the clean full rerun) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **48 passed** (30.99 s; including bringup/CLI/runner/manifest privileged-boundary, held-out gating and ORACLE-isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (71.39 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **8 passed** (34.20 s; local headless EGL) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **45 passed** (233.42 s) |
 | Unified startup audit (`system_qualification.py startup-audit`) | **PASS** on `eval_mode=false`: all 9 nodes present, `/system/ready` reached (20.4 s from preflight start including 5 s scheduler canary; 27.2 s total audit wall), safety/monitor `NOMINAL`, zero privileged services/topics and zero autonomous privileged clients, clean shutdown and no remaining autonomy processes |
 | Bounded end-to-end live instruction qualification (`system_qualification.py run-qualification`) | **PASS — COMPLETE** on development seed 1012 (`basic_pick_place`, real local `qwen2.5:1.5b-instruct`, `eval_mode=false`, manifest hash `03a55da6…`, 461.5 s episode / 404.9 s CLI): autonomous `SUCCESS` with verified fresh `inside` goal; independent fresh public scene-graph evaluation passed (`privileged_ground_truth_used=false`, target footprint inside container interior, on-floor tolerance, `inside` relation `ASSERTED`); final safety `NOMINAL`, zero contact faults, trace + `/bt/snapshot`, clean runtime boundary and no remaining autonomy processes at teardown (perception_node required launcher SIGINT→SIGTERM escalation under load); zero operator resets. Previous attempts preserved (two startup host-pause readiness timeouts and one safe host-pause `ESTOPPED` stop); a noisy host window was blocked by preflight. Behavioral benchmark results are in the Smoke row below. |
-| Full-system Smoke 12 benchmark execution (`full_system_instruction_smoke_v1`, executed manifest hash `b4395f69…` preserved in archive; current refrozen hash `88209efb…`) | **EXECUTED — host-stall-dominated:** 12/12 scheduled episodes attempted in bounded 1-episode batches; 18 preserved attempts (12 first + 6 one-time pre-instruction retries exhausted), 12/12 terminal records, 0 not_run. Outcomes: `success=1` (seed 1002 independent `left_of` already true initially; autonomous `PERCEPTION_NEEDED`/0 steps — discrepancy documented), `failed=7`, `error=3`, `safety_stopped=1`; 0 skill executions, 0 contact faults, 0 operator resets, 0 auto-cleared e-stops; 10 primary `HOST_SCHEDULING_STALL` episodes; host stalls 18/18 attempts, max gap 4.7431 s; peak RSS 5119.62 MiB, min available 3216.3 MiB, peak load1 13.995; thermal unavailable WSL2. Reporting defects fixed (fault-injection count, host-pause count, error ratio, instruction-submitted metadata) with regression tests; per-family/per-episode tables and protocol findings in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). All larger suites/held-out remain **NOT RUN**. |
+| Full-system Smoke 12 benchmark execution (`full_system_instruction_smoke_v1`, executed manifest hash `b4395f69…` preserved in archive; refrozen hash `88209efb…` also archived) | **EXECUTED — host-stall-dominated:** 12/12 scheduled episodes attempted in bounded 1-episode batches; 18 preserved attempts (12 first + 6 one-time pre-instruction retries exhausted), 12/12 terminal records, 0 not_run. Outcomes: `success=1` (seed 1002 independent `left_of` already true initially; autonomous `PERCEPTION_NEEDED`/0 steps — discrepancy documented), `failed=7`, `error=3`, `safety_stopped=1`; 0 skill executions, 0 contact faults, 0 operator resets, 0 auto-cleared e-stops; 10 primary `HOST_SCHEDULING_STALL` episodes; host stalls 18/18 attempts, max gap 4.7431 s; peak RSS 5119.62 MiB, min available 3216.3 MiB, peak load1 13.995; thermal unavailable WSL2. Reporting defects fixed (fault-injection count, host-pause count, error ratio, instruction-submitted metadata) with regression tests; per-family/per-episode tables and protocol findings in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). All larger suites/held-out remain **NOT RUN**. |
+| Corrected Smoke v2 protocol/runtime execution (`full_system_instruction_smoke_v2`, final hash `0929837f…`; pre-final corrected-protocol attempt preserved under archived hash `5cd763e5…`) | **BLOCKED/PARTIAL — host-stall-dominated:** protocol-validated corrected v2 passes static validation (preserved v1 fails 87 findings); committed runtime profile/thread caps/Ollama warmup/process audit/ROS stream gaps verified in a live seed-1001 attempt under pre-final corrected v2 (readiness nominal, instruction submitted, then monitor `ESTOP` on `joint_state_stale 4.145 s`/`clock_stall`; scheduler max gap 4.2737 s, stream max gaps 4.129–4.134 s, peak load1 16.836, RSS 4436.84 MiB, min available 2883.14 MiB; CLI cancelled after 562.203 s by bounded maintenance-shell timeout; runner classification fixed afterward and final manifest frozen). Post-fix preflight blocked by host scheduling canary **1.2067 s** without launching; 0 final-manifest attempts consumed, 0 completed independent evaluations, 11/12 episodes not_run; repeated identical retries intentionally not performed. Evidence under `artifacts/benchmarks/runs/5cd763e5…/` and `artifacts/benchmarks/preflight_sessions/smoke_v2/`; details in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) Section 19. All larger suites/held-out remain **NOT RUN**. |
 | Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | previous final **2 passed** in 152.24 s (local pinned weights; not rerun in Smoke execution; perception code unchanged) |
 | Bounded live runtime qualification (`skills_runtime_qualification.py`) | **PASS** — nominal seed-1009 privileged pick/place episode `SUCCESS` in 516.31 s (both skills `SUCCESS`, targeted post-observation `SUCCESS`, all independent physical checks true, final `NOMINAL`, zero contact faults, runtime boundary clean, 106 render frames/zero failures, one pre-manipulation startup host-pause explicit reset recovery 0.377 s); focused cancellation, deliberate e-stop/explicit-reset, and genuine stale-stream monitor-fault tests `all_passed=true` |
 | Scene/perception/executive-focused tests | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, executive core/fault-injection/mock-ROS integration plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation**; selected suites above were run separately and overlap; no full-system benchmark results are implied |
-| `colcon build --symlink-install` | PASS — 10 packages (2 min 5 s) |
-| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 1 min 11 s) |
+| `colcon build --symlink-install` | PASS — 10 packages (1 min 21 s, including installed corrected Smoke v2 scenarios/config) |
+| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 1 min 2 s) |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
 | Perception targeted validation (6 predefined requests) | **6/6 requests SUCCESS**; 84-query long batch split into 3 model batches; honest misses/ambiguity preserved |

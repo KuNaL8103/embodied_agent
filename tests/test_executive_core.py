@@ -860,6 +860,18 @@ def test_task_wall_deadline_during_initial_scene_fetch_reports_deadline_exceeded
     assert env.planner.requests == []
 
 
+def test_finalize_normalizes_generic_timeout_on_task_wall_deadline():
+    env = FakeEnvironment()
+    execution = env.execution(timeout_s=0.05)
+    assert execution.tick() is False
+    time.sleep(0.08)
+    execution._finalize(TaskOutcomeStatus.TIMEOUT, "TIMEOUT", "generic timeout")
+    result = execution.result
+    assert result is not None
+    assert result.status is TaskOutcomeStatus.TIMEOUT
+    assert result.error_code == "DEADLINE_EXCEEDED"
+
+
 def test_skill_action_timeout_and_hanging_operation_watchdog_terminate():
     env = FakeEnvironment()
     config = _config_with(

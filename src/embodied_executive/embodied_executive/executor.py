@@ -3305,6 +3305,13 @@ class InstructionExecution(BehaviorRuntime):
         if self._result is not None:
             return
         now = time.monotonic()
+        if (
+            status is TaskOutcomeStatus.TIMEOUT
+            and str(error_code) == "TIMEOUT"
+            and context.budget.wall_deadline_exceeded(now)
+        ):
+            error_code = "DEADLINE_EXCEEDED"
+            message = message or "task wall-clock deadline exceeded"
         self._apply_cancel_request_if_any()
         # Mark an unfinished active step as failed.
         if context.current_step_index is not None and context.current_step_index >= 0:

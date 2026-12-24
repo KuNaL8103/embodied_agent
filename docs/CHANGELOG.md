@@ -11,7 +11,7 @@ All notable changes to `embodied_agent` are documented in this file.
   all 11 instruction families; executed manifest hash
   `b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde` preserved
   in `benchmarks/manifests/archive/`; current refrozen hash
-  `fa53be83893f7e255c6ba54de022d2e89f238161695578afb8212b185c344565`) in bounded
+  `88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5`) in bounded
   one-episode batches with 31 recorded preflight sessions (18 passed, 13
   host-stall canary blocked without consuming attempts). 12/12 scheduled
   episodes attempted; 18 preserved attempts (12 first attempts + 6 allowed
@@ -45,13 +45,14 @@ All notable changes to `embodied_agent` are documented in this file.
 - **Task-deadline classification and integration synchronization:** executive
   stage/recovery/postcondition timeouts now report `DEADLINE_EXCEEDED` rather
   than generic `TIMEOUT` whenever the task wall-clock deadline is the cause,
-  with unit regression coverage for pre-tree skill-state and initial scene
-  fetch deadlines; the motion integration harness now synchronizes the motion
+  with unit regression coverage for pre-tree skill-state, initial scene fetch
+  deadlines, and final-result normalization of generic timeout codes under an
+  expired task wall-clock deadline; the motion integration harness now synchronizes the motion
   planning scene reset generation before issuing plans instead of relying on a
   fixed sleep, preventing host-load races from misclassifying stale-start
   validation as `RESET`. No thresholds, retry limits, safety policies, success
   definitions or seeds changed.
-- **Tests/verification:** Ruff check/format clean 288 files; **485 unit
+- **Tests/verification:** Ruff check/format clean 288 files; **486 unit
   passed**; **48 architecture passed**; simulation non-render 15 passed + 1
   host-contention failure passed isolated; render **8 passed**; integration
   non-render non-model 43 passed + 2 host-contention failures passed isolated;
@@ -104,7 +105,7 @@ All notable changes to `embodied_agent` are documented in this file.
   builder/freezer/verifier with archive-on-refreeze/history. Eight versioned
   manifests under `benchmarks/manifests/`: consolidated 80-episode physical
   manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched;
-  composition/seeds unchanged; current hash `0bed54b2…`), full-system
+  composition/seeds unchanged; current hash `a5629e7e…`), full-system
   instruction Smoke 12 development, Standard 50 held-out (seeds 9001–9050,
   nested first-50 subset of Extended with identical per-seed assignment) and
   Extended 100 held-out (seeds 9001–9100, 11 families), deferred nominal 20,

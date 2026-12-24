@@ -479,7 +479,7 @@ full-system benchmark suites remain **NOT RUN**.
   host-stall attempts preserved; no thresholds weakened).
 - **Full-system Smoke 12 execution:** frozen development Smoke manifest
   (`full_system_instruction_smoke_v1`, executed hash `b4395f69…` archived;
-  current refrozen hash `fa53be83…` after reporting/metadata and task-deadline classification fixes) was
+  current refrozen hash `88209efb…` after reporting/metadata and task-deadline classification fixes) was
   attempted in bounded one-episode batches with 31 preflight reports (18 pass,
   13 host-stall blocked without consuming attempts), 12/12 scheduled episodes
   attempted, 18 preserved attempts (12 first attempts + six allowed one-time

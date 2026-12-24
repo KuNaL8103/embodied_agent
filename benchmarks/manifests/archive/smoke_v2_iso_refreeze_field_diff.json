@@ -1,0 +1,19 @@
+{
+  "excluded_compared_fields": [
+    "manifest_hash",
+    "required_software_hash",
+    "required_config_hash",
+    "software_hashes",
+    "config_hashes",
+    "frozen_at_utc"
+  ],
+  "new_config_hash": "5c0ea901fd800723deef0e08969a5fd5c89f88228f52876d2be0a160cf5b78ab",
+  "new_manifest_hash": "e4c7ebd68f18c0532a4c64d896c2297fed604b62e796025f030a3b4dc507e4c8",
+  "new_software_hash": "8f3a304201b00ad3f135aef57a77d56e0e8c539f10eeb7245e918ca26aa7c640",
+  "old_config_hash": "148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c",
+  "old_manifest_hash": "399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e",
+  "old_software_hash": "f91742d5f40424df75977327dea6bb0a334401e632d2d82b726c577383960a89",
+  "reason": "refreeze after process-isolated headless rendering implementation; seeds/families/instructions/evaluation criteria/retry policy unchanged",
+  "semantic_field_diff": [],
+  "semantic_field_diff_count": 0
+}

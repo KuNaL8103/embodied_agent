@@ -551,21 +551,44 @@ full-system benchmark suites remain **NOT RUN**.
   startup (host physical load 99%, CPU 100%); controlled load produced
   non-monotonic episodic multi-second all-CPU pauses; real local model warm-up
   produced 1.6–2.96 s all-CPU canary stalls; MuJoCo EGL/llvmpipe
-  `CameraRenderer` construction in `sim_node`'s render-worker thread can hold
+  `CameraRenderer` construction in `sim_node`'s render-worker thread could hold
   the Python GIL 0.56–1.26 s (offline probe), blocking same-process physics/
   state publication. The bounded gate failed: readiness 23.45 s, startup
   stream gaps `/clock` 3.0531 s, `/joint_states` 3.1151 s, `/tf` 3.1637 s,
   `sim_node` 2.911 s control-step slow phase, monitor `joint_state_stale`
   1.170 s FAULT then `ESTOP`, CLI exit 5 before instruction submission; no
   perception started, no skills, clean shutdown rc 0 and no leftovers. No
-  further live attempts were launched. The manifest set was explicitly
-  refrozen to bind the runtime fixes (software `f91742d5…`, config
-  `148b8e4b…`, current Smoke v2 hash `39998020…`; preserved executed hash
-  `0929837f…` archived with untouched runs, zero semantic field diff); no
-  episodes were executed under the refrozen manifest. Host remediation
-  (adequate physical RAM/CPU/thermal headroom, no heavy paging) and
-  process-isolated rendering remain prerequisites; all benchmark suites and
-  held-out evaluation remain **NOT RUN**.
+  further live attempts were launched. The manifest set was refrozen once to
+  bind the diagnostic runtime fixes (software `f91742d5…`, config
+  `148b8e4b…`, Smoke v2 `39998020…`; preserved executed hash `0929837f…`
+  archived with untouched runs, zero semantic field diff).
+- **Process-isolated headless rendering implemented and verified (offline +
+  ROS); post-isolation live gate still BLOCKED by external host:** the validated
+  default now spawns a renderer child (`simulation.rendering.backend: process`)
+  that owns its MuJoCo model/mirror data/EGL context, receives immutable
+  value-copied snapshots, drops stale reset-generation/scenario frames, reloads
+  the model in the same process on scenario reset, bounds startup/shutdown/
+  crash handling with diagnostics/no auto-restart loop, and pins its threads
+  away from the reserved safety CPU with forced `LP_NUM_THREADS=2` and
+  single-thread math/vision caps. Offline tests verified bit-exact RGB/depth/
+  camera pose/calibration/timestamp equivalence, 0.601 s child startup, 377.0 ms
+  frame latency vs 378.1 ms direct, parent heartbeat 0 ms vs 14.5 ms control,
+  child RSS 474.4 MiB, 6 child threads on CPUs 1–7, latest-only/reload/crash/
+  cleanup behavior; a `sim_node`-only ROS probe recorded 809 `/clock`, 808
+  `/joint_states`, 808 `/tf` with max gaps 32.1/32.0/32.4 ms, 14 frames at
+  2.068 Hz, zero failures, no slow phases/traceback; ROS crash isolation kept
+  clock/joints advancing and safety services <0.5 s with no auto-restart, fresh
+  renderer PID after explicit reset. A host-resource preflight then blocked a
+  full-stack retry without launch (Windows host free physical RAM
+  1186.5–1309.8 MiB of 15676.8 MiB, physical load 91–92%, commit headroom
+  4273 MiB, host CPU mean 34.2%/max 49.3%, no WSL2 thermal telemetry; guest
+  MemAvailable 7644.5 MiB, runner canary 43.7 ms). All manifests were refrozen
+  once after final rendering changes with zero semantic diff (software
+  `8f3a3042…`, config `5c0ea901…`, Smoke v2 `e4c7ebd6…`; previous `39998020…`,
+  executed `0929837f…`, pre-final `5cd763e5…` and all runs preserved); no
+  episodes were executed under the final manifest. External host remediation
+  (adequate physical RAM/CPU/thermal headroom, no heavy paging) remains the
+  prerequisite; all benchmark suites and held-out evaluation remain **NOT RUN**.
 
 ## Planned capabilities
 

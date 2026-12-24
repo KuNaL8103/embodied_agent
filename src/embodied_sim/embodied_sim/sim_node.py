@@ -25,7 +25,7 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from embodied_interfaces.msg import SafetyStatus
 
-from .rendering import FrameBundle, RenderingWorker
+from .rendering import FrameBundle, ProcessRenderingWorker
 from .ros_conversions import (
     duration_to_seconds,
     make_camera_info_msg,
@@ -126,7 +126,7 @@ class SimNode(Node):
         self._last_safety_publish_sim = -1e9
         self._last_diag_publish_wall = 0.0
         self._last_safety_signature: tuple[Any, ...] | None = None
-        self._renderer: RenderingWorker | None = None
+        self._renderer: ProcessRenderingWorker | None = None
         self._goal_counter = 0
         self._goal_counter_lock = threading.Lock()
         self._reset_in_progress = False
@@ -146,6 +146,7 @@ class SimNode(Node):
         self._camera_publish_times: deque[float] = deque(maxlen=50)
         self._camera_frames_published = 0
         self._camera_frames_dropped_generation = 0
+        self._camera_frames_dropped_scenario = 0
         self._camera_last_obs_age_sim = 0.0
         self._camera_last_obs_age_wall = 0.0
         self._camera_last_publish_wall = 0.0
@@ -340,23 +341,48 @@ class SimNode(Node):
         with self._render_lock:
             if not self.world.sim_cfg.rendering_worker or self.camera_rate_hz <= 0.0:
                 return
-            worker = RenderingWorker(
-                self.world.model,
+            from .runtime_affinity import render_process_cpus
+
+            if str(self.world.sim_cfg.renderer_backend) != "process":
+                raise RuntimeError(
+                    "validated headless rendering requires process-isolated backend, "
+                    f"got {self.world.sim_cfg.renderer_backend!r}"
+                )
+            worker = ProcessRenderingWorker(
+                None,  # live simulator model is intentionally never shared
                 self.world.camera_cfg,
                 self.world.calibration,
                 on_frame=self._on_frame,
                 camera_id=self.world.robot_map.camera_id,
                 current_generation_getter=lambda: self.world.reset_generation,
+                xml_text=self.world.xml_text,
+                scenario_name=self.world.scenario_name,
+                scenario_hash=self.world.scenario_hash,
+                render_cpus=render_process_cpus(),
+                startup_timeout_s=self.world.sim_cfg.renderer_startup_timeout_s,
+                shutdown_timeout_s=self.world.sim_cfg.renderer_shutdown_timeout_s,
+                start_method="spawn",
             )
             worker.start()
             self._renderer = worker
             self._next_camera_time_sim = self.world.sim_time_s
+            self.get_logger().info(
+                f"renderer: backend=process pid={worker.pid} cpus={render_process_cpus()}"
+            )
 
     def _on_frame(self, frame: FrameBundle) -> None:
         frame_started = time.perf_counter()
+        if self._reset_in_progress:
+            with self._stats_lock:
+                self._camera_frames_dropped_generation += 1
+            return
         if frame.generation != self.world.reset_generation:
             with self._stats_lock:
                 self._camera_frames_dropped_generation += 1
+            return
+        if frame.scenario_hash and frame.scenario_hash != self.world.scenario_hash:
+            with self._stats_lock:
+                self._camera_frames_dropped_scenario += 1
             return
         stamp_sim = frame.stamp_sim_s
         color_msg = make_image_msg(
@@ -510,6 +536,7 @@ class SimNode(Node):
             camera_times = list(self._camera_publish_times)
             frames = self._camera_frames_published
             dropped_gen = self._camera_frames_dropped_generation
+            dropped_scenario = self._camera_frames_dropped_scenario
             obs_age_sim = self._camera_last_obs_age_sim
             obs_age_wall = self._camera_last_obs_age_wall
         control_wall_hz = (
@@ -536,6 +563,7 @@ class SimNode(Node):
             "camera_rate_achieved_hz": camera_rate,
             "camera_frames_published": frames,
             "camera_frames_dropped_generation": dropped_gen,
+            "camera_frames_dropped_scenario": dropped_scenario,
             "observation_age_sim_s": obs_age_sim,
             "observation_age_wall_s": obs_age_wall,
             "last_pub_wall": pub_time,
@@ -651,6 +679,7 @@ class SimNode(Node):
             "camera_rate_target_hz": self.camera_rate_hz,
             "camera_frames_published": timing["camera_frames_published"],
             "camera_frames_dropped_generation": timing["camera_frames_dropped_generation"],
+            "camera_frames_dropped_scenario": timing["camera_frames_dropped_scenario"],
             "camera_publish_rate_hz": round(timing["camera_rate_achieved_hz"], 4),
             "observation_age_sim_s": round(timing["observation_age_sim_s"], 4),
             "observation_age_wall_s": round(timing["observation_age_wall_s"], 4),
@@ -658,7 +687,26 @@ class SimNode(Node):
         if worker_stats is not None:
             render_values.update(
                 {
+                    "render_backend": worker_stats.backend,
+                    "render_process_id": (
+                        int(worker_stats.process_id) if worker_stats.process_id is not None else ""
+                    ),
                     "render_worker_alive": worker_stats.worker_alive,
+                    "render_worker_ready": worker_stats.worker_ready,
+                    "render_startup_failed": worker_stats.startup_failed,
+                    "render_startup_s": (
+                        round(float(worker_stats.startup_s), 3)
+                        if worker_stats.startup_s is not None
+                        else ""
+                    ),
+                    "render_startup_error": worker_stats.startup_error,
+                    "render_reload_count": worker_stats.reload_count,
+                    "render_last_reload_s": (
+                        round(float(worker_stats.last_reload_s), 3)
+                        if worker_stats.last_reload_s is not None
+                        else ""
+                    ),
+                    "render_worker_affinity": ",".join(str(cpu) for cpu in worker_stats.affinity),
                     "render_busy": worker_stats.busy,
                     "render_pending": worker_stats.pending,
                     "render_queue_depth": worker_stats.queue_depth,
@@ -671,6 +719,11 @@ class SimNode(Node):
                     ),
                     "render_failures": worker_stats.render_failures,
                     "render_last_error": worker_stats.last_error,
+                    "render_last_exit_code": (
+                        int(worker_stats.last_exit_code)
+                        if worker_stats.last_exit_code is not None
+                        else ""
+                    ),
                     "rgb_latency_ms": round(worker_stats.last_rgb_latency_ms, 3),
                     "depth_latency_ms": round(worker_stats.last_depth_latency_ms, 3),
                     "render_total_latency_ms": round(worker_stats.last_total_latency_ms, 3),
@@ -732,6 +785,8 @@ class SimNode(Node):
             return
         period = 1.0 / self.camera_rate_hz
         with self._render_lock:
+            if self._reset_in_progress:
+                return
             worker = self._renderer
             if worker is None:
                 return
@@ -779,6 +834,7 @@ class SimNode(Node):
         scenario_name = str(request.scenario_id) or None
         with self._reset_mutex:
             old_worker = None
+            worker_to_reload = None
             # Notify observers before the potentially blocking model rebuild so
             # the independent safety monitor grants reset grace instead of
             # interpreting the service's model-swap pause as a stale stream.
@@ -791,11 +847,13 @@ class SimNode(Node):
                         seed=int(request.seed),
                         preserve_clock=self.world.sim_cfg.preserve_monotonic_clock,
                     )
-                    old_worker = self._renderer
-                    self._renderer = None
+                    worker = self._renderer
                     self._next_camera_time_sim = None
-                if old_worker is not None:
-                    old_worker.close(timeout_s=3.0)
+                    if worker is not None and getattr(worker, "supports_model_reload", False):
+                        worker_to_reload = worker
+                    else:
+                        old_worker = worker
+                        self._renderer = None
                 with self._stats_lock:
                     self._last_tick_sim = self.world.sim_time_s
                     self._tick_intervals.clear()
@@ -804,7 +862,29 @@ class SimNode(Node):
                     self._camera_publish_times.clear()
                     self._wall_start = time.monotonic()
                     self._sim_start = self.world.sim_time_s
-                self._start_renderer()
+                if worker_to_reload is not None:
+                    worker_to_reload.set_generation(int(self.world.reset_generation))
+                    reloaded = worker_to_reload.reload_model(
+                        self.world.xml_text,
+                        camera_cfg=self.world.camera_cfg,
+                        calibration=self.world.calibration,
+                        camera_id=self.world.robot_map.camera_id,
+                        scenario_name=self.world.scenario_name,
+                        scenario_hash=self.world.scenario_hash,
+                        enable_depth=True,
+                    )
+                    if not reloaded:
+                        with self._render_lock:
+                            self._renderer = None
+                        try:
+                            worker_to_reload.close(timeout_s=1.0)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._start_renderer()
+                else:
+                    if old_worker is not None:
+                        old_worker.close(timeout_s=3.0)
+                    self._start_renderer()
                 self._reset_in_progress = False
                 self._publish_safety(force=True)
                 self._publish_diagnostics(force=True)
@@ -1233,7 +1313,7 @@ class SimNode(Node):
             self._renderer = None
         if worker is not None:
             try:
-                worker.close(timeout_s=3.0)
+                worker.close(timeout_s=self.world.sim_cfg.renderer_shutdown_timeout_s)
             except Exception:  # noqa: BLE001
                 pass
         try:

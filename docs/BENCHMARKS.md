@@ -2,7 +2,10 @@
 
 **Status of full-system benchmarks: Smoke 12 executed (host-stall-dominated;
 see section 18); all larger profiles, cohorts, deferred populations, ablations
-and held-out evaluation remain NOT RUN.** The repository defines the evaluation
+and held-out evaluation remain NOT RUN.** Process-isolated headless rendering
+was implemented and verified offline/ROS (section 19.5); a host-resource
+preflight then blocked a full-stack stabilization retry, so no episodes were
+executed under the final refrozen manifests. The repository defines the evaluation
 architecture, profiles, disjoint splits, instruction families, metric
 definitions, and planned ablations, and implements simulation/evaluation trace
 utilities. The frozen development Smoke 12 profile has been attempted in
@@ -394,14 +397,14 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `389eac3c1ab1ace48a6f814e44582f15e19e62d2dd7fd7320ed860fcf902ed4f` |
-| `full_system_instruction_smoke_v2.json` | corrected full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families, protocol-validated | `399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `5b51dccd3a3288fccd6abcc115e10704c3956a4a71128ef1b8502ce58808f634` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `6e68d9a60940667016e430a58632fdb6436799b50c1e56fc838066d3374a676d` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `83de1814c7d0718c39b4467ad8b70dbbbcc61fcfc7bacec7380a8bfaed763070` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `9ab8e633e3e824cc35e27b52c4557dce706678321a0e913fba8336658b4d93bf` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `c98313eb2cdf970526003af48112f072ba461124f30f4591644fe2ec2961938b` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `116c12c6a16348887e9a2019d447313b36746466db97d1601158c65bb743b9e3` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `92014743ebc4a49c4311413d1cc8f7356ea6347017fcd33fe9458bee648d21d2` |
+| `full_system_instruction_smoke_v2.json` | corrected full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families, protocol-validated | `e4c7ebd68f18c0532a4c64d896c2297fed604b62e796025f030a3b4dc507e4c8` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `b303eea16ca91d901da538676d2762d2f2da689a3b64af4ce9ecfe6f9def6c79` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `bee41d3e5560ffbc0b5b303d81b9bf4045ef2087cb8d77af94fcc5feb73f4ba4` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `c3bb808d618d833d39c199ead2dccf7ef74dd8751ccaa333f69bce64a41c1cdb` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `ce433d44ff5b6d90d70b3085e25e4d4d027c7597d25361f6968cfd35a2709382` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `1ef3218dfeeb741ad656c386b06d83842ad0302a95211c4620f3b58cbb2ccd9f` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `e27d7917948a8c90967cc5cb9d585d60871a2cf18359ecf6dbc3222cbca5fe11` |
 
 **Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
 episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
@@ -671,10 +674,12 @@ benchmark suites remain NOT RUN.** Executed manifest:
 `manifest_hash=b4395f69a61cdfd8e867d81d5f4722ed6063354cfde00ce6ce68c06717727cde`,
 software hash `0283d8874daf7591266e6dd11a13901d980df7c3d5f2866ac0483dd8750f9c9b`,
 config hash `6aaa1a5c5f73d7e4388aca97eed82538a869bed8eb60595ed3055ccb575a5b49`
-(preserved in `benchmarks/manifests/archive/`). The current refrozen Smoke
-manifest hash is `88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5`
+(preserved in `benchmarks/manifests/archive/`). The last refrozen v1 Smoke
+manifest hash (also preserved in the archive) is
+`88209efb34a51b2a18cfc145df4d0ae3d16ff9874b9b48dbd00955bdffcbc9b5`
 (same episode content/seeds/criteria; software hash `a8235f82…` after
-post-execution evaluator/runner reporting/metadata fixes; config hash unchanged).
+post-execution evaluator/runner reporting/metadata fixes; config hash unchanged;
+v1 was later superseded by corrected Smoke v2 in section 19).
 Episodes: 12 development seeds `1001`–`1012` (no held-out seeds), all 11
 instruction families (`single_object_pick_place` twice), `cpu_only`, committed
 planner `qwen2.5:1.5b-instruct`, 1500 s deadline, retry policy
@@ -814,10 +819,13 @@ evaluation-only temporary perception fault proxy).
 **Status: corrected Smoke v2 protocol/manifests are finalized and statically
 validated; live execution is BLOCKED/PARTIAL after three consecutive scheduled
 episodes failed with primary `HOST_SCHEDULING_STALL` or host-pause safety
-latches, and the subsequent bounded host-conditioned stabilization gate failed
-(sections 19.3–19.4); all other benchmark suites remain NOT RUN.** The
-protocol-validated corrected manifest is `full_system_instruction_smoke_v2`
-(manifest version 2, schema version 2). Its preserved executed hash is
+latches, the subsequent bounded host-conditioned stabilization gate failed
+(sections 19.3–19.4), and after process-isolated headless rendering was
+implemented/verified offline and in ROS tests, a host-resource preflight again
+blocked a full-stack retry (section 19.5); all other benchmark suites remain
+NOT RUN.** The protocol-validated corrected manifest is
+`full_system_instruction_smoke_v2` (manifest version 2, schema version 2). Its
+preserved executed hash is
 `0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d`, bound to
 software hash
 `3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b` and
@@ -827,21 +835,27 @@ runtime diagnostics identified objective sampler/placement/thread-limit
 defects, the manifest set was explicitly refrozen to bind software hash
 `f91742d5f40424df75977327dea6bb0a334401e632d2d82b726c577383960a89` and
 config hash
-`148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c`;
+`148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c`
+(Smoke v2 `39998020…`, zero semantic diff artifact
+`benchmarks/manifests/archive/smoke_v2_diag_refreeze_field_diff.json`).
+Process-isolated rendering changes were then refrozen once via the official
+tool with zero semantic field differences, binding software hash
+`8f3a304201b00ad3f135aef57a77d56e0e8c539f10eeb7245e918ca26aa7c640` and
+config hash
+`5c0ea901fd800723deef0e08969a5fd5c89f88228f52876d2be0a160cf5b78ab`;
 current Smoke v2 hash is
-`399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e` with
-zero semantic field differences (exact diff artifact
-`benchmarks/manifests/archive/smoke_v2_diag_refreeze_field_diff.json`). All
-earlier manifests, the executed `0929837f…` manifest, preserved attempt logs
-and the pre-final `5cd763e5…` archived attempt remain untouched in
+`e4c7ebd68f18c0532a4c64d896c2297fed604b62e796025f030a3b4dc507e4c8` (exact
+diff artifact `benchmarks/manifests/archive/smoke_v2_iso_refreeze_field_diff.json`).
+All earlier manifests, the executed `0929837f…` manifest, preserved attempt
+logs and the pre-final `5cd763e5…` archived attempt remain untouched in
 `benchmarks/manifests/archive/` and `artifacts/benchmarks/runs/`. No episodes
-were executed under the refrozen manifest and no successor Smoke execution
-manifest was created because the stabilization gate failed. The unchanged
-frozen runner/evaluator/manifest definitions remain hash-bound; the
-signal-safe supervisor described below is outside the stored manifest software
-map and does not alter manifest hash, launch arguments, evaluator semantics or
-safety thresholds, and now records its own script path and SHA-256 in
-interruption metadata for traceability.
+were executed under either refrozen manifest: the stabilization gate failed
+before process isolation, and the later post-isolation host preflight failed
+without launching. The unchanged frozen runner/evaluator/manifest definitions
+remain hash-bound; the signal-safe supervisor described below is outside the
+stored manifest software map and does not alter manifest hash, launch
+arguments, evaluator semantics or safety thresholds, and records its own script
+path and SHA-256 in interruption metadata for traceability.
 
 ### 19.1 Runtime audit, committed mitigations and signal-safe supervisor
 
@@ -1135,9 +1149,9 @@ the safety/monitor logs recorded under
   inside `sim_node`, its first-render context creation can block the physics
   and state-publishing threads in the same process; under host stalls this
   extended to the 2.911 s physics step and 3.05–3.16 s ROS stream gaps that
-  triggered the startup latch. A separate process-isolated renderer (or
-  equivalent GIL-isolated render path) is the required architectural fix;
-  safety thresholds must not be relaxed to mask it.
+  triggered the startup latch. A separate process-isolated renderer was
+  subsequently implemented as the validated default and verified offline/ROS
+  (section 19.5); safety thresholds must not be relaxed to mask it.
 - **Gate result: FAILED/BLOCKED** (failures recorded: launch-window canary
   0.3444 s ≥ 0.25 s; stream gaps ≥0.5 s; safety latch; perception not
   started/completed; one slow-phase warning and two scheduling-gap warnings;
@@ -1151,7 +1165,88 @@ the safety/monitor logs recorded under
   use), host CPU not saturated by other applications (loaded canary max
   <0.25 s over 10 s in the target window, host CPU comfortably below 50%),
   no heavy paging/commit pressure, and acceptable thermal conditions. The
-  renderer GIL isolation should also be addressed before re-attempting the
-  frozen live qualification; all other benchmark profiles, the deferred
-  populations, Standard/Extended, ablations and held-out evaluation remain
-  **NOT RUN** and held-out seeds 9001–9100 remain untouched.
+  renderer GIL isolation prerequisite was subsequently addressed by the
+  process-isolated renderer described in section 19.5; external host conditions
+  remained insufficient at the later preflight. All other benchmark profiles,
+  the deferred populations, Standard/Extended, ablations and held-out
+  evaluation remain **NOT RUN** and held-out seeds 9001–9100 remain untouched.
+
+### 19.5 Process-isolated headless rendering verification and host preflight (offline/ROS PASS; live gate BLOCKED)
+
+Process-isolated headless rendering (`simulation.rendering.backend: process`)
+was implemented as the validated default after the section 19.4 diagnosis. No
+benchmark episode or full-stack stabilization launch was run under the final
+manifest: the bounded host-resource preflight (Windows host telemetry + guest
+resources + runner scheduler canary) failed its documented host conditions, so
+the run was correctly stopped before launch and zero benchmark attempts were
+consumed. Evidence is preserved under gitignored
+`artifacts/benchmarks/diagnostics/task9ciso/` and
+`artifacts/simulation/rendering_process/`.
+
+- **Architecture:** the renderer is a `multiprocessing` `spawn` child that
+  rebuilds its own `MjModel` from the compiled scene XML and owns a private
+  mirror `MjData` and EGL/llvmpipe context; the parent sends only value-copied
+  immutable snapshots (`qpos`, `qvel`, simulation/stamp time, reset generation,
+  sequence, scenario name/hash, expected camera pose) over a pipe and receives
+  frame bundles. It has no ROS, privileged, evaluator or actuator interfaces.
+  The parent holds one latest pending snapshot, drops superseded/stale
+  generation/scenario results, reloads the model in the same process on
+  scenario reset when healthy, records startup/timeout/crash diagnostics with
+  bounded cleanup, never auto-restarts in a loop, and replaces a failed worker
+  only on explicit scenario reset. On hosts with ≥8 logical CPUs the child is
+  pinned away from the reserved safety CPU and forces `LP_NUM_THREADS=2` and
+  single-thread OpenMP/BLAS/MKL/NumExpr/vecLib/OpenCV caps before imports; the
+  parent manager thread uses the same render CPUs.
+- **Offline equivalence and GIL isolation:** child startup was 0.601 s, parent
+  wait 1.132 s, 320×240 RGB-D frame latency 377.0 ms (RGB 332.0 ms + depth
+  43.7 ms) versus 378.1 ms direct, with bit-exact RGB and depth arrays and
+  identical camera pose, calibration, scenario identity, timestamps, sequence,
+  submitted monotonic stamp and depth statistics. Parent heartbeat maximum gap
+  was 0.0 s during renderer startup/frame work versus 14.5 ms for an independent
+  control process on the same CPU (previous in-thread GIL probe measured
+  0.558–1.256 s stalls during construction). Child RSS was 474.4 MiB, parent
+  403.2 MiB; child thread audit showed 6 threads (including two `llvmpipe`
+  threads) all on CPUs 1–7 with `LP_NUM_THREADS=2`, `MUJOCO_GL=egl`,
+  `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` and
+  `OPENCV_FOR_THREADS_NUM=1`. Latest-only queueing dropped superseded frames,
+  generation/scenario changes discarded stale pending/in-flight results,
+  model reload reused the same child PID and matched direct rendering exactly,
+  startup error/timeout and `SIGKILL` crash were bounded with no orphan
+  process, and post-submit caller mutation of the snapshot did not affect the
+  queued immutable copy. A `sim_node`-only ROS continuity probe (development
+  `basic_pick_place` seed 1001, `eval_mode=false`, 320×240 at 2 Hz) recorded
+  809 `/clock`, 808 `/joint_states` and 808 `/tf` messages with maximum gaps
+  32.1/32.0/32.4 ms, 14 published frames at 2.068 Hz, 2 superseded frames, zero
+  failures, no slow-phase warnings and no traceback; diagnostics reported
+  process backend/PID/ready, affinity `1..7`, startup 0.67 s and zero reloads.
+  The ROS crash test killed the renderer child and verified `sim_node` stayed
+  alive, clock/joint state kept advancing, e-stop/reset services responded
+  under 0.5 s, no automatic restart occurred, and an explicit scenario reset
+  spawned a new renderer PID with fresh frames and zero failures.
+- **Host preflight (BLOCKED, no full-stack launch):** at 2026-12-24T12:54:50Z,
+  15 one-second Windows host samples showed available physical RAM 1186.5–1309.8
+  MiB (mean 1260.7) of 15676.8 MiB, physical memory load 91–92%, available
+  commit memory minimum 4273.4 MiB of 52488.8 MiB, and host CPU busy mean
+  34.23% / max 49.3%; top host consumers included memory compression, WSL2
+  vmmem, editor/browser and OEM utilities. Guest probes showed MemAvailable
+  7644.52 MiB, SwapFree 3572.9 MiB, load average 0.71/0.93/0.73, CPU pressure
+  some-avg10 0.03%, and no thermal telemetry (`/sys/class/thermal` empty).
+  The runner preflight itself returned `ok=true` with guest MemAvailable
+  7615 MiB and scheduler canary max gap 43.7 ms, but the documented host
+  requirement of ≥6–8 GiB free *host physical* RAM, no heavy host memory/commit
+  pressure/paging, and verified thermal headroom was not met (and CPU thermal
+  telemetry is unavailable in WSL2). Decision recorded in
+  `artifacts/benchmarks/diagnostics/task9ciso/host_gate/host_gate_decision.json`:
+  do not launch the full stack or stabilization gate; preserve blocked
+  evidence; Smoke attempts remain 0 consumed under the final manifest.
+- **Verification:** Ruff check/format clean (295 files); 518 unit passed (75
+  deselected, 11 warnings, 52.37 s); 50 architecture passed (12.76 s); 16 sim
+  non-render passed (55.65 s); 12 render passed (49.27 s, including the 3 new
+  offline process tests and ROS crash-isolation test); 45 integration
+  non-render/non-model passed (220.60 s); `colcon build --symlink-install`
+  10 packages 63 s; `colcon test` 22 tests 0 errors/0 failures/0 skipped
+  (38.1 s); manifest `verify` PASS (live hashes, protocol validation, overlap
+  audit); `git diff --check` clean. No host-contention flakes occurred in this
+  final clean run. Full-stack compilation of the stack/perception models was
+  not re-run because model code/pins were untouched; all larger suites remain
+  **NOT RUN**.

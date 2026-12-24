@@ -65,6 +65,9 @@ def test_simulation_and_camera_configuration_contracts():
     assert sim.depth_encoding == "32FC1"
     assert sim.depth_units == "meters"
     assert sim.camera_rate_hz <= 2.0
+    assert sim.renderer_backend == "process"
+    assert sim.renderer_startup_timeout_s == 60.0
+    assert sim.renderer_shutdown_timeout_s == 5.0
     camera = load_camera_config(CONFIG_DIR)
     assert camera.width == 640 and camera.height == 480
     assert camera.fovy_deg == 45.0
@@ -339,3 +342,27 @@ def test_depth_process_handles_invalid_background_and_noise():
     assert stats_a["dropped_pixels"] > 0
     with pytest.raises(ValueError, match="shape"):
         process_depth(np.ones((2, 2), dtype=np.float32), calibration)
+
+
+def test_simulation_config_requires_process_renderer_and_bounded_queue(tmp_path):
+    source = (CONFIG_DIR / "simulation.yaml").read_text(encoding="utf-8")
+    bad_backend = tmp_path / "simulation.yaml"
+    bad_backend.write_text(
+        source.replace("    backend: process\n", "    backend: thread\n"), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match="backend"):
+        load_simulation_config(tmp_path)
+    bad_latest = tmp_path / "simulation.yaml"
+    bad_latest.write_text(
+        source.replace("    latest_frame_only: true\n", "    latest_frame_only: false\n"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="latest_frame_only"):
+        load_simulation_config(tmp_path)
+    bad_timeout = tmp_path / "simulation.yaml"
+    bad_timeout.write_text(
+        source.replace("    startup_timeout_s: 60.0\n", "    startup_timeout_s: -1.0\n"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="startup_timeout_s"):
+        load_simulation_config(tmp_path)

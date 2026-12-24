@@ -413,6 +413,9 @@ class SimWorld:
                 stamp_sim_s=float(self.data.time),
                 generation=int(self._reset_generation),
                 sequence=int(self._render_sequence),
+                scenario_name=str(self.scenario_name),
+                scenario_hash=str(self.scenario_hash),
+                camera_pose=camera_pose_from_data(self.model, self.data, self.robot_map.camera_id),
             )
 
     def physical_state_hash(self, *, include_time: bool = True) -> str:

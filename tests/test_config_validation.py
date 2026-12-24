@@ -84,6 +84,26 @@ def test_simulation_config_rejects_time_and_depth_contract_violations():
     with pytest.raises(ConfigError, match="continuous_inference"):
         validate_simulation_config(bad)
 
+    bad = copy.deepcopy(config)
+    bad["simulation"]["rendering"]["backend"] = "thread"
+    with pytest.raises(ConfigError, match="backend"):
+        validate_simulation_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["simulation"]["rendering"]["latest_frame_only"] = False
+    with pytest.raises(ConfigError, match="latest_frame_only"):
+        validate_simulation_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["simulation"]["rendering"]["startup_timeout_s"] = 0
+    with pytest.raises(ConfigError, match="startup_timeout_s"):
+        validate_simulation_config(bad)
+
+    bad = copy.deepcopy(config)
+    bad["simulation"]["rendering"]["shutdown_timeout_s"] = -2
+    with pytest.raises(ConfigError, match="shutdown_timeout_s"):
+        validate_simulation_config(bad)
+
 
 def test_perception_config_rejects_wrong_models_and_encodings():
     config = load_yaml(CONFIG_DIR / "perception.yaml")

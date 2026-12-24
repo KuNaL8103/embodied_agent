@@ -927,26 +927,38 @@ dependency validation** from **potential issues** for future work.
      per-CPU canaries showed idle gaps ~0.02 s, but episodic 0.4–2.5 s
      all-CPU pauses under host saturation; results vary by host activity and
      are not monotonic in guest CPU count.
-  2. In-process renderer Python GIL contention. `CameraRenderer` construction
-     in `sim_node`'s rendering worker thread (headless EGL/llvmpipe) can hold
-     the GIL ~0.56–1.26 s, blocking the same-process physics/state-publishing
-     threads; under host pressure this extended to a 2.9 s control step with
+  2. **Resolved architectural contributor:** in-process renderer Python GIL
+     contention. `CameraRenderer` construction in the old `sim_node`
+     rendering-worker thread (headless EGL/llvmpipe) could hold the GIL
+     0.56–1.26 s, blocking the same-process physics/state-publishing threads;
+     under host pressure this extended to a 2.9 s control step with
      3.05–3.16 s ROS stream gaps and a `joint_state_stale` latch while
-     independent per-CPU canaries were mostly responsive.
-- **Resolution/mitigation:** committed fixes cap tokenizer rayon threads
-  (`TOKENIZERS_PARALLELISM=false`), pin/nice the spawned Ollama
+     independent per-CPU canaries were mostly responsive. Headless rendering
+     now runs in a dedicated spawned process by default (D13) with immutable
+     snapshot exchange, forced thread caps, affinity off the reserved safety
+     CPU, and bounded crash/shutdown handling; offline and `sim_node`-only ROS
+     tests verify bit-exact RGB-D output and removal of parent GIL stalls.
+- **Resolution/mitigation:** process-isolated rendering is the validated
+  default (`simulation.rendering.backend: process`, `latest_frame_only: true`,
+  positive `startup_timeout_s`/`shutdown_timeout_s`; the legacy in-process
+  thread worker is retained only for compatibility/unit tests and is rejected
+  by configuration validation). Earlier committed fixes cap tokenizer rayon
+  threads (`TOKENIZERS_PARALLELISM=false`), pin/nice the spawned Ollama
   `llama-server` runner as well as `ollama`, pin the harness/CLI/evaluator
   client off the reserved safety CPU, and correct resource-sampler CPU
-  accounting (post-read `/proc` timestamps). These fixes do not remove the
-  host-memory or renderer-GIL causes by themselves. Retry live qualification
-  only on a host with adequate physical RAM/CPU headroom (free host RAM not
-  leaving tens of MB during stack/model load; loaded canary max <0.25 s over
-  10 s; no heavy paging; thermal conditions verified) and preferably with
-  process-isolated headless rendering. Never weaken safety thresholds, stale
+  accounting (post-read `/proc` timestamps). These fixes remove the renderer
+  GIL cause but do not remove external host memory/CPU saturation. Retry live
+  qualification only on a host with adequate physical RAM/CPU headroom (free
+  host RAM not leaving tens of MB during stack/model load; loaded canary max
+  <0.25 s over 10 s; no heavy paging; thermal conditions verified). A recent
+  host preflight observed Windows free physical RAM 1186.5–1309.8 MiB of
+  15676.8 MiB, physical load 91–92%, commit headroom 4273 MiB, and no WSL2
+  thermal telemetry, and correctly blocked a full-stack retry without launching
+  or consuming benchmark attempts. Never weaken safety thresholds, stale
   timers, canaries or validation to bypass these failures; preserve evidence
-  and report BLOCKED until the host and GIL conditions are resolved.
+  and report BLOCKED until host conditions are adequate.
 
-### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
+### 59. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
 
 - **Symptom:** launching `system.launch.py` with its default parameters (or
   passing an integer-like `planner_keep_alive:=0`) fails in
@@ -961,3 +973,34 @@ dependency validation** from **potential issues** for future work.
   reserved safety CPU on ≥8-CPU hosts (`auxiliary_cpus=auto`,
   `safety_core_placement=auto`); use explicit launch arguments only when you
   have verified CPU affinity and priority for your host.
+
+### 60. Renderer process did not start, crashed, or stops publishing camera frames
+
+- **Symptom:** `/diagnostics` rendering status shows `render_worker_ready=false`
+  or `render_worker_alive=false`, `render_startup_failed=true` with
+  `render_startup_error`, non-empty `render_last_error`, non-zero
+  `render_failures`, or `render_last_exit_code` after a crash; camera topics
+  stop updating while `/clock`, `/joint_states`, `/tf`, motion and safety
+  services continue.
+- **Expected behavior:** the default process-isolated renderer
+  (`simulation.rendering.backend: process`) runs in a spawned child with its own
+  MuJoCo model/EGL context and does not block simulator physics/state
+  publication or safety callbacks. Startup timeout (default `startup_timeout_s:
+  60.0`), malformed XML/model errors, renderer exceptions and unexpected child
+  exits are recorded in diagnostics; there is no automatic restart loop.
+- **Resolution:** inspect `render_startup_error`/`render_last_error`,
+  `render_last_exit_code`, `render_process_id` and `render_worker_affinity`.
+  Confirm `simulation.rendering.backend` is `process`, `latest_frame_only` is
+  `true`, both timeouts are positive, and the configured renderer CPUs are
+  allowed by the process affinity mask (on ≥8-CPU placement hosts the renderer
+  uses the CPUs excluding the reserved safety CPU). A failed renderer is
+  replaced by an explicit scenario reset (`/sim/reset_scenario`), which
+  spawns a fresh renderer PID; resetting does not auto-clear a latched e-stop.
+  Ensure headless EGL (`MUJOCO_GL=egl`) and sufficient host memory/CPU are
+  available; do not switch the validated configuration back to the legacy
+  in-process thread backend. Diagnostics expose `render_backend`,
+  `render_process_id`, `render_worker_ready`, `render_worker_alive`,
+  `render_startup_failed`, `render_startup_error`, `render_startup_s`,
+  `render_failures`, `render_last_error`, `render_last_exit_code`,
+  `render_reload_count`, `render_last_reload_s`, `render_worker_affinity`, and
+  `camera_frames_dropped_generation`/`camera_frames_dropped_scenario`.

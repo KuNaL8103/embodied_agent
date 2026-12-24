@@ -159,6 +159,20 @@ def validate_simulation_config(config: dict[str, Any]) -> None:
         raise ConfigError("perception_triggering.continuous_inference must be false (decision D3)")
     if not isinstance(trigger.get("triggers"), list) or not trigger["triggers"]:
         raise ConfigError("perception_triggering.triggers must be a non-empty list")
+    rendering = sim.get("rendering", {})
+    if not isinstance(rendering, dict):
+        raise ConfigError("simulation.rendering must be a mapping")
+    if str(rendering.get("backend", "process")).strip().lower() != "process":
+        raise ConfigError(
+            "simulation.rendering.backend must be 'process' for validated headless CPU rendering"
+        )
+    if rendering.get("latest_frame_only", True) is not True:
+        raise ConfigError("simulation.rendering.latest_frame_only must be true")
+    for key in ("startup_timeout_s", "shutdown_timeout_s"):
+        if key in rendering:
+            value = rendering[key]
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                raise ConfigError(f"simulation.rendering.{key} must be a positive number")
 
 
 def validate_perception_config(config: dict[str, Any]) -> None:

@@ -539,16 +539,24 @@ Notes and resource assumptions:
   startup, model warm-up or long inference. The committed diagnostics showed
   host free physical RAM above 0.8–1.2 GB at guest idle can fall to tens of
   MB while loading and starting the stack, with host CPU reaching 100% and
-  multi-second suspended pauses; headless MuJoCo/llvmpipe renderer construction
-  can additionally hold the Python GIL for ~0.5–1.3 s inside `sim_node`,
-  stalling state publication. Before live qualification, use a host with
-  sufficient physical RAM headroom (recommend ≥32 GB host or ≥6–8 GB physical
-  RAM free while the WSL2 VM, models and stack run), close memory-hungry host
-  applications/background scans, verify no heavy paging, and run the bounded
-  preflight (memory/swap/load/runqueue/pressure, stray processes, Ollama
-  placement/digest, thermal availability and per-CPU scheduler canary); it
-  stops without launching on clearly overloaded hosts. Process-isolated
-  headless rendering is recommended before full live qualification. On an
+  multi-second suspended pauses; the old in-process headless
+  MuJoCo/llvmpipe renderer construction could additionally hold the Python GIL
+  for ~0.5–1.3 s inside `sim_node`, stalling state publication. Headless
+  rendering is now process-isolated by default (spawned renderer child with its
+  own model/mirror/EGL context, immutable snapshots, renderer affinity off the
+  safety CPU and forced thread caps), and offline/ROS tests verified bit-exact
+  RGB-D output, zero parent heartbeat stall, bounded crash/cleanup handling and
+  safety responsiveness. External host memory/CPU/thermal pressure remains the
+  live blocker: a post-isolation preflight observed only 1186.5–1309.8 MiB free
+  Windows physical RAM (physical load 91–92%, commit headroom 4273 MiB, no WSL2
+  thermal telemetry) and correctly blocked launch. Before live qualification,
+  use a host with sufficient physical RAM headroom (recommend ≥32 GB host or
+  ≥6–8 GB physical RAM free while the WSL2 VM, models and stack run), close
+  memory-hungry host applications/background scans, verify no heavy paging, and
+  run the bounded preflight (memory/swap/load/runqueue/pressure, stray
+  processes, Ollama placement/digest, thermal availability and per-CPU
+  scheduler canary); it stops without launching on clearly overloaded hosts. On
+  an
   unavoidable host-pause latch, stop, verify the robot is stationary, and use
   the existing explicit `/safety/reset` workflow for a new run (never
   auto-clear); preserve failed attempts/evidence. The qualification wrapper
@@ -566,7 +574,7 @@ Notes and resource assumptions:
 | File | Purpose |
 | --- | --- |
 | `config/robot.yaml` | Verified Menagerie/ROS joint, body, actuator, frame mappings; physical Franka limits with source; TCP offset; gripper width/force limits/convention; simulation-specific controller settings |
-| `config/simulation.yaml` | Timestep/control period, topics, QoS, safety/reset/action/service names, rendering worker settings, default scenario/seed/rtf |
+| `config/simulation.yaml` | Timestep/control period, topics, QoS, safety/reset/action/service names, process-isolated rendering settings/timeouts, default scenario/seed/rtf |
 | `config/cameras.yaml` | Fixed external RGB-D camera pose/target, `fovy`, resolution, clipping/max range, rate, optional depth noise/dropout (disabled by default) |
 | `config/objects.yaml` | Procedural object categories, dimensions, colors/materials, density, friction/solver defaults |
 | `config/motion.yaml` | Supported pose frames, static table geometry matching simulation, collision clearances/resolution, IK/Mink parameters and frozen tolerances, Cartesian steps/limits, OMPL RRT-Connect/simplification parameters, TOPPRA configuration, trajectory/executor settings, ROS motion service names/concurrency |
@@ -616,11 +624,23 @@ GPU memory/thermal validation is completed.
   pixels (>5 m) are `0.0`. Calibration validation reports max noise-free
   back-projection error 1.504 mm and rendered depth error ≤0.0002 mm.
 - Measured latency on current host (8-frame warm average at 640×480): RGB
-  151.98 ms, depth 16.86 ms, combined 170.92 ms mean. A dedicated rendering
-  worker thread uses immutable snapshots, a mirror `MjData`, bounded
-  latest-frame-only scheduling, and reset-generation dropping. Default camera
-  rate 1 Hz; 2 Hz verified at 320×240. Peak `sim_node` RSS measured ~414 MiB
-  (camera off) to ~633 MiB (rendering); direct simulation peak ~324 MiB.
+  151.98 ms, depth 16.86 ms, combined 170.92 ms mean. Headless rendering runs
+  by default in a dedicated spawned renderer process
+  (`simulation.rendering.backend: process`, `latest_frame_only: true`,
+  `startup_timeout_s: 60.0`, `shutdown_timeout_s: 5.0`) that owns a private
+  MuJoCo model, mirror `MjData` and EGL context and receives immutable
+  value-copied snapshots; the parent drops stale reset-generation/scenario
+  frames, reloads the model in the same renderer process on scenario reset, and
+  bounds startup/shutdown/crash handling with diagnostics and no auto-restart
+  loop. On an 8-CPU placement host the child used six threads (including two
+  `llvmpipe` threads) all pinned to CPUs 1–7 with forced `LP_NUM_THREADS=2`
+  and single-thread math/vision caps. Isolated-process measurement at 320×240:
+  child startup 0.601 s / parent wait 1.132 s, frame 377.0 ms vs direct
+  378.1 ms, bit-exact RGB/depth and identical camera pose/calibration/
+  timestamps, parent heartbeat 0.0 s vs independent control 14.5 ms, child RSS
+  474.4 MiB (parent 403.2 MiB). Default camera rate 1 Hz; 2 Hz verified at
+  320×240. Older single-process `sim_node` RSS was measured ~414 MiB (camera
+  off) to ~633 MiB (rendering); direct simulation peak ~324 MiB.
 - Historical synthetic fixture (`scripts/smoke/scene_fixture.py`, used by smoke
   test 02 and foundation perception smoke) uses slightly different camera
   position `(1.15, -0.55, 0.85)`, target `(0.48, 0.0, 0.30)`, `cx=320`,

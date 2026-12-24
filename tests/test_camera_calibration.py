@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "egl")
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 
 from embodied_sim.camera import CameraCalibration, camera_pose_from_data
-from embodied_sim.rendering import CameraRenderer
+from embodied_sim.rendering import ProcessRenderingWorker
 from embodied_sim.sim_world import SimWorld
 from embodied_sim.transforms import (
     BODY_TO_OPTICAL_QUAT_XYZW,
@@ -65,11 +66,36 @@ def calibration_scene():
         preserve_clock=False,
     )
     world.run_control_ticks(5)
-    renderer = CameraRenderer(world.model, world.camera_cfg, world.calibration)
-    frame = renderer.render(world.create_render_snapshot())
+    frames = []
+    worker = ProcessRenderingWorker(
+        None,
+        world.camera_cfg,
+        world.calibration,
+        frames.append,
+        camera_id=world.robot_map.camera_id,
+        current_generation_getter=lambda: world.reset_generation,
+        xml_text=world.xml_text,
+        scenario_name=world.scenario_name,
+        scenario_hash=world.scenario_hash,
+        startup_timeout_s=30.0,
+    )
+    worker.start()
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        stats = worker.stats()
+        if stats.worker_ready or stats.startup_failed:
+            break
+        time.sleep(0.02)
+    assert worker.stats().worker_ready, worker.stats().startup_error
+    assert worker.submit(world.create_render_snapshot())
+    deadline = time.monotonic() + 20.0
+    while not frames and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert frames
+    frame = frames[0]
     tf_snapshot = world.tf_snapshot()
     yield world, frame, tf_snapshot
-    renderer.close()
+    worker.close()
 
 
 def test_camera_intrinsics_and_camera_info(calibration_scene):

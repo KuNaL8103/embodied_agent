@@ -182,6 +182,10 @@ def test_rgbd_camera_info_alignment_tf_and_observation_age(render_harness):
             break
     assert render_stats
     assert int(render_stats["camera_frames_published"]) >= 1
+    assert render_stats["render_backend"] == "process"
+    assert render_stats["render_process_id"] not in ("", "None")
+    assert int(render_stats["render_process_id"]) > 0
+    assert render_stats["render_worker_ready"] == "True"
     assert render_stats["render_worker_alive"] == "True"
     assert int(render_stats["render_queue_depth"]) <= 1
     assert int(render_stats["render_failures"]) == 0
@@ -271,4 +275,6 @@ def test_slow_rendering_does_not_block_cancellation_estop_or_reset(render_harnes
     }
     assert int(values["render_queue_depth"]) <= 1
     assert int(values["render_failures"]) == 0
+    assert values["render_backend"] == "process"
     assert values["render_worker_alive"] == "True"
+    assert int(values["render_reload_count"]) >= 1

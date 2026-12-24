@@ -198,3 +198,42 @@ def test_tf_snapshot_does_not_publish_object_frames():
     assert "scenario" not in self_attributes
     assert not any("object" in attr.lower() for attr in self_attributes)
     assert "ground_truth" not in self_attributes
+
+
+def test_process_isolated_renderer_boundary_and_default():
+    rendering_text = (SIM_PACKAGE / "rendering.py").read_text(encoding="utf-8")
+    sim_node_text = (SIM_PACKAGE / "sim_node.py").read_text(encoding="utf-8")
+    config_text = (ROOT / "config/simulation.yaml").read_text(encoding="utf-8")
+    assert "class ProcessRenderingWorker" in rendering_text
+    assert "multiprocessing.get_context(self._start_method)" in rendering_text
+    assert 'start_method: str = "spawn"' in rendering_text
+    assert "ProcessRenderingWorker(" in sim_node_text
+    assert "backend: process" in config_text
+    # The renderer process receives immutable snapshots and builds its own
+    # model from XML; it never imports ROS/evaluator/privileged interfaces or
+    # accesses a live SimWorld/data object.
+    tree = ast.parse(rendering_text)
+    imports: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.append(node.module)
+    assert not any(name == "rclpy" or name.startswith("rclpy.") for name in imports)
+    assert not any("privileged" in name for name in imports)
+    assert not any("embodied_eval" in name for name in imports)
+    assert "SimWorld" not in rendering_text
+    assert "data.ctrl" not in rendering_text
+
+
+def test_renderer_process_entrypoint_arguments_are_immutable_inputs():
+    rendering_text = (SIM_PACKAGE / "rendering.py").read_text(encoding="utf-8")
+    tree = ast.parse(rendering_text)
+    target = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_renderer_process_main"
+    )
+    names = [arg.arg for arg in target.args.args]
+    assert names[:3] == ["connection", "xml_text", "camera_cfg"]
+    assert "world" not in names and "model" not in names and "data" not in names

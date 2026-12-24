@@ -11,8 +11,12 @@ the implemented reactive behavior-tree executive and bounded recovery
 subsystem, and the implemented unified full-system bringup, instruction CLI,
 versioned benchmark manifests, resumable bounded benchmark runner and
 independent system-level evaluator (`embodied_eval.benchmark_manifest` and
-`embodied_eval.system_metrics`). Full-system Smoke 12 benchmark execution was attempted and aggregated (host-stall-dominated; see
-[BENCHMARKS.md](BENCHMARKS.md)); all larger benchmark suites and held-out evaluation remain **NOT RUN**.
+`embodied_eval.system_metrics`). Headless MuJoCo EGL rendering runs in a
+dedicated spawned renderer process isolated from `sim_node` physics/state
+publication and owns its own model mirror and EGL context. Full-system Smoke 12
+benchmark execution was attempted and aggregated (host-stall-dominated; see
+[BENCHMARKS.md](BENCHMARKS.md)); all larger benchmark suites and held-out
+evaluation remain **NOT RUN**.
 
 ## 1. System context
 
@@ -491,13 +495,13 @@ ordinary `NOMINAL` messages or older diagnostics.
 | `scenario_generator.py` | Deterministic NumPy PCG64 placement, workspace/reachability constraints, bounded rejection sampling, canonical scenario hashing |
 | `model_builder.py` | Composes scene XML including the unmodified pinned Menagerie Panda, table, objects, containers, trays, visual regions, lights, camera |
 | `camera.py` | Pinhole intrinsics (`fx=fy=0.5*H/tan(fovy/2)`, `cx=(W-1)/2`, `cy=(H-1)/2`), projection/back-projection, MuJoCo-to-optical transforms, depth cleanup/clipping/noise/dropout |
-| `rendering.py` | Synchronous `CameraRenderer` with mirror `MjData`; `RenderingWorker` dedicated thread with latest-frame-only bounded queue and generation dropping |
+| `rendering.py` | Synchronous `CameraRenderer` with mirror `MjData`; default `ProcessRenderingWorker` spawned-process boundary with its own model/mirror/EGL context, immutable value-copied snapshots, latest-frame-only bounded queue, generation/scenario-hash dropping, in-process model reload, bounded startup/shutdown/crash diagnostics and no automatic restart; legacy in-process `RenderingWorker` retained for compatibility/unit tests |
 | `trajectory_controller.py` | Joint-name mapping, trajectory validation/interpolation, feedback-based arm controller, tolerance/path/goal checks, outcomes |
 | `gripper_controller.py` | Jaw-width convention mapping, actuator command translation, force-limited command handling, reached/stall/timeout states |
 | `contact_monitor.py` | Contact pair classification into robot self/table/static/object, gripper-object, object-support, object-object; fault messages include offending body pair and normal force |
 | `safety.py` | Thread-safe safety state, latch, fault replacement, explicit reset requiring a safe condition |
 | `sim_world.py` | Owns live `MjModel`/`MjData`, scenario state/reset, controllers, single `_write_actuators` writer, TF snapshot, diagnostics, privileged snapshot API |
-| `sim_node.py` | ROS 2 wrapper: topics, TF broadcasters, buffered reliable QoS histories, diagnostics, action servers, services, eval-mode-gated ground-truth service, physics thread, dedicated queued dynamic-TF publisher thread, rendering worker lifecycle, clean shutdown |
+| `sim_node.py` | ROS 2 wrapper: topics, TF broadcasters, buffered reliable QoS histories, diagnostics, action servers, services, eval-mode-gated ground-truth service, physics thread, dedicated queued dynamic-TF publisher thread, isolated renderer process lifecycle/reset reload, clean shutdown |
 | `privileged/ground_truth.py` | Isolated evaluator ground-truth provider |
 | `state_snapshot.py` | Robot state snapshot dataclass and canonical physical-state hashing |
 
@@ -512,15 +516,28 @@ ordinary `NOMINAL` messages or older diagnostics.
   position servos. Wall-clock pacing supports configurable real-time factor
   (`rtf`); simulation-time and wall-clock rates are reported separately.
 - **Thread separation:** in `sim_node`, a dedicated physics/control thread steps
-  physics and publishes state; a separate rendering worker thread owns its own
-  MuJoCo mirror `MjData` and EGL/OpenGL renderer context. Action callbacks run
-  in a reentrant callback group under a multi-threaded executor; services and
-  callbacks never mutate live simulation state outside `SimWorld`'s lock.
-- **Rendering isolation:** rendering consumes immutable snapshots
-  (`qpos`, `qvel`, time, generation, sequence); the worker queue holds at most
-  one pending latest snapshot, increments dropped-superseded counters, and drops
-  results from stale reset generations. Physics, safety, cancellation, and
-  e-stop paths do not wait on rendering.
+  physics and publishes state; headless rendering runs by default in a separate
+  spawned process (`simulation.rendering.backend: process`) that owns its own
+  MuJoCo model, mirror `MjData`, and EGL/OpenGL renderer context. A lightweight
+  manager thread exchanges snapshots/frames with the child over a pipe. Action
+  callbacks run in a reentrant callback group under a multi-threaded executor;
+  services and callbacks never mutate live simulation state outside `SimWorld`'s
+  lock.
+- **Rendering isolation (D13):** the renderer receives only value-copied
+  immutable snapshots (`qpos`, `qvel`, simulation/stamp time, reset generation,
+  sequence, scenario name/hash, expected camera pose); it never receives the
+  live model/`MjData`, has no ROS/evaluator/privileged interfaces, and never
+  writes actuators. The parent queue holds at most one pending latest snapshot,
+  increments dropped-superseded counters, and drops frames whose reset
+  generation or scenario hash is stale even if they were already in flight.
+  Scenario reset sends an in-process model reload to the same renderer process;
+  startup failure, timeout, or runtime crash is recorded in diagnostics with
+  bounded cleanup and no automatic restart loop, and an explicit scenario reset
+  replaces a failed worker. Physics, safety, cancellation, and e-stop paths
+  never wait on rendering. The renderer process is pinned to auxiliary CPUs
+  (excluding any reserved safety CPU) with forced single-thread math/vision caps
+  and two llvmpipe threads; the parent temporarily pins its spawning thread only
+  while creating the child so the child inherits the render CPU mask.
 - **Reset:** scenario reset cancels active goals (recording reset cancellations),
   restores robot and object initial states, resets controller internal state and
   hold targets, clears stale contact faults while preserving any latched e-stop,
@@ -610,13 +627,16 @@ ordinary `NOMINAL` messages or older diagnostics.
 ### D1 — Single actuator owner
 
 - **Decision:** `sim_node` (and its `SimWorld` core) exclusively owns MuJoCo
-  physics, stepping, rendering, joint trajectory execution, gripper control, and
-  contact monitoring. Only its `_write_actuators` method writes live actuator
-  commands.
-- **Status:** Implemented; verified by static checks and runtime action tests.
-- **Limitation:** Static checks cover source-level ownership; runtime evidence
-  shows action-driven motion through one node, but does not constitute a
-  kernel-enforced sandbox.
+  physics, stepping, joint trajectory execution, gripper control, contact
+  monitoring, and live actuator writes; headless RGB-D rendering computation is
+  delegated by `sim_node` to an isolated spawned renderer process (D13) that
+  receives immutable snapshots and cannot access live simulation state. Only
+  `_write_actuators` writes live actuator commands.
+- **Status:** Implemented; verified by static checks, runtime action tests, and
+  renderer-process boundary/crash-isolation tests.
+- **Limitation:** Static checks cover source-level ownership; the renderer
+  process boundary uses value-only snapshots and no ROS/actuator interfaces but
+  is not a kernel-enforced or adversarial-security sandbox.
 
 ### D2 — Simulation time
 
@@ -789,23 +809,29 @@ ordinary `NOMINAL` messages or older diagnostics.
 
 ### D11 — Inference isolation
 
-- **Decision:** Foundation-model/LLM inference must not block physics, control,
-  safety monitoring, e-stop, or cancellation. Use isolated workers/callback
-  groups and resource profiles.
-- **Status:** `sim_node` isolates physics and rendering threads; action/service
-  callbacks are reentrant and bounded. Perception runs in a dedicated spawned
-  worker process with bounded single-request queueing, cancellation/timeout
-  termination, and worker restart; concurrent safety validation showed
-  responsive clock/joint callbacks and motion/cancel/e-stop during real CPU
-  inference. The local symbolic planner runs in its own `task_planner_node`
-  process, performs inference in a worker thread outside ROS action callbacks,
-  uses single-active-request scheduling (`BUSY`), and aborts the in-flight
-  local HTTP socket on cancellation/deadline while discarding late responses;
-  it has no motion/actuator/safety clients, so inference cannot block physics,
-  control, safety, or e-stop in other nodes. Software rendering in the
-  dedicated worker can increase CPU usage and occasional control jitter
-  (measured mean <0.5 ms, max <5 ms at 1–2 Hz), while safety response remained
-  ~13–20 ms in measured tests.
+- **Decision:** Foundation-model/LLM inference and headless rendering must not
+  block physics, control, safety monitoring, e-stop, or cancellation. Use
+  isolated workers/processes and callback groups plus bounded resource profiles.
+- **Status:** `sim_node` isolates physics/state publication from headless
+  rendering in a spawned renderer process (D13), with the in-process layout
+  isolated to physics/ROS callbacks; action/service callbacks are reentrant and
+  bounded. Offline process-rendering verification showed exact RGB/depth/pose/
+  calibration/timestamp equivalence to the synchronous renderer with a 0 ms
+  parent heartbeat gap during renderer startup/frame work (control process
+  14.5 ms), and a `sim_node`-only ROS continuity probe recorded `/clock`/
+  `/joint_states`/`/tf` maximum inter-arrival gaps of 32.1/32.0/32.4 ms with
+  zero render failures or slow-phase warnings. Perception runs in a dedicated
+  spawned worker process with bounded single-request queueing,
+  cancellation/timeout termination, and worker restart; concurrent safety
+  validation showed responsive clock/joint callbacks and motion/cancel/e-stop
+  during real CPU inference. The local symbolic planner runs in its own
+  `task_planner_node` process, performs inference in a worker thread outside
+  ROS action callbacks, uses single-active-request scheduling (`BUSY`), and
+  aborts the in-flight local HTTP socket on cancellation/deadline while
+  discarding late responses; it has no motion/actuator/safety clients, so
+  inference cannot block physics, control, safety, or e-stop in other nodes.
+  Software rendering still increases CPU usage and can add small control jitter
+  under load; safety response remained tens of milliseconds in measured tests.
 
 ### D12 — Minimal dependency architecture
 
@@ -819,6 +845,45 @@ ordinary `NOMINAL` messages or older diagnostics.
   OMPL 2.0.3 (`RRTConnect`), MuJoCo distance queries, and TOPPRA 0.6.11
   (`ParametrizeConstAccel`). `embodied_scene` uses direct NumPy geometry and
   Pydantic graph validation without adding new heavy robotics middleware.
+
+### D13 — Process-isolated headless rendering
+
+- **Decision:** In the validated CPU-only path, `sim_node` performs headless
+  MuJoCo EGL/llvmpipe RGB-D rendering in a dedicated spawned child process
+  (`multiprocessing` `spawn`, `simulation.rendering.backend: process`,
+  `latest_frame_only: true`, positive startup/shutdown timeouts). The child
+  reconstructs its own `MjModel` from the compiled scene XML and owns its own
+  mirror `MjData` and EGL/OpenGL context; the parent sends only value-copied
+  immutable snapshots over a pipe and receives frame bundles. The child has no
+  ROS, privileged, evaluator, or actuator interfaces. The parent holds at most
+  one latest pending snapshot and rejects frames with stale reset generation or
+  scenario hash. Scenario reset reloads the model/context in the same renderer
+  process when possible; startup errors/timeouts/crashes are bounded,
+  diagnosed, and never auto-restarted in a loop; explicit reset replaces a
+  failed worker. The renderer process is pinned away from the reserved safety
+  CPU on placement-enabled hosts, inherits forced single-thread math/vision
+  caps plus two llvmpipe threads, and ignores `SIGINT` with parent-death
+  termination and clean pipe/terminate/kill shutdown.
+- **Status:** Implemented and verified offline and in ROS render tests:
+  bit-exact RGB/depth and identical camera pose/calibration/timestamps/depth
+  statistics relative to the synchronous renderer, latest-only/generation/
+  scenario filtering and in-process reload reuse, bounded startup failure/
+  timeout/runtime-crash diagnostics with no orphaned process, renderer-crash
+  isolation where `sim_node` keeps publishing clock/joint state and responding
+  to safety services before explicit reset spawns a fresh renderer process, and
+  static boundary checks. On the 8-logical-CPU host, the child thread audit
+  showed six threads (including two `llvmpipe` workers) all pinned to CPUs
+  1–7 with `LP_NUM_THREADS=2` and single-thread math/vision caps; measured
+  startup was 0.60 s (parent wait 1.13 s), 320×240 frame latency 377.0 ms
+  versus 378.1 ms direct, child RSS 474.4 MiB, parent heartbeat 0 ms, and a
+  `sim_node`-only ROS probe recorded 14 frames at 2.07 Hz with zero failures.
+- **Limitation:** Renderer thread caps and CPU placement are bounded but
+  software CPU rendering still consumes substantial resources; the isolated
+  process adds roughly one renderer-process memory footprint (~474 MiB RSS at
+  320×240 in measurement) and ~0.6 s startup. The upstream external WSL2 host
+  memory/CPU conditions that prevented full-stack live qualification are not
+  changed by process isolation; live stabilization/benchmark execution remains
+  blocked until the host has sufficient physical memory/CPU/thermal headroom.
 
 ## 6. Verified compatibility findings and limitations
 
@@ -852,9 +917,14 @@ ordinary `NOMINAL` messages or older diagnostics.
 6. **Rendering backend:** `MUJOCO_GL=egl` works headlessly with Mesa `llvmpipe`
    software rasterization in WSL2; `libOSMesa` is absent. Measured 640×480 mean
    rendering latency is ~152 ms RGB + ~17 ms depth (~171 ms combined). The
-   dedicated worker holds its own mirror `MjData`, renderer context, and
-   latest-frame-only queue; default camera rate is 1 Hz, with 2 Hz verified at
-   320×240.
+   default renderer process (D13) holds its own model, mirror `MjData`, and
+   renderer context with a latest-frame-only queue; default camera rate is
+   1 Hz, with 2 Hz verified at 320×240. In the isolated process measurement,
+   child startup was 0.60 s (parent wait 1.13 s), a 320×240 RGB-D frame took
+   377.0 ms (RGB 332.0 ms + depth 43.7 ms) compared with 378.1 ms direct, RGB/
+   depth/pose/calibration/timestamps matched exactly, child RSS was 474.4 MiB
+   (parent 403.2 MiB), and the child ran six threads on CPUs 1–7 with two
+   `llvmpipe` threads and `LP_NUM_THREADS=2`.
 7. **Interactive viewer:** the WSLg GLFW viewer probe timed out historically;
    `sim.launch.py` accepts `viewer`/`headless` arguments and logs a warning
    while continuing headless. Headless RGB-D rendering and recording are
@@ -869,9 +939,11 @@ ordinary `NOMINAL` messages or older diagnostics.
 9. **ROS Python message detail:** `diagnostic_msgs/DiagnosticStatus.level` is an
    octet represented as a `bytes` object in Python; the node sets `bytes([level])`.
 10. **Shutdown behavior:** `sim_node` installs wall-clock SIGINT/SIGTERM handlers
-    after `rclpy.init`, cancels active goals, stops physics/rendering threads
-    while the ROS context is valid, and then destroys the node/context so clean
-    shutdown exits with code 0 and no invalid-context publish errors.
+    after `rclpy.init`, cancels active goals, stops physics threads and the
+    isolated renderer process (pipe stop request, bounded join, then
+    terminate/kill escalation if needed) while the ROS context is valid, and
+    then destroys the node/context so clean shutdown exits with code 0, leaves
+    no renderer child, and produces no invalid-context publish errors.
 11. **Local LLM / perception foundation:** Ollama 0.40.22 + compact Qwen
     models and pinned Grounding DINO Tiny / SAM 2.1 Hiera Tiny CPU inference
     were validated in the foundation. Perception runtime integration uses the
@@ -1097,8 +1169,9 @@ layer over the existing subsystems:
   was executed and aggregated in bounded batches (12/12 scheduled terminal, 18
   attempts, host-stall-dominated; per-episode/aggregate results in
   BENCHMARKS.md). Corrected Smoke v2 is protocol-validated; its preserved
-  executed hash is `0929837f…` and current refrozen binding (after runtime
-  diagnostic fixes) is `39998020…`. Final-manifest bounded live execution attempted seeds
+  executed hash is `0929837f…`; the refrozen binding after runtime diagnostic
+  fixes was `39998020…` (archived), and the final refrozen binding after
+  process-isolated rendering changes is `e4c7ebd6…`. Final-manifest bounded live execution attempted seeds
   1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
   rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause monitor
   latches (1001/1002 readiness `joint_state_stale`; 1003 initial-observation
@@ -1132,19 +1205,56 @@ layer over the existing subsystems:
   physics/state publication. The bounded gate failed (startup stream gaps
   3.05–3.16 s, `joint_state_stale` 1.170 s monitor FAULT/ESTOP, CLI exit 5
   before instruction submission, no perception started; shutdown rc 0, no
-  leftover processes). Process-isolated rendering is a recommended
-  architectural remediation; no further live attempts were made after gate
-  failure. The manifest set was refrozen once to bind the runtime fixes with
-  zero semantic field changes; executed hash `0929837f…` and all run evidence
-  remain archived/untouched, with refrozen hashes in BENCHMARKS.md Sections
-  13/19. Larger suites/held-out remain **NOT RUN**.
+  leftover processes). That gate identified renderer GIL isolation as the
+  in-guest follow-up; no further live attempts were made after gate failure.
+  The manifest set was refrozen to bind the diagnostic runtime fixes with zero
+  semantic field changes; executed hash `0929837f…` and all run evidence remain
+  archived/untouched.
+- **Process-isolated rendering implemented and verified (offline/ROS); live
+  host-gated stabilization remains BLOCKED:** D13 process-isolated rendering is
+  now the validated `sim_node` default (`simulation.rendering.backend:
+  process`, bounded startup/shutdown timeouts, latest-frame-only queue). The
+  child owns its MuJoCo model/mirror data and EGL context; parents exchange
+  immutable value-copied snapshots (including camera pose) and frame bundles,
+  filter stale generation/scenario frames, reload the model in the same process
+  on reset, expose process/startup/affinity/reload/exit diagnostics, and bound
+  crash/shutdown without automatic restart loops. Offline tests verified
+  bit-exact RGB/depth and camera pose/calibration/timestamp equivalence,
+  0 ms parent heartbeat gap versus 14.5 ms control during startup/frame work,
+  0.60 s child startup / 1.13 s parent wait, 377.0 ms frame latency versus
+  378.1 ms direct, six child threads on CPUs 1–7, forced `LP_NUM_THREADS=2`
+  and single-thread math/vision caps, latest-only/generation/scenario drops,
+  reload reuse, startup failure/timeout, SIGKILL-style runtime crash handling,
+  and no orphaned child. A `sim_node`-only ROS continuity probe logged 809
+  `/clock`, 808 `/joint_states`, and 808 `/tf` messages with maximum gaps
+  32.1/32.0/32.4 ms, 14 published frames at 2.068 Hz, zero failures, and no
+  slow-phase/traceback events; the ROS crash-isolation test confirmed the
+  simulator keeps advancing and safety services respond under 0.5 s after
+  renderer `SIGKILL`, with no auto-restart and fresh frames after explicit
+  scenario reset. A host-resource preflight using Windows host telemetry, guest
+  resources, and the runner scheduler canary was BLOCKED (host free physical
+  RAM 1186.5–1309.8 MiB of 15676.8 MiB, physical load 91–92%, commit headroom
+  4273.4 MiB of 52488.8 MiB, CPU mean 34.2%/max 49.3%, thermal telemetry
+  unavailable; guest MemAvailable 7644.5 MiB, preflight canary 43.7 ms), so no
+  full-stack stabilization launch or benchmark episode was attempted. All
+  manifests were explicitly refrozen once after final rendering changes with
+  zero semantic field differences to bind software hash
+  `8f3a304201b00ad3f135aef57a77d56e0e8c539f10eeb7245e918ca26aa7c640`,
+  config hash
+  `5c0ea901fd800723deef0e08969a5fd5c89f88228f52876d2be0a160cf5b78ab`, and
+  Smoke v2 hash
+  `e4c7ebd68f18c0532a4c64d896c2297fed604b62e796025f030a3b4dc507e4c8`;
+  prior manifest `39998020…`, executed `0929837f…`, pre-final `5cd763e5…`,
+  and all run evidence remain archived/untouched. No episodes were executed
+  under the final refrozen manifest; larger suites and held-out seeds
+  9001–9100 remain **NOT RUN**.
 
 ## 9. Verified vs planned summary
 
 | Area | Proposed | Implemented & verified |
 | --- | --- | --- |
 | ROS packages | 10 packages | 10 buildable packages; `embodied_sim` / `embodied_perception` / `embodied_scene` / `embodied_motion` / `embodied_skills` / `embodied_task_planning` / `embodied_executive` / `embodied_bringup` / `embodied_eval` functional |
-| Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, RGB-D, actions/services |
+| Simulation | MuJoCo Franka Panda tabletop | `sim_node` live physics, scenarios, objects, reset epochs, deterministic hashes, TF, process-isolated RGB-D, actions/services |
 | Cameras | Calibrated RGB-D | 640×480 calibrated EGL rendering, `rgb8`/`32FC1` ROS topics, ≤1.504 mm back-projection error |
 | Control | Joint trajectory + gripper actions | Feedback Hermite/smoothstep arm controller, gripper width/stall/effort controller, safety hold/cancel/e-stop, validation/execution client |
 | Motion planning | FK/IK, isolated scene, OMPL, TOPPRA, Cartesian paths | Implemented and validated on 50+50 frozen cases, carried-object fixture, 40 IK requests, ROS execution 50/50 + 50/50 with zero unintended contacts |

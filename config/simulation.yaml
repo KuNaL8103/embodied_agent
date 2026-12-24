@@ -58,8 +58,11 @@ simulation:
     increment_generation: true
   rendering:
     dedicated_worker: true
+    backend: process
     backend_env: egl
     latest_frame_only: true
+    startup_timeout_s: 60.0
+    shutdown_timeout_s: 5.0
   debug_image_topic: /perception/debug_image
 
 perception_triggering:

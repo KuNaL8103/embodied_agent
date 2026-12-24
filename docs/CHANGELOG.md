@@ -2,6 +2,98 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Process-isolated headless rendering
+
+### Added / changed
+
+- **Process-isolated renderer boundary:** the validated `sim_node` headless CPU
+  rendering path now uses a spawned renderer process
+  (`simulation.rendering.backend: process`) instead of an in-process thread.
+  The child rebuilds its own MuJoCo model from compiled scene XML and owns a
+  private mirror `MjData` and EGL/llvmpipe context; the parent sends only
+  value-copied immutable snapshots (`qpos`, `qvel`, simulation/stamp time,
+  reset generation, sequence, scenario name/hash, expected camera pose) over a
+  pipe and receives frame bundles. The legacy in-process `RenderingWorker`
+  thread is retained for compatibility/unit tests; configuration
+  load/validation rejects the thread backend and requires `latest_frame_only:
+  true` plus positive startup/shutdown timeouts (defaults 60 s / 5 s).
+- **Bounded queue, reset reload and failure handling:** the parent holds at most
+  one latest pending snapshot, drops superseded frames and stale reset-
+  generation/scenario results, sends in-process model/context reloads to the
+  same renderer process on scenario reset, and records process/startup/
+  reload/affinity/exit diagnostics. Renderer startup failure, timeout,
+  reload failure and runtime exit are bounded with no automatic restart loop;
+  explicit scenario reset replaces a failed renderer. Shutdown sends a pipe
+  stop request, joins the manager with a bound, escalates terminate→kill only
+  if needed, and records child exit without orphan processes; the child ignores
+  `SIGINT` and arms parent-death termination.
+- **Resource budget:** the renderer child is pinned away from the reserved
+  safety CPU (CPUs 1–7 on an 8-logical-CPU placement host) with forced
+  `LP_NUM_THREADS=2`, `MUJOCO_GL=egl`, and single-thread OpenMP/BLAS/MKL/
+  NumExpr/vecLib/OpenCV caps applied before child interpreter imports; parent
+  spawn temporarily applies the render CPU mask and environment then restores
+  the simulator process state. The renderer manager thread uses render CPUs.
+- **Diagnostics and interfaces:** `/diagnostics` `rendering` adds/reports
+  `render_backend`, `render_process_id`, `render_worker_ready`,
+  `render_startup_failed`, `render_startup_error`, `render_startup_s`,
+  `render_reload_count`, `render_last_reload_s`, `render_worker_affinity`,
+  `render_last_exit_code`, and `camera_frames_dropped_scenario` alongside
+  existing queue/latency/publication fields. Topics, `rgb8`/`32FC1` encoding,
+  intrinsics/TF, timestamp/observation semantics and calibration remain
+  unchanged.
+
+### Verified behavior
+
+- **Equivalence and GIL isolation:** offline tests measured child startup
+  0.601 s (parent wait 1.132 s), 320×240 RGB-D frame 377.0 ms (RGB 332.0 ms +
+  depth 43.7 ms) versus 378.1 ms direct, bit-exact RGB/depth arrays and
+  identical camera pose/calibration/scenario/timestamps/sequence/depth
+  statistics, child RSS 474.4 MiB (parent 403.2 MiB), and parent heartbeat
+  maximum gap 0.0 s versus 14.5 ms for an independent control process pinned to
+  the same CPU (previous in-thread construction stalls were 0.558–1.256 s). The
+  child thread audit showed 6 threads (two `llvmpipe`) on CPUs 1–7 with the
+  forced caps. A `sim_node`-only ROS probe recorded maximum `/clock`/
+  `/joint_states`/`/tf` gaps of 32.1/32.0/32.4 ms, 14 frames at 2.068 Hz, zero
+  failures, no slow phases and no traceback. ROS crash isolation verified
+  clock/joint state and safety services (<0.5 s) continue after renderer
+  `SIGKILL`, with no auto-restart and fresh renderer PID/frames after explicit
+  scenario reset.
+- **Tests:** Ruff check/format clean (295 files); **518 unit passed** (75
+  deselected, 11 warnings, 52.37 s); **50 architecture passed** (12.76 s);
+  **16 sim non-render passed** (55.65 s); **12 render passed** (49.27 s;
+  includes 3 process-isolation tests and the ROS crash-isolation test);
+  **45 integration non-render non-model passed** (220.60 s); `colcon build
+  --symlink-install` 10 packages (63 s); `colcon test` 22 tests 0 errors/
+  failures/skipped (38.1 s); manifest `verify` PASS; `git diff --check` clean.
+
+### Live gate result and manifest refreeze
+
+- **Live host-gated stabilization remains BLOCKED:** a bounded preflight at
+  2026-12-24T12:54:50Z found Windows host free physical RAM 1186.5–1309.8 MiB
+  of 15676.8 MiB, host physical memory load 91–92%, available commit memory
+  4273.4 MiB of 52488.8 MiB, host CPU busy mean 34.23%/max 49.3%, and no WSL2
+  thermal telemetry; guest MemAvailable was 7644.52 MiB and the runner
+  scheduler canary 43.7 ms passed, but host memory/load/thermal conditions
+  required by the documented gate were not met. No full-stack stabilization
+  launch or benchmark episode was attempted; Smoke attempts under the final
+  manifest remain 0 consumed. Evidence is preserved under gitignored
+  `artifacts/benchmarks/diagnostics/task9ciso/` and
+  `artifacts/simulation/rendering_process/`.
+- **Manifest refreeze:** all frozen manifests were explicitly refrozen once
+  via the official tool after final rendering changes with **zero semantic
+  field differences** (exact diff artifact
+  `benchmarks/manifests/archive/smoke_v2_iso_refreeze_field_diff.json`), binding
+  software hash
+  `8f3a304201b00ad3f135aef57a77d56e0e8c539f10eeb7245e918ca26aa7c640`, config
+  hash
+  `5c0ea901fd800723deef0e08969a5fd5c89f88228f52876d2be0a160cf5b78ab`, and
+  Smoke v2 hash
+  `e4c7ebd68f18c0532a4c64d896c2297fed604b62e796025f030a3b4dc507e4c8`.
+  Previous manifest `39998020…`, archived executed `0929837f…`, pre-final
+  `5cd763e5…`, v1 `b4395f69…`, manifest history and all prior run evidence
+  remain preserved. No episodes were executed under the final manifest; all
+  larger suites and held-out seeds 9001–9100 remain **NOT RUN**.
+
 ## [Unreleased] — Runtime diagnostics, thread/affinity/accounting fixes and host-conditioned gate
 
 ### Fixed

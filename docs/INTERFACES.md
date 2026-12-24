@@ -68,10 +68,10 @@ build` and `colcon test`.
 | `/joint_states` | `sensor_msgs/msg/JointState` | `sim_node` | every control tick | Best-effort, volatile, depth 10 | Names: `panda_joint1..7`, `panda_finger_joint1..2`; positions/velocities; effort empty |
 | `/tf` | `tf2_msgs/msg/TFMessage` | `sim_node` | every control tick | TF2 `TransformBroadcaster` default (reliable volatile depth 100) | Robot link chain, fingers, `world`→`camera_link` |
 | `/tf_static` | `tf2_msgs/msg/TFMessage` | `sim_node` | once at startup | Reliable, transient-local, depth 100 | `world`→`panda_link0`, `world`→`table`, `panda_hand`→`panda_hand_tcp`, `camera_link`→`camera_color_optical_frame` |
-| `/camera/color/image_raw` | `sensor_msgs/msg/Image` | `sim_node` rendering worker | configurable; default 1 Hz | Best-effort, volatile, depth 1–2 | Encoding `rgb8`; frame `camera_color_optical_frame` |
-| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` | `sim_node` rendering worker | same timestamp as RGB | Best-effort, volatile, depth 1–2 | Encoding `32FC1`, little-endian, meters z-depth along camera axis, aligned with RGB, frame `camera_color_optical_frame` |
-| `/camera/color/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` rendering worker | same observation | same as RGB | Pinhole `K`/`P`, `D` zeros, `plumb_bob`, same stamp/frame as image |
-| `/camera/depth/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` rendering worker | same observation | same as depth | Same calibration as color because depth is aligned |
+| `/camera/color/image_raw` | `sensor_msgs/msg/Image` | `sim_node` (isolated renderer process) | configurable; default 1 Hz | Best-effort, volatile, depth 1–2 | Encoding `rgb8`; frame `camera_color_optical_frame` |
+| `/camera/depth/image_raw` | `sensor_msgs/msg/Image` | `sim_node` (isolated renderer process) | same timestamp as RGB | Best-effort, volatile, depth 1–2 | Encoding `32FC1`, little-endian, meters z-depth along camera axis, aligned with RGB, frame `camera_color_optical_frame` |
+| `/camera/color/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` (isolated renderer process) | same observation | same as RGB | Pinhole `K`/`P`, `D` zeros, `plumb_bob`, same stamp/frame as image |
+| `/camera/depth/camera_info` | `sensor_msgs/msg/CameraInfo` | `sim_node` (isolated renderer process) | same observation | same as depth | Same calibration as color because depth is aligned |
 | `/diagnostics` | `diagnostic_msgs/msg/DiagnosticArray` | `sim_node` | 1 Hz wall | Reliable, volatile, depth 10 | `simulation`, `simulation_timing`, `controllers`, `safety`, `rendering` statuses; no object poses/identities |
 | `/safety/status` | `embodied_interfaces/msg/SafetyStatus` | `sim_node` | on change + 20 Hz sim heartbeat | Reliable, transient-local, depth 1 | Late subscribers receive latest latched state |
 
@@ -79,9 +79,22 @@ build` and `colcon test`.
 robot state/TF share the same simulation timestamp for each observation (TF and
 `/joint_states` are published each control tick, so the transform for the image
 timestamp is available). Observation age and freshness are reported in
-diagnostics. Frames from earlier reset generations are dropped; reset clears
-pending render requests and recreates the rendering worker. Scenario reset
-preserves the simulation clock monotonically and increments `reset_generation`.
+diagnostics. Frames from earlier reset generations or scenario hashes are
+dropped. Scenario reset clears pending render requests and sends a model/context
+reload to the same isolated renderer process when possible; if the renderer is
+failed, explicit reset replaces it with a fresh process. Scenario reset preserves
+the simulation clock monotonically and increments `reset_generation`.
+
+**Isolated renderer boundary:** the validated configuration uses
+`simulation.rendering.backend: process` with `latest_frame_only: true` and
+positive `startup_timeout_s`/`shutdown_timeout_s`. The spawned renderer owns its
+own `MjModel`/mirror `MjData` and EGL context, receives value-copied immutable
+snapshots (`qpos`, `qvel`, simulation/stamp time, reset generation, sequence,
+scenario name/hash, expected camera pose), and has no ROS, actuator, privileged,
+or evaluator interfaces. It returns `FrameBundle` RGB-D data and identities
+through a bounded single-pending-snapshot queue; renderer startup failure,
+timeout, reload failure, or runtime exit is surfaced as diagnostics rather than
+stalling `sim_node`, with bounded shutdown and no automatic restart loop.
 
 **Camera intrinsics:** configured resolution 640×480, vertical `fovy=45°`:
 `fx = fy = 0.5 * H / tan(fovy/2) = 579.4113`, `cx = (W-1)/2 = 319.5`,
@@ -222,9 +235,17 @@ scenario resets may randomize camera position/target.
 - `safety`: safety state, e-stop engagement, active fault categories, e-stop /
   cancel latencies, anonymized contact counts and gripper-object contact force
   aggregates.
-- `rendering`: camera target rate/resolution, frames published/dropped/failures,
-  render queue depth/busy/pending, worker alive, RGB/depth/total latencies,
-  observation age (sim/wall), achieved publish rate.
+- `rendering`: camera target rate/resolution, frames published/dropped/failures
+  (`camera_frames_dropped_generation`, `camera_frames_dropped_scenario`,
+  `render_frames_dropped_superseded`, `render_frames_dropped_stale_generation`),
+  render queue depth/busy/pending, `render_backend`, `render_process_id`,
+  `render_worker_ready`, `render_worker_alive`, `render_startup_failed`,
+  `render_startup_error`, `render_startup_s`, `render_failures`,
+  `render_last_error`, `render_last_exit_code`, `render_reload_count`,
+  `render_last_reload_s`, `render_worker_affinity`,
+  `render_frames_rendered`, `render_frames_published`,
+  `render_requests_received`, RGB/depth/total latencies, observation age
+  (sim/wall), achieved publish rate.
 
 ## 3. Implemented perception, scene, and motion interfaces
 

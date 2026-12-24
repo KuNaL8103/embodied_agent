@@ -96,6 +96,9 @@ class SimulationConfig:
     inject_fault_service: str
     preserve_monotonic_clock: bool
     rendering_worker: bool
+    renderer_backend: str
+    renderer_startup_timeout_s: float
+    renderer_shutdown_timeout_s: float
     world_frame: str
     table_frame: str
     camera_frame: str
@@ -490,6 +493,26 @@ def load_simulation_config(config_dir: Path | str | None = None) -> SimulationCo
         raise ConfigError("perception_triggering.continuous_inference must be false (decision D3)")
     if not isinstance(trigger.get("triggers"), list) or not trigger["triggers"]:
         raise ConfigError("perception_triggering.triggers must be a non-empty list")
+    rendering = sim.get("rendering", {})
+    if not isinstance(rendering, dict):
+        raise ConfigError("simulation.rendering must be a mapping")
+    renderer_backend = str(rendering.get("backend", "process")).strip().lower()
+    if renderer_backend != "process":
+        raise ConfigError(
+            "simulation.rendering.backend must be 'process' for validated headless CPU rendering (D11)"
+        )
+    if rendering.get("latest_frame_only", True) is not True:
+        raise ConfigError("simulation.rendering.latest_frame_only must be true")
+    startup_timeout_s = _finite_number(
+        rendering.get("startup_timeout_s", 60.0),
+        "simulation.rendering.startup_timeout_s",
+        positive=True,
+    )
+    shutdown_timeout_s = _finite_number(
+        rendering.get("shutdown_timeout_s", 5.0),
+        "simulation.rendering.shutdown_timeout_s",
+        positive=True,
+    )
     tf_cfg = sim.get("tf", {})
     debug_topic = sim.get("debug_image_topic", "/perception/debug_image")
     return SimulationConfig(
@@ -530,7 +553,10 @@ def load_simulation_config(config_dir: Path | str | None = None) -> SimulationCo
         ),
         inject_fault_service=str(sim["services"].get("inject_fault", "/sim_eval/inject_fault")),
         preserve_monotonic_clock=bool(sim.get("reset", {}).get("preserve_monotonic_clock", True)),
-        rendering_worker=bool(sim.get("rendering", {}).get("dedicated_worker", True)),
+        rendering_worker=bool(rendering.get("dedicated_worker", True)),
+        renderer_backend=renderer_backend,
+        renderer_startup_timeout_s=startup_timeout_s,
+        renderer_shutdown_timeout_s=shutdown_timeout_s,
         world_frame=str(tf_cfg.get("world_frame", "world")),
         table_frame=str(tf_cfg.get("table_frame", "table")),
         camera_frame=str(tf_cfg.get("camera_frame", "camera_link")),

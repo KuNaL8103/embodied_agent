@@ -96,3 +96,19 @@ def configure_render_thread_affinity() -> dict[str, Any]:
 
 def configured_safety_cpu() -> int | None:
     return _dedicated_safety_cpu
+
+
+def render_process_cpus() -> list[int]:
+    """Return CPU list for the isolated renderer process.
+
+    When dedicated safety-core placement is active this explicitly excludes
+    the reserved safety CPU.  On smaller hosts (placement disabled) or in
+    standalone tests, fall back to the allowed process affinity.
+    """
+
+    if _render_cpus:
+        return list(_render_cpus)
+    try:
+        return sorted(int(cpu) for cpu in os.sched_getaffinity(0))
+    except Exception:  # noqa: BLE001
+        return []

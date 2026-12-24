@@ -24,3 +24,4 @@ benchmark_runtime:
     VECLIB_MAXIMUM_THREADS: "1"
     LP_NUM_THREADS: "2"
     OPENCV_FOR_THREADS_NUM: "1"
+    TOKENIZERS_PARALLELISM: "false"

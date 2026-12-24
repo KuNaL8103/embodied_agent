@@ -443,11 +443,14 @@ full-system benchmark suites remain **NOT RUN**.
 - **Runtime reliability and protocol validation:** committed
   `config/benchmark_runtime.yaml` profile consumed explicitly by the runner and
   unified launch (camera/timeouts/keep-alive/executive tick/auxiliary nice and
-  single-thread BLAS/OpenMP/OpenCV caps), explicit thread-environment
-  propagation to launch/fault proxies/CLI, planner thread count from
-  `config/planning.yaml`, CPU-only Ollama warmup with post-load affinity/nice
-  re-application, actual process-tree affinity/nice/thread audit, per-CPU
-  utilization and `/clock`/`/joint_states`/`/tf` arrival-gap evidence.
+  single-thread BLAS/OpenMP/OpenCV caps plus `LP_NUM_THREADS=2` and
+  `TOKENIZERS_PARALLELISM=false`), explicit thread-environment propagation to
+  launch/fault proxies/CLI, planner thread count from `config/planning.yaml`,
+  CPU-only Ollama warmup with post-load affinity/nice re-application to both
+  the server and spawned `llama-server` runner, harness/CLI/evaluator affinity
+  off the reserved safety CPU, actual process-tree affinity/nice/thread audit,
+  per-CPU utilization and `/clock`/`/joint_states`/`/tf` arrival-gap evidence,
+  and post-read `/proc` CPU sampler timing.
   `scripts/validation/benchmark_protocol_validation.py` statically validates
   scenario/selector/protected-object/instruction/criteria consistency,
   pre-satisfied goals, expected-outcome/fault-probe rules, evaluation-mode
@@ -533,6 +536,36 @@ full-system benchmark suites remain **NOT RUN**.
   preserved. Consolidated 80-episode cohort, deferred nominal/fault
   populations, Standard/Extended profiles, ablations and held-out evaluation
   remain **NOT RUN**; held-out seeds 9001–9100 untouched.
+- **Host-conditioned runtime diagnostics and stabilization gate (failed /
+  BLOCKED):** committed fixes with regression tests: post-read `/proc`
+  timestamp sampler accounting (the preserved `peak_tree_cpu_cores=11.546` on
+  8 CPUs was a sampling artifact under host stall), Ollama placement matching
+  the spawned `llama-server` runner as well as `ollama serve`,
+  `TOKENIZERS_PARALLELISM=false` (eliminating an 8-thread tokenizer rayon
+  pool), and harness/CLI/evaluator affinity off the reserved safety CPU while
+  keeping the launch parent on the full mask. Bounded diagnostics using
+  development scenes only measured independent native per-CPU canaries, host
+  Windows memory/CPU, process/thread affinity/CPU, real `/clock`,
+  `/joint_states`, `/tf` stream gaps and safety-monitor events. Findings:
+  host free physical RAM (~0.8–1.2 GB at guest idle) fell to 18 MB during
+  startup (host physical load 99%, CPU 100%); controlled load produced
+  non-monotonic episodic multi-second all-CPU pauses; real local model warm-up
+  produced 1.6–2.96 s all-CPU canary stalls; MuJoCo EGL/llvmpipe
+  `CameraRenderer` construction in `sim_node`'s render-worker thread can hold
+  the Python GIL 0.56–1.26 s (offline probe), blocking same-process physics/
+  state publication. The bounded gate failed: readiness 23.45 s, startup
+  stream gaps `/clock` 3.0531 s, `/joint_states` 3.1151 s, `/tf` 3.1637 s,
+  `sim_node` 2.911 s control-step slow phase, monitor `joint_state_stale`
+  1.170 s FAULT then `ESTOP`, CLI exit 5 before instruction submission; no
+  perception started, no skills, clean shutdown rc 0 and no leftovers. No
+  further live attempts were launched. The manifest set was explicitly
+  refrozen to bind the runtime fixes (software `f91742d5…`, config
+  `148b8e4b…`, current Smoke v2 hash `39998020…`; preserved executed hash
+  `0929837f…` archived with untouched runs, zero semantic field diff); no
+  episodes were executed under the refrozen manifest. Host remediation
+  (adequate physical RAM/CPU/thermal headroom, no heavy paging) and
+  process-isolated rendering remain prerequisites; all benchmark suites and
+  held-out evaluation remain **NOT RUN**.
 
 ## Planned capabilities
 

@@ -909,7 +909,42 @@ dependency validation** from **potential issues** for future work.
   hitting the runner's rclpy signal handlers and invalidating the evaluator
   context; inspect `supervisor_events.jsonl` and per-attempt
   `supervisor_interruption.json` for escalation actions and preserved partial
-  metadata.
+  metadata; interruption metadata also records the wrapper's own script path
+  and SHA-256 (the wrapper is outside the manifest software-hash map).
+
+### 58. Live startup stalls/latches persist even though idle preflight passes
+
+- **Symptom:** idle canary/preflight passes (<0.05 s), but during model
+  warm-up or unified startup the independent safety monitor latches
+  `joint_state_stale`/`clock_stall`, `/clock`/`/joint_states`/`/tf` inter-arrival
+  gaps exceed several seconds, or `sim_node` logs multi-second slow phases.
+- **Root causes observed with committed diagnostics:**
+  1. External WSL2 host memory/CPU contention. On a 16 GB host with a 10 GB
+     WSL2 memory limit and host applications/browser/antivirus active, free
+     Windows physical RAM can be <1 GB at guest idle and fall to tens of MB
+     during model loading/startup; host CPU can reach 100% and the host can
+     suspend guest execution for multi-second intervals. Controlled native
+     per-CPU canaries showed idle gaps ~0.02 s, but episodic 0.4–2.5 s
+     all-CPU pauses under host saturation; results vary by host activity and
+     are not monotonic in guest CPU count.
+  2. In-process renderer Python GIL contention. `CameraRenderer` construction
+     in `sim_node`'s rendering worker thread (headless EGL/llvmpipe) can hold
+     the GIL ~0.56–1.26 s, blocking the same-process physics/state-publishing
+     threads; under host pressure this extended to a 2.9 s control step with
+     3.05–3.16 s ROS stream gaps and a `joint_state_stale` latch while
+     independent per-CPU canaries were mostly responsive.
+- **Resolution/mitigation:** committed fixes cap tokenizer rayon threads
+  (`TOKENIZERS_PARALLELISM=false`), pin/nice the spawned Ollama
+  `llama-server` runner as well as `ollama`, pin the harness/CLI/evaluator
+  client off the reserved safety CPU, and correct resource-sampler CPU
+  accounting (post-read `/proc` timestamps). These fixes do not remove the
+  host-memory or renderer-GIL causes by themselves. Retry live qualification
+  only on a host with adequate physical RAM/CPU headroom (free host RAM not
+  leaving tens of MB during stack/model load; loaded canary max <0.25 s over
+  10 s; no heavy paging; thermal conditions verified) and preferably with
+  process-isolated headless rendering. Never weaken safety thresholds, stale
+  timers, canaries or validation to bypass these failures; preserve evidence
+  and report BLOCKED until the host and GIL conditions are resolved.
 
 ### 58. `task_planner_node` crashes with `InvalidParameterTypeException` for `keep_alive`
 

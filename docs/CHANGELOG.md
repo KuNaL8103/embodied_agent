@@ -2,6 +2,79 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
+## [Unreleased] — Runtime diagnostics, thread/affinity/accounting fixes and host-conditioned gate
+
+### Fixed
+
+- **CPU resource sampler accounting:** `scripts/validation/system_benchmark_runner.py`
+  now records a monotonic timestamp immediately after reading each
+  `/proc/<pid>/stat` and computes per-process CPU cores from those post-read
+  timestamps; robust parsing handles spaces/parentheses in `comm`. This fixes
+  the impossible `peak_tree_cpu_cores=11.546` (>8 logical CPUs) artifact
+  observed under host stalls on the preserved seed-1003 attempt. New unit
+  tests cover `/proc` parsing, post-read sampler timing bound and the
+  Ollama process matcher.
+- **Ollama runner placement:** placement matching now includes the spawned
+  `llama-server` runner process in addition to the `ollama serve` supervisor,
+  applying configured CPU affinity and nice to all server and runner threads.
+- **Tokenizer rayon thread cap:** `TOKENIZERS_PARALLELISM=false` added to
+  `config/benchmark_runtime.yaml`, `scripts/env.sh` and the perception worker's
+  pre-import environment setup. Offline batch tokenization created 8 worker
+  threads without the cap (1→9 process threads) and none with it (1→1).
+- **Harness/CLI affinity isolation:** the benchmark runner main thread,
+  instruction CLI, evaluator ROS client and sampler are pinned to auxiliary
+  CPUs off the reserved safety CPU after the launch parent has been started
+  with the full mask (so `sim_node`/`safety_monitor_node` still select CPU0).
+  Affinity is restored after each episode for multi-episode runner processes.
+  New unit tests cover mask derivation, affinity application and worker
+  resource defaults.
+- **Supervisor traceability:** `scripts/benchmark_runner_supervised.py` (an
+  unhashed operational wrapper outside the manifest software map) now records
+  its own script path and SHA-256 in interruption metadata. A regression test
+  verifies wrapper identity.
+
+### Diagnostics and gate result
+
+- **Host-conditioned stabilization gate failed (BLOCKED):** independent native
+  per-CPU canaries, real `/clock`/`/joint_states`/`/tf` stream monitoring,
+  Windows host memory/CPU telemetry and process/thread sampling were run on
+  development diagnostic scenes without consuming benchmark attempts. Host
+  free physical RAM (~0.8–1.2 GB at guest idle) fell to 18 MB during startup
+  (physical load 99%, CPU 100%, commit headroom ~3.1 GB), real model warm-up
+  took 50 s with all-CPU canary stalls up to 2.9584 s, and the unified stack
+  reached readiness at 23.45 s before the monitor latched `joint_state_stale`
+  at 1.170 s and `ESTOP`; startup stream gaps were `/clock` 3.0531 s,
+  `/joint_states` 3.1151 s and `/tf` 3.1637 s, with `sim_node` logging a
+  2.911 s `physics_control_step` slow phase while independent per-CPU canaries
+  stayed ≤0.3444 s. The CLI exited `SAFETY_NOT_NOMINAL` (exit 5) before
+  instruction submission; no perception started; shutdown rc 0 with no
+  leftover processes. Controlled CPU-load windows produced non-monotonic
+  episodic multi-second all-CPU pauses under host saturation.
+- **In-guest GIL contributor:** offline probe showed MuJoCo headless EGL/
+  llvmpipe `CameraRenderer` construction in the render-worker thread can hold
+  the Python GIL for 0.56–1.26 s (heartbeat stalls 0.5584 s / 1.2556 s),
+  blocking same-process physics/state publication in `sim_node`; frame renders
+  released the GIL for most of their 0.42–0.74 s duration. Process-isolated
+  rendering is identified as the required architectural follow-up.
+- **Manifest refreeze and preserved evidence:** all frozen manifests were
+  explicitly refrozen once to bind the committed runtime/thread/affinity fixes
+  (software `f91742d5…`, config `148b8e4b…`, Smoke v2 hash `39998020…`) with
+  zero semantic field differences; archived executed Smoke v2 manifest
+  `0929837f…`, pre-final `5cd763e5…`, all run artifacts, manifest history,
+  exact field-diff artifact
+  (`archive/smoke_v2_diag_refreeze_field_diff.json`) and prior manifests are
+  preserved. No episodes were executed under the refrozen manifest.
+- **Verification:** Ruff check/format clean (293 files); **515 unit passed**
+  (68.52 s, 71 deselected); **48 architecture passed** (16.62 s); **16 sim
+  non-render passed** (108.06 s); **8 render passed** (52.76 s); **45
+  integration non-render non-model passed** on final clean rerun (335.16 s;
+  an earlier host-contended run had 43 passed and two timing-sensitive
+  failures that each passed isolated); `colcon build --symlink-install` PASS
+  (10 packages, 1 min 28 s); `colcon test` 22 tests 0 errors/failures/skipped
+  (50.9 s); manifest verify PASS (live hashes, protocol validation, overlap
+  audit); `git diff --check` clean. Larger suites and held-out seeds
+  9001–9100 remain **NOT RUN**.
+
 ## [Unreleased] — Runtime reliability audit, protocol remediation and corrected Smoke v2
 
 ### Added / changed

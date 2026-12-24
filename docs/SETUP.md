@@ -519,31 +519,47 @@ Notes and resource assumptions:
   `config/benchmark_runtime.yaml` profile explicitly (camera 0.25 Hz 640×480,
   planner/perception/scene timeouts, `planner_keep_alive=10m`, executive tick
   period, auxiliary nice value and thread caps `OMP/OPENBLAS/MKL/NUMEXPR/
-  VECLIB/OPENCV_FOR_THREADS_NUM=1`, `LP_NUM_THREADS=2`). The runner propagates
-  those environment values to the unified launch, fault proxies and CLI,
-  passes `planner_num_thread` from `config/planning.yaml`, warms the local
-  Ollama model with explicit CPU-only `num_thread`/`num_gpu=0`/`num_ctx`
-  options, re-applies Ollama process affinity/nice after model load, and
-  records actual process affinity/nice/thread counts plus per-CPU utilization
-  and `/clock`, `/joint_states`, `/tf` arrival-gap evidence. Start the local
-  Ollama server with `OLLAMA_MODELS="$PWD/models/ollama" CUDA_VISIBLE_DEVICES=""
+  VECLIB/OPENCV_FOR_THREADS_NUM=1`, `LP_NUM_THREADS=2`,
+  `TOKENIZERS_PARALLELISM=false`). The runner propagates those environment
+  values to the unified launch, fault proxies and CLI, passes
+  `planner_num_thread` from `config/planning.yaml`, warms the local Ollama
+  model with explicit CPU-only `num_thread`/`num_gpu=0`/`num_ctx` options,
+  re-applies Ollama process affinity/nice after model load to both the server
+  and its spawned `llama-server` runner, keeps the harness main thread/CLI/
+  evaluator client off the reserved safety CPU (after the launch parent has
+  inherited the full CPU mask), and records actual process affinity/nice/
+  thread counts plus per-CPU utilization and `/clock`, `/joint_states`, `/tf`
+  arrival-gap evidence. Start the local Ollama server with
+  `OLLAMA_MODELS="$PWD/models/ollama" CUDA_VISIBLE_DEVICES=""
   OLLAMA_KEEP_ALIVE=0 "$HOME/.local/bin/ollama" serve &` before live runner
   invocations; the runner verifies the pinned model digest and unloads the
   model after each episode.
-- On WSL2, external host scheduling stalls of 1–4 s can trigger the
-  conservative independent-monitor wall-stale e-stop during startup or long
-  inference. Stop, verify the robot is stationary, use the existing explicit
-  `/safety/reset` workflow for a new run (never auto-clear), and preserve failed
-  attempts/evidence. The qualification wrapper runs a bounded host preflight
-  (memory/swap/load/runqueue/pressure, stray processes, Ollama placement/
-  digest, thermal availability and per-CPU scheduler canary) and stops without
-  launching on clearly overloaded hosts; a bounded qualification-only startup
-  reset helper is available only for a verified host-pause startup latch
-  before instruction submission (never during active motion). The bounded
-  `eval_mode=false` qualification passed once on development seed 1012 with
-  independent public scene-graph evaluation and `NOMINAL` final safety after
-  preserving earlier host-stall attempts; all benchmark profiles/cohorts and
-  held-out evaluation remain NOT RUN.
+- On WSL2, external host scheduling stalls and host memory/CPU saturation can
+  trigger the conservative independent-monitor wall-stale e-stop during
+  startup, model warm-up or long inference. The committed diagnostics showed
+  host free physical RAM above 0.8–1.2 GB at guest idle can fall to tens of
+  MB while loading and starting the stack, with host CPU reaching 100% and
+  multi-second suspended pauses; headless MuJoCo/llvmpipe renderer construction
+  can additionally hold the Python GIL for ~0.5–1.3 s inside `sim_node`,
+  stalling state publication. Before live qualification, use a host with
+  sufficient physical RAM headroom (recommend ≥32 GB host or ≥6–8 GB physical
+  RAM free while the WSL2 VM, models and stack run), close memory-hungry host
+  applications/background scans, verify no heavy paging, and run the bounded
+  preflight (memory/swap/load/runqueue/pressure, stray processes, Ollama
+  placement/digest, thermal availability and per-CPU scheduler canary); it
+  stops without launching on clearly overloaded hosts. Process-isolated
+  headless rendering is recommended before full live qualification. On an
+  unavoidable host-pause latch, stop, verify the robot is stationary, and use
+  the existing explicit `/safety/reset` workflow for a new run (never
+  auto-clear); preserve failed attempts/evidence. The qualification wrapper
+  offers a bounded qualification-only startup reset helper only for a verified
+  host-pause startup latch before instruction submission (never during active
+  motion). The bounded `eval_mode=false` qualification passed once on
+  development seed 1012 with independent public scene-graph evaluation and
+  `NOMINAL` final safety after preserving earlier host-stall attempts; the
+  later bounded host-conditioned stabilization gate failed (see
+  [docs/BENCHMARKS.md](docs/BENCHMARKS.md) Section 19.4), and all other
+  benchmark profiles/cohorts and held-out evaluation remain **NOT RUN**.
 
 ### 3.14 Configuration files
 

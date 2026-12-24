@@ -331,6 +331,68 @@ def _cpu_arg(cpus: list[int]) -> str:
     return ",".join(str(cpu) for cpu in cpus)
 
 
+def _harness_cpu_mask(
+    auxiliary_cpus: list[int],
+    safety_cpu: int | None,
+    available_cpus: list[int] | None = None,
+) -> list[int]:
+    """Return auxiliary CPUs usable by benchmark harness/CLI/launch processes.
+
+    Harness processes (runner, launch parent, instruction CLI, evaluator ROS
+    client) must stay off the reserved safety CPU when the >=8-CPU placement
+    topology is active.  Smaller hosts keep their default affinity.
+    """
+
+    source = _available_cpus() if available_cpus is None else available_cpus
+    available = sorted(int(cpu) for cpu in source)
+    if len(available) < 8:
+        return []
+    allowed = set(available)
+    mask = sorted(
+        {
+            int(cpu)
+            for cpu in auxiliary_cpus
+            if int(cpu) in allowed and (safety_cpu is None or int(cpu) != int(safety_cpu))
+        }
+    )
+    if not mask or len(mask) >= len(available):
+        return []
+    return mask
+
+
+def _apply_harness_affinity(
+    auxiliary_cpus: list[int],
+    safety_cpu: int | None,
+    *,
+    available_cpus: list[int] | None = None,
+) -> dict[str, Any]:
+    """Pin the calling benchmark harness process off the reserved safety CPU."""
+
+    original = _available_cpus()
+    resolved_available = original if available_cpus is None else available_cpus
+    mask = _harness_cpu_mask(auxiliary_cpus, safety_cpu, available_cpus=resolved_available)
+    report: dict[str, Any] = {
+        "enabled": False,
+        "original_cpus": original,
+        "cpus": [],
+        "safety_cpu": safety_cpu,
+        "reason": "",
+    }
+    if not mask:
+        report["reason"] = (
+            "requires >=8 available logical CPUs with a non-empty auxiliary CPU "
+            "subset excluding the safety CPU"
+        )
+        return report
+    try:
+        os.sched_setaffinity(0, set(mask))
+    except Exception as exc:  # noqa: BLE001
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        return report
+    report.update({"enabled": True, "cpus": mask, "reason": "harness pinned off safety CPU"})
+    return report
+
+
 def shlex_quote(value: str) -> str:
     return shlex.quote(value)
 
@@ -457,6 +519,21 @@ def _ollama_processes() -> list[dict[str, Any]]:
     return _process_rows(_OLLAMA_PATTERNS)
 
 
+def _is_ollama_process(name: str, cmdline: str) -> bool:
+    """Match the Ollama server and its spawned llama-server runner processes."""
+
+    lowered_name = str(name or "").lower()
+    lowered_cmd = str(cmdline or "").lower()
+    return bool(
+        lowered_name.startswith("ollama")
+        or lowered_name.startswith("llama-server")
+        or "ollama serve" in lowered_cmd
+        or "ollama runner" in lowered_cmd
+        or "/ollama/" in lowered_cmd
+        or "llama-server" in lowered_cmd
+    )
+
+
 def _apply_ollama_placement(cpus: list[int], nice_level: int) -> dict[str, Any]:
     """Apply documented CPU affinity/priority tuning to the local Ollama server threads."""
 
@@ -480,11 +557,7 @@ def _apply_ollama_placement(cpus: list[int], nice_level: int) -> dict[str, Any]:
                     continue
                 cmdline = " ".join(proc.info.get("cmdline") or []).lower()
                 name = str(proc.info.get("name") or "").lower()
-                if not (
-                    name.startswith("ollama")
-                    or "ollama serve" in cmdline
-                    or "ollama runner" in cmdline
-                ):
+                if not _is_ollama_process(name, cmdline):
                     continue
                 targets = [pid]
                 try:
@@ -1198,6 +1271,26 @@ def _thermal_status() -> dict[str, Any]:
     }
 
 
+def _parse_proc_stat_ticks(stat_text: str) -> float | None:
+    """Parse utime+stime (seconds) from /proc/<pid>/stat robustly.
+
+    The comm field can contain spaces and parentheses; locate the final ')' so
+    field indexing remains correct for all process names.
+    """
+
+    close = stat_text.rfind(")")
+    if close < 0:
+        return None
+    remainder = stat_text[close + 1 :].split()
+    # remainder[0] is field 3 (state); utime/stime are fields 14/15.
+    if len(remainder) < 13:
+        return None
+    try:
+        return (int(remainder[11]) + int(remainder[12])) / float(os.sysconf("SC_CLK_TCK"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _ResourceSampler:
     def __init__(self, root_pids: list[int], period_s: float = 1.0) -> None:
         self.root_pids = [int(pid) for pid in root_pids if pid]
@@ -1205,8 +1298,7 @@ class _ResourceSampler:
         self.samples: list[dict[str, Any]] = []
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last_ticks: dict[int, float] = {}
-        self._last_time: float | None = None
+        self._last_ticks: dict[int, tuple[float, float]] = {}
         self._last_cpu_times: dict[str, tuple[float, float]] | None = None
 
     def _descendants(self, pid: int) -> list[int]:
@@ -1218,10 +1310,20 @@ class _ResourceSampler:
         except Exception:  # noqa: BLE001
             return [pid]
 
-    def _ticks(self, pid: int) -> float | None:
+    def _read_proc_ticks(self, pid: int) -> tuple[float, float] | None:
+        """Read process CPU ticks and a post-read timestamp.
+
+        Timing the read *after* reading /proc/<pid>/stat prevents a host/VM
+        scheduling pause during the sample from inflating the inferred CPU-core
+        count above the machine's logical CPU count.
+        """
+
         try:
-            parts = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()
-            return (int(parts[13]) + int(parts[14])) / os.sysconf("SC_CLK_TCK")
+            stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            ticks = _parse_proc_stat_ticks(stat_text)
+            if ticks is None:
+                return None
+            return ticks, time.monotonic()
         except Exception:  # noqa: BLE001
             return None
 
@@ -1244,7 +1346,6 @@ class _ResourceSampler:
         return times
 
     def _sample(self) -> dict[str, Any]:
-        now = time.monotonic()
         cpu_times = self._read_cpu_times()
         cpu_busy: dict[str, float] = {}
         if self._last_cpu_times is not None:
@@ -1265,27 +1366,30 @@ class _ResourceSampler:
         rss_mib = 0.0
         threads = 0
         cpu_cores = 0.0
-        cur_ticks: dict[int, float] = {}
+        cur_ticks: dict[int, tuple[float, float]] = {}
         try:
             import psutil
-
-            for pid in pids:
+        except Exception:  # noqa: BLE001
+            psutil = None
+        for pid in pids:
+            if psutil is not None:
                 try:
                     proc = psutil.Process(pid)
                     rss_mib += float(proc.memory_info().rss) / (1024.0 * 1024.0)
                     threads += int(proc.num_threads())
                 except Exception:  # noqa: BLE001
                     pass
-                value = self._ticks(pid)
-                if value is not None:
-                    cur_ticks[pid] = value
-                    old = self._last_ticks.get(pid)
-                    if old is not None and self._last_time is not None:
-                        cpu_cores += max(0.0, value - old) / max(1e-6, now - self._last_time)
-        except Exception:  # noqa: BLE001
-            pass
+            sample = self._read_proc_ticks(pid)
+            if sample is None:
+                continue
+            value, sampled_at = sample
+            cur_ticks[pid] = (value, sampled_at)
+            old = self._last_ticks.get(pid)
+            if old is not None:
+                elapsed = sampled_at - old[1]
+                if elapsed > 0.0:
+                    cpu_cores += max(0.0, value - old[0]) / elapsed
         self._last_ticks = cur_ticks
-        self._last_time = now
         load1, load5, load15 = os.getloadavg()
         return {
             "timestamp_unix": time.time(),
@@ -1306,7 +1410,6 @@ class _ResourceSampler:
                 self.samples.append({"error": f"{type(exc).__name__}: {exc}"})
 
     def start(self) -> None:
-        self._last_time = time.monotonic()
         self._thread = threading.Thread(
             target=self._loop, name="system_benchmark_sampler", daemon=True
         )
@@ -2836,6 +2939,7 @@ def execute_episode(
     scheduler_monitor: _HostSchedulerMonitor | None = None
     scheduler_summary: dict[str, Any] | None = None
     cli_process: subprocess.Popen[str] | None = None
+    harness_affinity: dict[str, Any] | None = None
 
     def _scheduler_stop() -> dict[str, Any] | None:
         nonlocal scheduler_summary, scheduler_monitor
@@ -2963,11 +3067,6 @@ def execute_episode(
             run_dir=run_dir,
             ros_domain_id=int(ros_domain_id),
         )
-        client = RosSystemClient(
-            label=attempt_uid,
-            ros_domain_id=int(ros_domain_id),
-            create_eval_clients=eval_mode,
-        )
         launch_info = launch_process.start(
             eval_mode=eval_mode,
             injection_metadata_path=injection_metadata_path,
@@ -2977,6 +3076,19 @@ def execute_episode(
             runtime_profile=runtime_profile,
         )
         record["launch"] = launch_info
+        # Keep the harness/main thread off the reserved safety CPU only after
+        # the launch parent has inherited the full CPU set; sim_node and
+        # safety_monitor_node require that full mask to select CPU0 themselves.
+        harness_affinity = _apply_harness_affinity(aux_list, safety_cpu_selected)
+        record["preflight"]["harness_affinity"] = harness_affinity
+        record["harness_overrides"]["harness_cpu_affinity"] = (
+            _cpu_arg(list(harness_affinity["cpus"])) if harness_affinity.get("enabled") else "off"
+        )
+        client = RosSystemClient(
+            label=attempt_uid,
+            ros_domain_id=int(ros_domain_id),
+            create_eval_clients=eval_mode,
+        )
         startup_reset_helper: Any = None
         if qualification_mode and allow_startup_operator_reset:
             from qualification_startup_reset import QualificationStartupReset
@@ -3728,6 +3840,14 @@ def execute_episode(
             )
         except Exception:  # noqa: BLE001
             pass
+        if harness_affinity is not None and harness_affinity.get("enabled"):
+            try:
+                os.sched_setaffinity(
+                    0, set(harness_affinity.get("original_cpus") or _available_cpus())
+                )
+                harness_affinity["restored"] = True
+            except Exception as exc:  # noqa: BLE001
+                harness_affinity["restore_error"] = f"{type(exc).__name__}: {exc}"
         if not record.get("outcome_category"):
             failure_categories = {
                 str(record.get("failure_category", "") or ""),

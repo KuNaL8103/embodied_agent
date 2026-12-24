@@ -1,0 +1,19 @@
+{
+  "excluded_compared_fields": [
+    "manifest_hash",
+    "required_software_hash",
+    "required_config_hash",
+    "software_hashes",
+    "config_hashes",
+    "frozen_at_utc"
+  ],
+  "new_config_hash": "148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c",
+  "new_manifest_hash": "399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e",
+  "new_software_hash": "f91742d5f40424df75977327dea6bb0a334401e632d2d82b726c577383960a89",
+  "old_config_hash": "b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6",
+  "old_manifest_hash": "0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d",
+  "old_software_hash": "3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b",
+  "reason": "refreeze runtime affinity/thread-limit/sampler fixes after failed stabilization gate; no episode/seeds/instruction/evaluation changes",
+  "semantic_field_diff": [],
+  "semantic_field_diff_count": 0
+}

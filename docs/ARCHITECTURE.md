@@ -1096,8 +1096,9 @@ layer over the existing subsystems:
   host-stall attempts preserved). The original full-system Smoke 12 v1 profile
   was executed and aggregated in bounded batches (12/12 scheduled terminal, 18
   attempts, host-stall-dominated; per-episode/aggregate results in
-  BENCHMARKS.md). Corrected Smoke v2 is protocol-validated and frozen
-  (`0929837f…`). Final-manifest bounded live execution attempted seeds
+  BENCHMARKS.md). Corrected Smoke v2 is protocol-validated; its preserved
+  executed hash is `0929837f…` and current refrozen binding (after runtime
+  diagnostic fixes) is `39998020…`. Final-manifest bounded live execution attempted seeds
   1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
   rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause monitor
   latches (1001/1002 readiness `joint_state_stale`; 1003 initial-observation
@@ -1108,8 +1109,35 @@ layer over the existing subsystems:
   preserved; Section 19 of BENCHMARKS.md. The signal-safe
   `benchmark_runner_supervised.py` wrapper adds outer-signal graceful CLI
   cancellation, bounded escalation and partial-metadata preservation without
-  modifying the hash-bound runner or manifests; all larger benchmark profiles,
+  modifying the hash-bound runner or manifests, and records its wrapper path
+  and SHA-256 in interruption metadata; all larger benchmark profiles,
   cohorts, ablations and held-out evaluation remain **NOT RUN**.
+- **Runtime diagnostics and host-conditioned stabilization gate (failed /
+  BLOCKED):** objective runtime issues fixed with regression tests:
+  post-read `/proc/<pid>/stat` timestamps in the CPU resource sampler (the
+  preserved seed-1003 `peak_tree_cpu_cores=11.546` on 8 CPUs was an accounting
+  artifact under a host stall), placement matching for the spawned
+  `llama-server` runner process, `TOKENIZERS_PARALLELISM=false` (offline batch
+  tokenization created 8 rayon threads without the cap and 0 with it), and
+  harness/CLI/evaluator affinity off the reserved safety CPU while keeping the
+  launch parent on the full mask. Diagnostics (development seeds, no benchmark
+  attempts consumed) measured independent native per-CPU canaries, host
+  Windows memory/CPU, guest process/thread affinity/CPU/state, real `/clock`/
+  `/joint_states`/`/tf` gaps and safety-monitor events. Host free physical RAM
+  (~0.8–1.2 GB at guest idle) fell to 18 MB during startup with host physical
+  load 99% and CPU 100%; controlled load produced non-monotonic episodic
+  multi-second all-CPU pauses; real model warm-up produced 1.6–2.96 s all-CPU
+  canary stalls; and an offline render probe showed `CameraRenderer`
+  construction can hold the Python GIL 0.56–1.26 s, blocking same-process
+  physics/state publication. The bounded gate failed (startup stream gaps
+  3.05–3.16 s, `joint_state_stale` 1.170 s monitor FAULT/ESTOP, CLI exit 5
+  before instruction submission, no perception started; shutdown rc 0, no
+  leftover processes). Process-isolated rendering is a recommended
+  architectural remediation; no further live attempts were made after gate
+  failure. The manifest set was refrozen once to bind the runtime fixes with
+  zero semantic field changes; executed hash `0929837f…` and all run evidence
+  remain archived/untouched, with refrozen hashes in BENCHMARKS.md Sections
+  13/19. Larger suites/held-out remain **NOT RUN**.
 
 ## 9. Verified vs planned summary
 

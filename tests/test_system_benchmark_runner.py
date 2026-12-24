@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -710,3 +711,69 @@ def test_runner_load_rejects_protocol_invalid_smoke_manifest(tmp_path):
             type("Args", (), {"manifest": str(path), "execution_mode": "development"})(),
             verify_live=False,
         )
+
+
+def test_proc_stat_parser_handles_spaces_and_parentheses_in_comm():
+    raw = Path("/proc/self/stat").read_text(encoding="utf-8")
+    expected = runner._parse_proc_stat_ticks(raw)
+    assert expected is not None and expected >= 0.0
+    close = raw.rfind(")")
+    start = raw.find("(")
+    modified = raw[: start + 1] + "odd (comm name)" + raw[close:]
+    assert runner._parse_proc_stat_ticks(modified) == expected
+
+
+def test_resource_sampler_uses_post_read_timestamps_and_never_exceeds_host_cpus(monkeypatch):
+    sampler = runner._ResourceSampler([12345], period_s=1.0)
+    monkeypatch.setattr(sampler, "_descendants", lambda _pid: [111, 222])
+    samples = iter([(10.0, 100.0), (20.0, 100.0), (11.0, 105.0), (21.0, 105.0)])
+    monkeypatch.setattr(sampler, "_read_proc_ticks", lambda _pid: next(samples))
+    first = sampler._sample()
+    second = sampler._sample()
+    assert first["tree_cpu_cores"] == 0.0
+    # Each PID accrued 1 CPU second across a 5 s stalled sampling interval.
+    assert second["tree_cpu_cores"] == 0.4
+    assert second["tree_cpu_cores"] <= (os.cpu_count() or 1)
+
+
+def test_ollama_process_matcher_includes_spawned_llama_server_runner():
+    assert runner._is_ollama_process("ollama", "/home/u/.local/bin/ollama serve")
+    assert runner._is_ollama_process(
+        "llama-server", "/home/u/.local/opt/lib/ollama/llama-server --model x"
+    )
+    assert runner._is_ollama_process("python3", "/tmp/ollama/llama-server --port 1")
+    assert not runner._is_ollama_process("python3", "python3 scripts/instruction_cli.py")
+
+
+def test_harness_cpu_mask_excludes_safety_cpu_and_requires_eight_cpus():
+    eight = list(range(8))
+    assert runner._harness_cpu_mask([1, 2, 3, 4, 5, 6, 7], 0, eight) == [1, 2, 3, 4, 5, 6, 7]
+    assert runner._harness_cpu_mask([0, 1, 2, 3, 4, 5, 6, 7], 0, eight) == [1, 2, 3, 4, 5, 6, 7]
+    assert runner._harness_cpu_mask([1, 2, 3, 4], 0, eight) == [1, 2, 3, 4]
+    assert runner._harness_cpu_mask([0, 1, 2, 3, 4, 5, 6, 7], None, eight) == []
+    assert runner._harness_cpu_mask([1, 2, 3], 0, [0, 1, 2, 3]) == []
+    assert runner._harness_cpu_mask([1, 2], 0, []) == []
+
+
+def test_apply_harness_affinity_pins_runner_off_safety_cpu(monkeypatch):
+    calls: list[tuple[int, set[int]]] = []
+
+    def fake_affinity(target: int, mask: set[int]) -> None:
+        calls.append((target, set(mask)))
+
+    monkeypatch.setattr(runner.os, "sched_setaffinity", fake_affinity)
+    report = runner._apply_harness_affinity([1, 2, 3, 4, 5, 6, 7], 0, available_cpus=list(range(8)))
+    assert report["enabled"] is True
+    assert report["cpus"] == [1, 2, 3, 4, 5, 6, 7]
+    assert calls == [(0, {1, 2, 3, 4, 5, 6, 7})]
+
+    calls.clear()
+    disabled = runner._apply_harness_affinity([1, 2, 3], 0, available_cpus=[0, 1, 2, 3])
+    assert disabled["enabled"] is False
+    assert calls == []
+
+
+def test_runtime_profile_disables_tokenizer_rayon_thread_pool():
+    profile = runner.load_runtime_profile(ROOT)
+    assert profile["thread_env"]["TOKENIZERS_PARALLELISM"] == "false"
+    assert runner._runtime_subprocess_env(profile)["TOKENIZERS_PARALLELISM"] == "false"

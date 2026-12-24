@@ -5,7 +5,7 @@
     "summary": "artifacts/benchmarks/runs/{manifest_hash}/summary.json"
   },
   "config_hashes": {
-    "config/benchmark_runtime.yaml": "b9daf155aafb7da3326a07de58be8d901c6ec795e7809015e9bca8f0947a07f8",
+    "config/benchmark_runtime.yaml": "2fd9bde9bff981d5bbf712023e694d180001fbe72e63190390217a9ac0d71c23",
     "config/cameras.yaml": "e4916f970e4e9281048ac10da7908c10b489d401d7cd24f121ba8d2a18f94a8e",
     "config/executive.yaml": "9b096ee879cc612eaf5dbbb88d4ba269c27f0f97d88fa2ebddad1a50ccb87e9e",
     "config/motion.yaml": "2dc83decc4ff3fa4cce035e46c33442db1692f579219a73c938ff796450852d6",
@@ -123,7 +123,7 @@
     9001,
     9100
   ],
-  "manifest_hash": "5d2bdecdd59911688723e8abe338fa11e272ca480278c797d84445d9ef4eed77",
+  "manifest_hash": "116c12c6a16348887e9a2019d447313b36746466db97d1601158c65bb743b9e3",
   "manifest_id": "system_integration_qualification_v1",
   "manifest_status": "FROZEN_BEFORE_EXECUTION",
   "manifest_version": 1,
@@ -132,8 +132,8 @@
     "default"
   ],
   "qualification_scope": "bounded integration only; not smoke/standard/extended",
-  "required_config_hash": "b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6",
-  "required_software_hash": "3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b",
+  "required_config_hash": "148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c",
+  "required_software_hash": "f91742d5f40424df75977327dea6bb0a334401e632d2d82b726c577383960a89",
   "required_software_version": "0.1.0+system-integration-v1",
   "retry_policy_default": {
     "max_attempts": 1,
@@ -171,7 +171,7 @@
     "scripts/validation/skills_physics_fixture.py": "14549891cbdaa1d344ff5175487cf130a80365a1eeb4d90aa922dfba0e762bbf",
     "scripts/validation/skills_runtime_qualification.py": "533cf0b6a677f37c44a39720dfa4c365f570d26dd571d43ac27611c392336296",
     "scripts/validation/skills_validation.py": "afe6700b227c9a84bb3940b979fad04d09f17b56177d8d7d584ee494f7cce7f4",
-    "scripts/validation/system_benchmark_runner.py": "d425d2c8132c026417a3032e2c72ae45caaac9a316a6783c00bc9da08705ea6d",
+    "scripts/validation/system_benchmark_runner.py": "1c9a36e032fb257cf52dbacadd852ccafc30732ecfd91e1c4cef7b558f525a59",
     "scripts/validation/system_qualification.py": "e25e9208e1b49c2b2f0eefa0c4c283122ed4a21c9423ad70de66c33f926eab99",
     "scripts/validation/transport_fixture.py": "3c0d8953633bc15f925f876ecd8f319a527b07cc3d40ebd8191ea996826fa4b9",
     "src/embodied_bringup/embodied_bringup/__init__.py": "8eac9298fb1d978c4c5ee7dc2bc8e8041f78e0d8f367adf64d9c7c60ffee12e5",
@@ -245,7 +245,7 @@
     "src/embodied_perception/embodied_perception/debug_visualization.py": "42834da86f43e3301251b7b2cc4a44e7f67ce17dc60060ec330b57fa03e87e6c",
     "src/embodied_perception/embodied_perception/detector.py": "d287bcbea82b6c2ff0152c19ff119884aac59d4e6c518295b6518b33668fe429",
     "src/embodied_perception/embodied_perception/image_utils.py": "190951ccce2a13a8a69a4837cf3ad318658663408cf21c7c3912020abcd4ff2a",
-    "src/embodied_perception/embodied_perception/inference_worker.py": "bf840b3522b025c86af2101ec5d7e60fec4505a26f878aa4e98deba0a2b12fa4",
+    "src/embodied_perception/embodied_perception/inference_worker.py": "a2674ca4ef7af9eedd116158162c17873b5da1b69af59103fc688fed7bff5ece",
     "src/embodied_perception/embodied_perception/mask_codec.py": "1abdbfb03ae56023f70d8c5820766411094ce47921670d6fb0d44b63311d3be7",
     "src/embodied_perception/embodied_perception/model_registry.py": "0e58db35c9eb88faa6c0422960d30755d431838556a15686d8737a86c13abd6b",
     "src/embodied_perception/embodied_perception/observation_buffer.py": "5371a3a31f3b5f5138939b219c9798c3dc6153293573204934a4dbb47ad840ab",

@@ -19,6 +19,7 @@ untouched.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -39,6 +40,20 @@ PROXY_MARKER = "embodied_eval." + "fault_" + "injection"
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _supervisor_identity() -> dict[str, str]:
+    """Record wrapper identity outside the manifest software-hash map."""
+
+    path = Path(__file__).resolve()
+    try:
+        relative = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        relative = path.name
+    return {
+        "supervisor_script": relative,
+        "supervisor_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
 
 
 def _safe_json(path: Path, default: Any) -> Any:
@@ -560,6 +575,7 @@ class RunnerSupervisor:
         return {
             "schema_version": 1,
             "event": "supervisor_interruption",
+            **_supervisor_identity(),
             "interruption_requested": self.pending_signal is not None,
             "signal": (
                 signal.Signals(self.pending_signal).name

@@ -146,8 +146,14 @@ def _configure_worker_process_resources(config: Any) -> dict[str, Any]:
         "OPENCV_FOR_THREADS_NUM",
     ):
         os.environ.setdefault(name, "1")
+    # Hugging Face tokenizers otherwise creates a Rust rayon pool sized to the
+    # process affinity, adding idle/active worker threads beside PyTorch.
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     requested = max(1, int(getattr(config.worker, "cpu_threads", 1)))
-    info: dict[str, Any] = {"requested_threads": requested}
+    info: dict[str, Any] = {
+        "requested_threads": requested,
+        "tokenizers_parallelism": os.environ.get("TOKENIZERS_PARALLELISM"),
+    }
     try:
         import cv2
 

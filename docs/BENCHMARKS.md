@@ -394,14 +394,14 @@ manifest before writing a replacement; it is never silently overwritten.
 
 | Manifest file | Suite/profile | Episodes / families | Manifest hash (final state) |
 | --- | --- | --- | --- |
-| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `2c79b285264bc4c8c29ad3a3fcead086d92b37a3ecadeb95749393d00cb41c40` |
-| `full_system_instruction_smoke_v2.json` | corrected full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families, protocol-validated | `0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d` |
-| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `0f29985f62a845bd59b49f79e7fbbc8536b22af0bbb963e5ece744209c3d4bfb` |
-| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `056df6775e9f4860d028fddf5a359759ed79b7ed4a7565b2fb53cda0d25ff3b9` |
-| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `a112fa753c9d3ac08007fb9f5c6c1ac0710fbc8ac054f881bce1c4630199e1f8` |
-| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `0cb72e43f7fd7230f73b163d6e2114af659d68c99edbadce7b8bdfd21ac01cd9` |
-| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `2f9d95021ead0fb50e1857f98d6d0a8b8cee05860d38b22ef403b0c93b1f6d92` |
-| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `5d2bdecdd59911688723e8abe338fa11e272ca480278c797d84445d9ef4eed77` |
+| `physical_manipulation_consolidated_v2.json` | consolidated physical manipulation successor (`default`, development) | 80: 30 container (16 cube/14 cylinder), 10 relative, 10 two-block, 10 three-block, 10 push, 10 slip | `389eac3c1ab1ace48a6f814e44582f15e19e62d2dd7fd7320ed860fcf902ed4f` |
+| `full_system_instruction_smoke_v2.json` | corrected full-system instruction (`smoke`, development) | 12 development episodes (1001–1012), all 11 instruction families, protocol-validated | `399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e` |
+| `full_system_instruction_standard_v1.json` | full-system instruction (`standard`, held-out) | 50 held-out episodes (seeds 9001–9050), 11 families; nested first-50 subset of Extended | `5b51dccd3a3288fccd6abcc115e10704c3956a4a71128ef1b8502ce58808f634` |
+| `full_system_instruction_extended_v1.json` | full-system instruction (`extended`, held-out) | 100 held-out episodes (seeds 9001–9100), 11 families | `6e68d9a60940667016e430a58632fdb6436799b50c1e56fc838066d3374a676d` |
+| `deferred_nominal_population_v1.json` | deferred nominal instructions (`default`, development) | 20 distinct development episodes (1041–1060), no fault injection, 9 families | `83de1814c7d0718c39b4467ad8b70dbbbcc61fcfc7bacec7380a8bfaed763070` |
+| `deferred_fault_population_v1.json` | deferred repeated fault scenarios (`default`, development) | 33: 11 fault scenarios × 3 repetitions, evaluation-only metadata | `9ab8e633e3e824cc35e27b52c4557dce706678321a0e913fba8336658b4d93bf` |
+| `ablations_v1.json` | ablation configurations (`default`, development) | 22 development-seed episodes across 6 ablation configurations/11 arms | `c98313eb2cdf970526003af48112f072ba461124f30f4591644fe2ec2961938b` |
+| `system_integration_qualification_v1.json` | bounded integration qualification (`default`, development) | 1 qualification episode (seed 1012, `basic_pick_place`, `eval_mode=false`, public fresh scene-graph evaluation, max 1 attempt) | `116c12c6a16348887e9a2019d447313b36746466db97d1601158c65bb743b9e3` |
 
 **Manifest seed audit.** Standard uses held-out seeds `9001`–`9050` (50
 episodes); Extended uses `9001`–`9100` (100 episodes). Standard is a nested
@@ -814,21 +814,34 @@ evaluation-only temporary perception fault proxy).
 **Status: corrected Smoke v2 protocol/manifests are finalized and statically
 validated; live execution is BLOCKED/PARTIAL after three consecutive scheduled
 episodes failed with primary `HOST_SCHEDULING_STALL` or host-pause safety
-latches; all other benchmark suites remain NOT RUN.** The finalized corrected
-manifest is `full_system_instruction_smoke_v2` (manifest version 2, schema
-version 2, final hash
-`0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d`,
+latches, and the subsequent bounded host-conditioned stabilization gate failed
+(sections 19.3–19.4); all other benchmark suites remain NOT RUN.** The
+protocol-validated corrected manifest is `full_system_instruction_smoke_v2`
+(manifest version 2, schema version 2). Its preserved executed hash is
+`0929837f808daab18652cf7fcb99deb18f3afa043bfed85765cba173b93d907d`, bound to
 software hash
-`3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b`,
+`3493d143154bd01d2268d40348f687f073f6ec1b51eb74f7864b9b0be213f95b` and
 config hash
-`b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6`).
-Preserved executed/refrozen v1 manifests and intermediate v2 refreezes remain
-in `benchmarks/manifests/archive/`; exact field-level diffs from both v1
-manifests to final v2 are recorded in
-`benchmarks/manifests/archive/smoke_v1_to_v2_field_diff.json`. The unchanged
-frozen runner/evaluator/manifest definitions remain hash-bound; the new
-supervised invocation wrapper described below is outside the stored manifest
-software map and does not alter any manifest hash.
+`b8fc208bfc556aa8ca53a9eab0915e29b3c18a4fdd9499e44f99ba1b6c9f01a6`. After
+runtime diagnostics identified objective sampler/placement/thread-limit
+defects, the manifest set was explicitly refrozen to bind software hash
+`f91742d5f40424df75977327dea6bb0a334401e632d2d82b726c577383960a89` and
+config hash
+`148b8e4b1945fac1598a0fe5e8895fe26f3dd365bf90c170f128f224dc53fa7c`;
+current Smoke v2 hash is
+`399980208d8485a327140e114478026d021f54468c1807f743b8defc5a116f0e` with
+zero semantic field differences (exact diff artifact
+`benchmarks/manifests/archive/smoke_v2_diag_refreeze_field_diff.json`). All
+earlier manifests, the executed `0929837f…` manifest, preserved attempt logs
+and the pre-final `5cd763e5…` archived attempt remain untouched in
+`benchmarks/manifests/archive/` and `artifacts/benchmarks/runs/`. No episodes
+were executed under the refrozen manifest and no successor Smoke execution
+manifest was created because the stabilization gate failed. The unchanged
+frozen runner/evaluator/manifest definitions remain hash-bound; the
+signal-safe supervisor described below is outside the stored manifest software
+map and does not alter manifest hash, launch arguments, evaluator semantics or
+safety thresholds, and now records its own script path and SHA-256 in
+interruption metadata for traceability.
 
 ### 19.1 Runtime audit, committed mitigations and signal-safe supervisor
 
@@ -845,8 +858,33 @@ software map and does not alter any manifest hash.
   rate/resolution, timeouts, planner keep-alive, executive tick period,
   auxiliary nice value, and explicit thread environment caps
   (`OMP/OPENBLAS/MKL/NUMEXPR/VECLIB/OPENCV_FOR_THREADS_NUM=1`,
-  `LP_NUM_THREADS=2`). `scripts/env.sh` defaults `OPENCV_FOR_THREADS_NUM=1`;
-  the perception inference worker sets OpenCV threads to 1 and records it.
+  `LP_NUM_THREADS=2`, `TOKENIZERS_PARALLELISM=false`). `scripts/env.sh`
+  defaults `OPENCV_FOR_THREADS_NUM=1` and `TOKENIZERS_PARALLELISM=false`; the
+  perception inference worker sets OpenCV threads to 1, caps tokenizer
+  parallelism before importing Transformers/tokenizers and records it. The
+  tokenizer cap was verified offline: batch tokenization of 64 prompts created
+  8 rayon worker threads without the cap (1→9 threads) and created none with
+  `TOKENIZERS_PARALLELISM=false` (1→1 threads).
+- Runtime diagnostics remediated objective accounting/placement issues:
+  (a) resource-sampler per-process CPU accounting now timestamps each
+  `/proc/<pid>/stat` read after the read, preventing a host scheduling pause
+  during sampling from inflating inferred CPU-core usage above the machine's
+  logical CPU count (the preserved seed-1003 record's
+  `peak_tree_cpu_cores=11.546` on 8 CPUs is explained as this accounting
+  artifact; per-CPU busy fractions independently reached 1.0);
+  (b) Ollama placement now matches both the `ollama serve` supervisor and its
+  spawned `llama-server` runner process, so all 14 server threads and 18
+  runner threads are pinned to CPUs 1–7 at nice 10 rather than only the
+  supervisor; (c) the benchmark harness main thread, instruction CLI,
+  evaluator ROS client and sampler stay off the reserved safety CPU when the
+  ≥8-CPU placement topology is active, while the launch parent is deliberately
+  started first with the full CPU mask so `sim_node`/`safety_monitor_node` can
+  still select CPU0 themselves. Focused unit tests cover the sampler parser
+  (spaces/parentheses in `comm`), post-read sampler timing bound,
+  Ollama/llama-server matching, harness CPU mask/affinity and tokenizer thread
+  environment defaults. No safety threshold, stale timer, canary, validation
+  rule, collision margin, success definition, model/prompt/threshold or seed
+  was changed.
 - The runner propagates the thread environment to the unified launch, fault
   proxies and instruction CLI, passes `planner_num_thread=6` from committed
   `config/planning.yaml`, warms the local Ollama model with CPU-only
@@ -885,8 +923,11 @@ software map and does not alter any manifest hash.
   preserved) and the summary is refreshed. Regression tests cover CLI
   SIGINT cancellation, SIGINT→SIGTERM escalation, startup launch-group stop,
   partial metadata/sidecar preservation, timestamp-based active-attempt scoping
-  and argument forwarding. The final seed-1003 interruption completed with clean
-  launch shutdown returncode 0 and no invalid-context traceback.
+  and argument forwarding. Interruption metadata now also records the wrapper's
+  own script path and SHA-256 so evidence remains traceable even though the
+  wrapper is outside the manifest software-hash map. The final seed-1003
+  interruption completed with clean launch shutdown returncode 0 and no
+  invalid-context traceback.
 
 ### 19.2 Protocol validation and evaluator/accounting remediation
 
@@ -1001,3 +1042,116 @@ below, the `0929837f…` run root has 3 attempts and 9 not_run (statuses:
   manifest live attempts used the supervisor and produced clean shutdowns.
 - **All larger suites and held-out seeds 9001–9100 remain NOT RUN and
   untouched.**
+
+### 19.4 Host-conditioned runtime diagnostics and stabilization gate (FAILED / BLOCKED)
+
+A bounded diagnostic and stabilization-gate campaign was run after the
+corrected Smoke live attempts were blocked. No benchmark attempts were
+consumed, no safety threshold/canary/stale timer was altered, and all launches
+used development diagnostic scenarios only. Evidence is under
+`artifacts/benchmarks/diagnostics/task9cdiag/` (preserved, gitignored) and in
+the safety/monitor logs recorded under
+  `artifacts/benchmarks/diagnostics/task9cdiag/`.
+
+- **Host-level measurements:** the Windows/WSL2 host (16 GB physical RAM, WSL2
+  configured 10 GB/4 GB swap, 8 logical CPUs) was monitored from both sides.
+  Even while the Linux guest was nearly idle, the Windows host reported only
+  ~0.8–1.2 GB available physical RAM (90–96% physical load), 3–7 GB available
+  commit memory out of ~52 GB, and 20–96% host CPU busy with background
+  processes (editor, browser, OEM utilities and antivirus/paging activity).
+  During the gate run host CPU averaged 78.12% and peaked at 100%, host
+  physical load reached 96–99%, and available physical RAM fell from ~1.1 GB
+  to a minimum of **18 MB** while the stack started; commit headroom fell to
+  ~3.1 GB. Guest `/proc/pressure` CPU some-avg10 reached 64.5% during the
+  baseline diagnostic run; guest memory pressure was low (no guest swap-in/out
+  activity; guest MemAvailable stayed >3.5 GiB). WSL2 provides no CPU package
+  thermal telemetry, so thermal state remains unverified.
+- **Controlled CPU-load canary experiments (independent native processes per
+  CPU, 20 ms timer, 50 ms event threshold):** idle max gap 0.0228–0.0511 s.
+  Sweeps loading 2/4/5/6 guest CPUs gave max gaps 0.0304/0.0465/**1.706**/
+  0.0415 s; loading 7 CPUs gave a 1.985 s gap on the unloaded CPU0
+  (0.19–0.21 s on loaded CPUs) in one window and 0.047 s in an earlier
+  window; loading all 8 CPUs produced simultaneous 0.41–2.53 s gaps across
+  all eight CPUs. These results are non-monotonic across windows and track
+  host CPU/memory pressure rather than guest worker count: pure CPU load can
+  trigger episodic whole-VM multi-second pauses when the host is saturated,
+  and reducing active guest CPUs alone did not reliably eliminate them.
+- **Thread-limit effectiveness:** live process/thread audits confirmed the
+  committed thread caps and affinity: `sim_node`/`safety_monitor_node` on CPU0
+  (nice 0); motion/perception/scene/skill/planner/executive/readiness nodes on
+  CPUs 1–7 (nice 10); the launch parent remains unpinned by design; the
+  harness main thread and instruction CLI are pinned to CPUs 1–7 after launch.
+  `llama-server` (6 compute threads, 18 total threads) and `ollama` (14
+  threads) were pinned to CPUs 1–7 nice 10. `sim_node` created exactly two
+  `llvmpipe-*` threads (`LP_NUM_THREADS=2`) on CPUs 1–7; all auto/ROS nodes
+  inherited the single-thread OpenMP/BLAS/OpenCV and
+  `TOKENIZERS_PARALLELISM=false` environment (13–24 mostly idle DDS/Python
+  threads per node). Offline worker verification with the production resource
+  helper gave PyTorch intra-op 2 threads, inter-op 1, OpenCV 1 thread,
+  affinity CPUs 6–7 and nice +5, with 3 active threads after a tensor
+  operation; tokenizer batch threading dropped from 8 created threads to 0
+  with the tokenizer cap. Open3D/OMPL were not exercised live because the gate
+  latched before perception started; their OpenMP/BLAS environment caps are
+  inherited identically. No thread cap or affinity violation was found.
+- **Diagnostic run 1 (development sorting seed 1003, prior to gate):** startup
+  reached readiness in 15.47 s and a real inventory perception request ran
+  for >200 s. Per-CPU busy measurements showed CPU0 at 100% peak (mean 0.905,
+  84% of samples ≥0.90) shared by `sim_node` physics/state and the
+  `safety_monitor_node`, CPUs 6–7 at ~100% peak (0.78–0.80 mean, driven by
+  the two-thread perception worker pinned to CPUs 6–7 plus rendering/aux
+  work), and CPUs 1–5 at 0.51–0.60 mean. During perception, the safety monitor
+  recorded repeated scheduling gaps of 0.45–3.06 s and `sim_node` recorded
+  matching 0.95–3.06 s slow publish/control phases, culminating in a monitor
+  `ESTOP` on `joint_state_stale` (2.975 s wall) plus `clock_stall` and a
+  cancelled CLI (exit 7) with zero skills executed. These stalls occurred in
+  the real perception-inference phase with all safety caps active.
+- **Bounded stabilization gate (development `basic_pick_place` seed 1001,
+  after the fixes):** pre-warmup independent canaries showed no gap ≥0.05 s.
+  Real local Ollama warm-up (`qwen2.5:1.5b-instruct`, 6 compute threads pinned
+  to CPUs 1–7) took 50.02 s (vs ~23–29 s in earlier quiet windows) and
+  produced independent all-CPU canary stalls of 1.64–2.96 s at the peak of
+  model loading (max 2.9584 s) while host available RAM fell below 1 GB and
+  host CPU reached 90%+. The unified stack then reached `SYSTEM_READY` at
+  23.45 s, but the safety monitor observed `joint_state_stale` beginning at
+  11:27:48.756 UTC, transitioned to `FAULT` at 48.941 UTC (joint-state wall
+  age 1.170 s), and the simulator latched `ESTOP` at 50.706 UTC; the CLI
+  returned `SAFETY_NOT_NOMINAL` (exit 5) without submitting the instruction or
+  starting perception. Independent real stream gaps during the startup stall
+  were `/clock` 3.0531 s, `/joint_states` 3.1151 s and `/tf` 3.1637 s, while
+  independent per-CPU canaries over the same interval showed only a 0.3444 s
+  maximum stall (CPU0; 0.299–0.285 s on CPUs 1/3) and the monitor showed
+  0.310 s / 0.752 s scheduler gaps — i.e., the simulator publishing thread was
+  blocked internally rather than the whole VM being paused. `sim_node` logged
+  a single 2.911 s `physics_control_step` slow phase at 50.753 UTC. Shutdown
+  took 7.14 s, launch exited rc 0 under host 99–100% CPU/paging pressure, and
+  no stack processes remained.
+- **In-guest GIL contributor identified:** an offline probe of the headless
+  `CameraRenderer` used by `sim_node` showed that constructing the MuJoCo
+  EGL/llvmpipe renderer in the render-worker thread can hold the Python GIL
+  for **0.56–1.26 s** (heartbeat-thread stalls 0.5584 s and 1.2556 s;
+  construction wall 0.70–1.58 s), while subsequent frame renders (0.42–0.74 s)
+  released the GIL for the most part (heartbeat gaps <50 ms; a second
+  construction still stalled ~0.24 s). Because the render worker is a thread
+  inside `sim_node`, its first-render context creation can block the physics
+  and state-publishing threads in the same process; under host stalls this
+  extended to the 2.911 s physics step and 3.05–3.16 s ROS stream gaps that
+  triggered the startup latch. A separate process-isolated renderer (or
+  equivalent GIL-isolated render path) is the required architectural fix;
+  safety thresholds must not be relaxed to mask it.
+- **Gate result: FAILED/BLOCKED** (failures recorded: launch-window canary
+  0.3444 s ≥ 0.25 s; stream gaps ≥0.5 s; safety latch; perception not
+  started/completed; one slow-phase warning and two scheduling-gap warnings;
+  full-run canary 2.9584 s ≥ 0.25 s during model warm-up). No further
+  full-stack launches were attempted after the gate failure. Exact host
+  conditions required before retrying any live gate or benchmark execution:
+  sufficient physical RAM headroom for the WSL2 VM plus stack/models (observed
+  host minimum available RAM of ~0.8–1.2 GB at idle and 18 MB during startup
+  is insufficient; recommend a ≥32 GB host or closing host applications and
+  background scans to leave ≥6–8 GB physical RAM free during WSL2 stack/model
+  use), host CPU not saturated by other applications (loaded canary max
+  <0.25 s over 10 s in the target window, host CPU comfortably below 50%),
+  no heavy paging/commit pressure, and acceptable thermal conditions. The
+  renderer GIL isolation should also be addressed before re-attempting the
+  frozen live qualification; all other benchmark profiles, the deferred
+  populations, Standard/Extended, ablations and held-out evaluation remain
+  **NOT RUN** and held-out seeds 9001–9100 remain untouched.

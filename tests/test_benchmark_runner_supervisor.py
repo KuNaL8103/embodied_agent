@@ -187,6 +187,10 @@ def test_supervisor_sigterm_cancels_cli_and_classifies_infrastructure_metadata(t
     assert record["raw_pre_supervisor_outcome"]["outcome_category"] == "task_failure"
     assert record["supervisor_interruption"]["signal"] == "SIGTERM"
     assert record["supervisor_interruption"]["reason"] == "maintenance_timeout_test"
+    assert record["supervisor_interruption"]["supervisor_script"] == (
+        "scripts/benchmark_runner_supervised.py"
+    )
+    assert len(record["supervisor_interruption"]["supervisor_sha256"]) == 64
     assert "SUPERVISOR_SIGNAL_INTERRUPTION" in record["secondary_failure_categories"]
     case = json.loads((run_root / "cases" / "ep_startup.json").read_text(encoding="utf-8"))
     assert case["outcome_category"] == "infrastructure_interruption"
@@ -369,3 +373,14 @@ def test_supervisor_active_attempt_dirs_excludes_old_sessions(tmp_path):
     started_epoch = time.time() - 5
     active = supervisor_mod.active_attempt_run_dirs(run_root, started_epoch)
     assert active == [new_dir]
+
+
+def test_supervisor_identity_records_outer_wrapper_hash():
+    import hashlib
+
+    identity = supervisor_mod._supervisor_identity()
+    assert identity["supervisor_script"] == "scripts/benchmark_runner_supervised.py"
+    expected = hashlib.sha256(
+        (ROOT / "scripts/benchmark_runner_supervised.py").read_bytes()
+    ).hexdigest()
+    assert identity["supervisor_sha256"] == expected

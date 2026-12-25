@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ pytestmark = pytest.mark.unit
 REQUIRED_DOCS = [
     "README.md",
     "LICENSE",
+    "docs/ATTRIBUTION.md",
     "docs/ARCHITECTURE.md",
     "docs/BENCHMARKS.md",
     "docs/CHANGELOG.md",
@@ -118,3 +121,47 @@ def test_benchmark_instruction_families_cover_eleven_families():
     assert len(entries) == 11
     assert len({entry["id"] for entry in entries}) == 11
     assert all(entry["examples"] for entry in entries)
+
+
+def test_documentation_local_links_and_media_are_valid():
+    markdown_files = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+    link_pattern = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+    for path in markdown_files:
+        text = path.read_text(encoding="utf-8")
+        for match in link_pattern.finditer(text):
+            target = match.group(1).strip()
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            local = target.split("#", 1)[0].strip("<>")
+            if not local:
+                continue
+            resolved = (path.parent / local).resolve()
+            try:
+                resolved.relative_to(ROOT.resolve())
+            except ValueError:
+                pytest.fail(f"{path}: link target escapes repository: {target}")
+            assert resolved.exists(), f"{path}: broken local link: {target}"
+
+    media_dir = ROOT / "docs/media"
+    prose = (ROOT / "README.md").read_text(encoding="utf-8")
+    for path in sorted((ROOT / "docs").glob("*.md")):
+        prose += path.read_text(encoding="utf-8")
+    prose += (media_dir / "README.md").read_text(encoding="utf-8")
+    for asset in sorted(media_dir.iterdir()):
+        assert asset.is_file(), asset
+        assert asset.stat().st_size <= 3 * 1024 * 1024, f"media asset exceeds 3 MiB: {asset.name}"
+        if asset.name != "README.md":
+            assert asset.name in prose, f"unreferenced media asset: {asset.name}"
+
+
+def test_manifest_history_is_portable_and_has_no_absolute_home_paths():
+    history = ROOT / "benchmarks/manifests/manifest_history.jsonl"
+    entries = [
+        json.loads(line) for line in history.read_text(encoding="utf-8").splitlines() if line
+    ]
+    assert entries
+    for entry in entries:
+        archived_at = entry["archived_at"]
+        assert not Path(archived_at).is_absolute(), archived_at
+        assert archived_at.startswith("benchmarks/manifests/archive/"), archived_at
+        assert (ROOT / archived_at).is_file(), archived_at

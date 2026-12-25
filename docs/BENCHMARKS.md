@@ -1,17 +1,20 @@
 # Benchmark Architecture — embodied_agent
 
-**Status of full-system benchmarks: Smoke 12 executed (host-stall-dominated;
-see section 18); all larger profiles, cohorts, deferred populations, ablations
-and held-out evaluation remain NOT RUN.** Process-isolated headless rendering
-was implemented and verified offline/ROS (section 19.5); a host-resource
-preflight then blocked a full-stack stabilization retry, so no episodes were
-executed under the final refrozen manifests. The repository defines the evaluation
+**Release v0.1.0 benchmark status: Smoke 12 executed (host-stall-dominated; see
+section 18); corrected Smoke v2 live execution BLOCKED/PARTIAL (3 episodes,
+9 not_run; final manifest 0 attempts); all larger profiles, cohorts, deferred
+populations, ablations and held-out evaluation remain NOT RUN.**
+Process-isolated headless rendering was implemented and verified offline/ROS
+(section 19.5); a host-resource preflight then blocked a full-stack
+stabilization retry, so no episodes were executed under the final refrozen
+manifests. The repository defines the evaluation
 architecture, profiles, disjoint splits, instruction families, metric
 definitions, and planned ablations, and implements simulation/evaluation trace
-utilities. The frozen development Smoke 12 profile has been attempted in
-bounded batches and aggregated honestly, with severe external host-stall
-limitations; no other autonomous full-system benchmark episodes have been
-executed. Simulation and motion-planning component measurements/validations are
+utilities, versioned frozen manifests, a resumable bounded runner and
+independent system-level evaluation. The frozen development Smoke 12 profile has
+been attempted in bounded batches and aggregated honestly, with severe external
+host-stall limitations; no other autonomous full-system benchmark episodes have
+been executed. Simulation and motion-planning component measurements/validations are
 reported separately in [TESTING.md](TESTING.md) and the README; they are not
 full-system benchmark results. Motion-planning validations use controlled explicit obstacle/carry
 fixtures and frozen development seeds, not perception-driven tasks. Perception
@@ -163,13 +166,15 @@ under gitignored `artifacts/motion_planning/`.
 
 These are component validations on controlled explicit fixtures, not
 autonomous task benchmark results: the behavior-tree executive is implemented
-and bounded-qualified as a component (Section 12), the full benchmark runner
-remains planned, local symbolic planning is validated as a component (Section
-11), and all benchmark profiles/metrics and full-system ablations above remain
-**NOT RUN**. The motion-planning success/latency metric definitions in Section
-4 will be applied to held-out perception-driven tasks only after the integrated
-evaluation runner exists; development-seed controlled or recorded-observation
-results must not be reported as held-out benchmark performance. The frozen
+and bounded-qualified as a component (Section 12), the resumable benchmark
+runner and independent system evaluator are implemented and unit/qualification
+verified, local symbolic planning is validated as a component (Section 11), and
+all benchmark profiles/metrics and full-system ablations above remain
+**NOT RUN** except the host-stall-limited Smoke execution documented in Section
+18. The motion-planning success/latency metric definitions in Section 4 remain
+reserved for the unexecuted benchmark populations; development-seed controlled
+or recorded-observation results must not be reported as held-out benchmark
+performance. The frozen
 Smoke 12 profile was subsequently executed in bounded batches (host-stall-
 dominated; section 18); all larger benchmark profiles, cohorts, deferred
 populations, ablations and held-out evaluation remain **NOT RUN**.
@@ -982,14 +987,14 @@ path and SHA-256 in interruption metadata for traceability.
   profiles were not executed or content-modified; only hash rebinding occurred
   on refreeze.
 
-### 19.3 Live corrected Smoke v2 execution under final manifest `0929837f…`
+### 19.3 Live corrected Smoke v2 execution under preserved executed manifest `0929837f…`
 
 **Pre-execution reconciliation:** the earlier statement "0 final-manifest
 attempts, 11/12 not_run" mixed two run roots: the single pre-final corrected-
 protocol attempt belonged to superseded manifest hash `5cd763e5…` (that run
-root had 1 attempt and 11 not_run), while the final manifest `0929837f…` run
-root was empty (12/12 episodes pending). After the final-manifest bounded run
-below, the `0929837f…` run root has 3 attempts and 9 not_run (statuses:
+root had 1 attempt and 11 not_run), while the then-final manifest `0929837f…`
+run root was empty (12/12 episodes pending). After the bounded run below, the
+`0929837f…` run root has 3 attempts and 9 not_run (statuses:
 `error=2`, `cancelled=1`, `not_run=9`; complete=false; aggregation_status
 `PARTIAL`). The archived `5cd763e5…` attempt remains preserved separately.
 
@@ -1063,9 +1068,8 @@ A bounded diagnostic and stabilization-gate campaign was run after the
 corrected Smoke live attempts were blocked. No benchmark attempts were
 consumed, no safety threshold/canary/stale timer was altered, and all launches
 used development diagnostic scenarios only. Evidence is under
-`artifacts/benchmarks/diagnostics/task9cdiag/` (preserved, gitignored) and in
-the safety/monitor logs recorded under
-  `artifacts/benchmarks/diagnostics/task9cdiag/`.
+the gitignored `artifacts/benchmarks/diagnostics/` evidence directory and the
+safety/monitor logs preserved alongside it.
 
 - **Host-level measurements:** the Windows/WSL2 host (16 GB physical RAM, WSL2
   configured 10 GB/4 GB swap, 8 logical CPUs) was monitored from both sides.
@@ -1180,7 +1184,7 @@ manifest: the bounded host-resource preflight (Windows host telemetry + guest
 resources + runner scheduler canary) failed its documented host conditions, so
 the run was correctly stopped before launch and zero benchmark attempts were
 consumed. Evidence is preserved under gitignored
-`artifacts/benchmarks/diagnostics/task9ciso/` and
+`artifacts/benchmarks/diagnostics/` and
 `artifacts/simulation/rendering_process/`.
 
 - **Architecture:** the renderer is a `multiprocessing` `spawn` child that
@@ -1235,18 +1239,21 @@ consumed. Evidence is preserved under gitignored
   7615 MiB and scheduler canary max gap 43.7 ms, but the documented host
   requirement of ≥6–8 GiB free *host physical* RAM, no heavy host memory/commit
   pressure/paging, and verified thermal headroom was not met (and CPU thermal
-  telemetry is unavailable in WSL2). Decision recorded in
-  `artifacts/benchmarks/diagnostics/task9ciso/host_gate/host_gate_decision.json`:
-  do not launch the full stack or stabilization gate; preserve blocked
-  evidence; Smoke attempts remain 0 consumed under the final manifest.
-- **Verification:** Ruff check/format clean (295 files); 518 unit passed (75
-  deselected, 11 warnings, 52.37 s); 50 architecture passed (12.76 s); 16 sim
-  non-render passed (55.65 s); 12 render passed (49.27 s, including the 3 new
-  offline process tests and ROS crash-isolation test); 45 integration
-  non-render/non-model passed (220.60 s); `colcon build --symlink-install`
-  10 packages 63 s; `colcon test` 22 tests 0 errors/0 failures/0 skipped
-  (38.1 s); manifest `verify` PASS (live hashes, protocol validation, overlap
-  audit); `git diff --check` clean. No host-contention flakes occurred in this
-  final clean run. Full-stack compilation of the stack/perception models was
-  not re-run because model code/pins were untouched; all larger suites remain
-  **NOT RUN**.
+  telemetry is unavailable in WSL2). The host-preflight decision preserved in
+  the gitignored diagnostics evidence (including blocking reasons and
+  guest/runner measurements) was: do not launch the full stack or stabilization
+  gate; preserve blocked evidence; Smoke attempts remain 0 consumed under the
+  final manifest.
+- **Final v0.1.0 verification (2026-12-25):** Ruff check/format clean (295
+  files); **521 unit passed** (75 deselected, 11 warnings, 45.75 s, including
+  documentation-link/media/manifest-history hygiene tests); **50 architecture
+  passed** (12.32 s); **16 sim non-render passed** (52.00 s); **12 render
+  passed** (48.59 s, including the 3 offline process tests and ROS
+  crash-isolation test); **45 integration non-render/non-model passed**
+  (222.23 s); **2 real pretrained-model tests passed** (153.28 s, real pinned
+  pipeline and ROS action with local snapshots); `colcon build --symlink-install`
+  10 packages (75 s); `colcon test-result --verbose` 22 tests, 0 errors/
+  failures/skipped (47.2 s); manifest `verify` PASS (live hashes, protocol
+  validation, overlap audit); documentation link/media checks and
+  `git diff --check` clean. No host-contention flakes occurred in this final
+  clean run. All larger benchmark suites remain **NOT RUN**.

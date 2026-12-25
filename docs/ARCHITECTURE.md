@@ -43,10 +43,11 @@ Target operating system: Ubuntu 24.04 LTS, Python 3.12, ROS 2 Jazzy.
 Primary validated profile: **CPU-only**. GPU acceleration is optional and must
 be explicitly enabled by a resource profile.
 
-## 2. End-to-end pipeline (perception, scene, planning, executive, skills, and motion implemented; full benchmark runner planned)
+## 2. End-to-end pipeline (perception, scene, planning, executive, skills, motion, unified bringup and benchmark infrastructure implemented)
 
-The autonomy pipeline is shown below; the behavior-tree executive is
-implemented and the full benchmark runner remains planned. Perception (pinned Grounding DINO Tiny +
+The autonomy pipeline is shown below; the behavior-tree executive, unified
+bringup, instruction CLI, versioned manifests, resumable benchmark runner and
+independent evaluator are implemented. Perception (pinned Grounding DINO Tiny +
 SAM 2.1 Hiera Tiny in an isolated worker process), RGB-D scene understanding
 (metric reconstruction, localization/geometry, tracking, spatial relations,
 validated scene graph, depth-derived unknown obstacles, and collision-payload
@@ -141,7 +142,7 @@ Node implementation status:
 | `skill_server_node` | **Implemented and verified** (`embodied_skills`); thin `/skills/execute` action over ROS-independent skill cores |
 | `task_planner_node` | **Implemented and verified** (`embodied_task_planning`); thin `PlanTask` action over ROS-independent deterministic grounding/validation/bounded-repair core and local Ollama loopback client |
 | `executive_node` | **Implemented** (`embodied_executive`); thin `ExecuteInstruction` action, `/bt/snapshot` service, `/executive/status` topic over ROS-independent py_trees executive core |
-| `eval_node` | Planned; `embodied_eval` trace/hashing/client utilities implemented |
+| `eval_node` | Standalone ROS evaluation node not implemented; the evaluator, manifests, resumable runner and bounded CLI tooling are implemented in `embodied_eval` and `scripts/validation/` |
 
 ### `embodied_perception` subsystem
 
@@ -620,7 +621,7 @@ ordinary `NOMINAL` messages or older diagnostics.
 | `embodied_task_planning` | `ament_python` | Deterministic instruction grounding/ambiguity guards, strict symbolic schemas, local Ollama schema-constrained client, symbolic validation, bounded repair, `PlanTask` ROS action node | **Implemented & verified** |
 | `embodied_executive` | `ament_python` | Reactive py_trees behavior-tree execution, task lifecycle, blackboard/trace, runtime revalidation, bounded recovery policies, cancellation, safe termination, independent goal verification, ExecuteInstruction/bt snapshot/status interfaces | **Implemented & locally/CI verified (bounded live qualification recorded in testing docs)** |
 | `embodied_bringup` | `ament_python` | Launch files (`sim.launch.py`, `motion.launch.py`, `perception.launch.py`, `scene.launch.py`, `skills.launch.py`, `planning.launch.py`, `executive.launch.py`), RViz config, system configuration, environment probe | **Launch/RViz + verified `env_probe`** |
-| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, independent planning outcome/symbolic metrics, evaluation-only fault injection proxies/recorder/sim-fault client | **Utilities + perception/scene/planning metrics + evaluation-only fault injection implemented; full benchmark runner planned** |
+| `embodied_eval` | `ament_python` | Independent evaluation utilities: hashing, versioned trace recording, evaluator-side mask-capable ground-truth client, perception matching/metrics, independent scene localization/geometry/relation/unknown-obstacle metrics, independent planning outcome/symbolic metrics, system metrics/outcome categories and public-scene evaluation, benchmark manifest validation, evaluation-only fault injection proxies/recorder/sim-fault client | **Implemented and verified; resumable bounded runner and manifest tooling in `scripts/validation/`; dedicated ROS `eval_node` not implemented** |
 
 ## 5. Architectural decisions
 
@@ -1171,7 +1172,8 @@ layer over the existing subsystems:
   BENCHMARKS.md). Corrected Smoke v2 is protocol-validated; its preserved
   executed hash is `0929837f…`; the refrozen binding after runtime diagnostic
   fixes was `39998020…` (archived), and the final refrozen binding after
-  process-isolated rendering changes is `e4c7ebd6…`. Final-manifest bounded live execution attempted seeds
+  process-isolated rendering changes is `e4c7ebd6…`. The preserved executed
+  manifest's bounded live execution attempted seeds
   1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
   rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause monitor
   latches (1001/1002 readiness `joint_state_stale`; 1003 initial-observation

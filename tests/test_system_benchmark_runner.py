@@ -737,9 +737,9 @@ def test_resource_sampler_uses_post_read_timestamps_and_never_exceeds_host_cpus(
 
 
 def test_ollama_process_matcher_includes_spawned_llama_server_runner():
-    assert runner._is_ollama_process("ollama", "/home/u/.local/bin/ollama serve")
+    assert runner._is_ollama_process("ollama", "/opt/example/.local/bin/ollama serve")
     assert runner._is_ollama_process(
-        "llama-server", "/home/u/.local/opt/lib/ollama/llama-server --model x"
+        "llama-server", "/opt/example/.local/opt/lib/ollama/llama-server --model x"
     )
     assert runner._is_ollama_process("python3", "/tmp/ollama/llama-server --port 1")
     assert not runner._is_ollama_process("python3", "python3 scripts/instruction_cli.py")

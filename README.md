@@ -13,94 +13,81 @@ Framework Using MuJoCo, ROS 2 Jazzy, and Pretrained Foundation Models.**
 [Benchmarks](docs/BENCHMARKS.md) ·
 [Roadmap](docs/ROADMAP.md) ·
 [Changelog](docs/CHANGELOG.md) ·
-[Troubleshooting](docs/TROUBLESHOOTING.md)
+[Troubleshooting](docs/TROUBLESHOOTING.md) ·
+[Attribution](docs/ATTRIBUTION.md)
 
-> **Project status:** validated simulation and ROS 2 integration, implemented
-> event-driven open-vocabulary visual perception, implemented RGB-D 3D scene
-> understanding and spatial reasoning, implemented kinematics,
-> collision-aware motion planning, trajectory control, and independent safety
-> supervision, implemented reusable geometric manipulation skills, and
-> implemented local LLM symbolic task planning with deterministic grounding,
-> ambiguity guards, strict schema/semantic validation, and bounded repair. The
-> repository implements a MuJoCo Franka Panda tabletop simulation owned by
-> `sim_node` with deterministic seeded scenarios, calibrated RGB-D/TF, feedback
-> joint-trajectory and gripper controllers, contact monitoring, safety
-> latching/reset, and an isolated evaluation boundary; `embodied_perception`
-> (pinned local Grounding DINO Tiny + SAM 2.1 Hiera Tiny inference worker,
-> `/perception/detect`, synchronized observation buffer, color/region logic,
-> RLE masks, ambiguity handling, debug images), `embodied_scene` (calibrated
-> reconstruction, geometry/unknown-obstacle estimation, persistent tracking,
-> deterministic spatial relations, scene graphs, collision payloads,
-> `/scene/*`), `embodied_motion` (FK/Jacobians, Mink IK, isolated planning
-> scene, collision checking, OMPL RRT-Connect, direct baseline, TOPPRA timing,
-> trajectory validation/execution, independent safety monitor, `/motion/*`),
-> `embodied_skills` (deterministic grasp/placement synthesis, holding/contact/
-> verification state, catalog skill cores, `/skills/execute`), and
-> `embodied_task_planning` (deterministic instruction/reference grounding,
-> ambiguity/missing/infeasible/unsafe guards before generation, strict Pydantic
-> schemas over catalog skills, schema-constrained local Ollama generation,
-> symbolic validation, bounded repair, and `/planner/plan_task`). Frozen
-> development-set symbolic-planning evaluation compares two compact CPU models
-> with independent metrics, calibrated/tuned on a separate split, and validates
-> real-model ROS behavior including busy/stale/scene-change/cancellation/timeout
-> handling; the selected model achieved 43/46 (93.5%) frozen outcomes and the
-> comparison model 46/46 (100.0%) with higher latency/memory cost; and
-> `embodied_executive` provides a reactive `py_trees` behavior-tree executive
-> with runtime revalidation, holding/scene reconciliation, bounded recovery
-> policies, safe termination, independent fresh-observation goal verification,
-> cancellation, tracing and `/bt/snapshot` (plus evaluation-only fault injection
-> in `embodied_eval`). The unified full-system bringup (`system.launch.py`),
-> readiness probe, user-facing instruction CLI, versioned benchmark manifests,
-> resumable bounded benchmark runner and independent system-level evaluator are
-> implemented and locally verified; the default `eval_mode=false` unified
-> startup audit passed and bounded end-to-end live instruction qualification
-> passed on development seed 1012 with real local models, fresh public
-> scene-graph independent evaluation, `NOMINAL` final safety and clean shutdown.
-> The frozen full-system **Smoke 12** profile was executed (12/12 scheduled
-> episodes attempted, 18 preserved attempts including six one-time pre-
-> instruction retries, 12/12 terminal records); results are severely
-> host-stall-dominated (1/12 independent task success, no skill executions) and
-> are documented honestly in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). The
-> consolidated 80-episode cohort, deferred populations, Standard/Extended
-> held-out profiles, ablations and held-out evaluation remain **NOT RUN**.
-> Corrected Smoke v2 protocol validation passes with zero errors, but its live
-> execution remains BLOCKED/PARTIAL (3 `infrastructure_interruption` attempts,
-> 9 `not_run`) under external WSL2 host stalls. A subsequent bounded
-> host-conditioned diagnostic and stabilization gate failed under severe host
-> resource pressure (host physical RAM available fell to 18 MB, host physical
-> load reached 99%, CPU 100%; independent canaries saw 1.6–2.96 s all-CPU
-> pauses during local model warm-up and 0.34 s during startup) and identified an
-> additional in-guest contributor: MuJoCo EGL/llvmpipe renderer context
-> construction in the `sim_node` render-worker thread could hold the Python GIL
-> for ~0.56–1.26 s, stalling same-process physics/state publication (observed
-> 2.911 s control step and 3.05–3.16 s `/clock`/`/joint_states`/`/tf` gaps at
-> startup, triggering the independent monitor's `joint_state_stale` latch).
-> No live benchmark episode was completed and no safety threshold was changed.
-> Fixes committed from this diagnosis: post-read `/proc` timestamps in the CPU
-> resource sampler (eliminating impossible >CPU-count core totals), placement
-> matching for the spawned `llama-server` runner process, explicit
-> `TOKENIZERS_PARALLELISM=false` (preventing an 8-thread tokenizer rayon pool),
-> and keeping the benchmark harness/instruction CLI/evaluator client off the
-> reserved safety CPU while preserving CPU0 for `sim_node`/safety monitoring.
-> **Headless rendering is now process-isolated** (default spawned renderer child
-> with its own MuJoCo model/mirror data/EGL context, immutable snapshot exchange,
-> latest-only queue, generation/scenario filtering, in-process reset reload,
-> bounded failure/crash diagnostics, no auto-restart loop, renderer affinity off
-> the safety CPU and forced llvmpipe/math/vision thread caps). Offline and ROS
-> tests verified bit-exact RGB/depth/camera pose/calibration/timestamp
-> equivalence, parent heartbeat 0 ms vs 14.5 ms control during renderer
-> startup/frame work, 0.601 s child startup, 14 frames at 2.068 Hz with zero
-> failures and max `/clock`/`/joint_states`/`/tf` gaps of 32.1/32.0/32.4 ms in a
-> `sim_node`-only probe, and safety services under 0.5 s with no auto-restart
-> after renderer `SIGKILL` (fresh renderer PID after explicit reset). A
-> post-isolation bounded host-resource preflight observed Windows host free
-> physical RAM 1186.5–1309.8 MiB of 15676.8 MiB, physical load 91–92%, commit
-> headroom 4273 MiB, and no WSL2 thermal telemetry, so the full-stack
-> stabilization gate and benchmark execution remain **BLOCKED** without launch;
-> no benchmark attempts were consumed under the final refrozen manifests.
-> Remaining retry prerequisites are external host physical RAM/CPU/thermal
-> headroom as documented in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) Section
-> 19.5; all larger suites and held-out evaluation remain **NOT RUN**.
+> **Release v0.1.0 — training-free, language-guided robotic manipulation in simulation.**
+> A local-first robotics framework combining a MuJoCo Franka Panda tabletop
+> simulation, ROS 2 Jazzy, calibrated RGB-D, pinned local foundation models,
+> deterministic motion planning and symbolic validation. CPU-only execution is
+> the validated profile; no model training/fine-tuning, paid APIs, cloud
+> services, or physical robot hardware are required.
+>
+> **Implemented and verified:**
+> - **Simulation and ROS 2:** single-owner `sim_node` physics/state, seeded
+>   procedural tabletop scenes, process-isolated headless EGL/llvmpipe RGB-D
+>   rendering, TF/clock/joint-state streams, trajectory and gripper controllers,
+>   contact monitoring, latched safety/e-stop with explicit reset, and an
+>   evaluation-only privileged boundary.
+> - **Perception and scene understanding:** event-driven Grounding DINO Tiny +
+>   SAM 2.1 Hiera Tiny inference in a dedicated worker process, deterministic
+>   color/region and RLE-mask handling, calibrated RGB-D reconstruction,
+>   geometry/localization, depth-derived unknown obstacles, persistent tracking,
+>   deterministic spatial relations and validated scene graphs.
+> - **Planning, skills and autonomy:** Mink IK, isolated collision scene, OMPL
+>   RRT-Connect, TOPPRA timing, validated trajectory execution, independent
+>   safety monitor, reusable geometric manipulation skills with holding-state
+>   management, local Ollama/Qwen schema-constrained symbolic planning with
+>   deterministic validation/repair, and a reactive `py_trees` behavior-tree
+>   executive with bounded recovery, cancellation, tracing and fresh-
+>   observation goal verification.
+> - **System tooling:** unified `system.launch.py` bringup, readiness probe,
+>   instruction CLI, versioned hash-bound benchmark manifests, resumable bounded
+>   runner, process-isolated renderer diagnostics and independent system-level
+>   evaluation (evaluator-only ground truth or `eval_mode=false` fresh public
+>   scene graph).
+>
+> **Verified evidence (component and bounded qualifications — not a reliability
+> benchmark):** RGB-D calibration error ≤1.504 mm; Mink IK 40/40; OMPL plans and
+> ROS execution 50/50 obstacle-free + 50/50 obstacle cases; perception final
+> 40/40 frozen ROS scenes with core-category recall 88.6–100% and matched-mask
+> IoU 0.970 (overall precision 54.3%); scene understanding 40/40 offline and
+> 20/20 live perception→scene→motion with zero unintended contacts; controlled
+> physical fixture 76/80 (95.0%, disclosed non-autonomous); fresh live
+> manipulation pilot 5/5 cases / 9/9 skills; frozen local symbolic planning
+> 43/46 (93.5%) for the selected compact CPU model (comparison 46/46 with
+> higher resource cost); bounded executive qualification 13/13 current cases
+> (2 nominal + 11 evaluation-only fault scenarios); and one bounded unified
+> end-to-end qualification on development seed 1012 (`eval_mode=false`) in
+> 461.5 s with independent fresh public-scene evaluation, `NOMINAL` final safety
+> and zero operator resets. See [Verified results summary](#verified-results-summary)
+> and [docs/TESTING.md](docs/TESTING.md) for provenance, sample sizes, preserved
+> failures and limitations.
+>
+> **Benchmark status:** the original frozen full-system Smoke 12 profile was
+> attempted in bounded batches and is severely **host-stall-dominated**
+> (12/12 episodes terminal, 18 attempts, one independent task success from a
+> pre-existing spatial relation, zero skill executions); corrected Smoke v2
+> protocol validation passes with zero findings, but live execution is
+> **BLOCKED/PARTIAL** (3 scheduled episodes recorded under the preserved
+> executed manifest: 3 `infrastructure_interruption`, 9 `not_run`; the final
+> refrozen manifest has **0 attempts**). The consolidated 80-episode physical
+> cohort, deferred nominal 20, deferred fault 33, Standard 50, Extended 100,
+> configured ablations and held-out evaluation remain **NOT RUN**; held-out
+> seeds `9001–9100` are untouched. Process-isolated rendering is implemented and
+> verified offline/ROS, removing the previous in-guest GIL stall, but external
+> WSL2 host resource pressure remains the blocker: a post-isolation preflight
+> measured Windows host free physical RAM 1186.5–1309.8 MiB of 15676.8 MiB,
+> physical load 91–92%, commit headroom 4273.4 MiB and no CPU thermal telemetry,
+> so no full-stack stabilization launch was attempted. A quieter host with
+> adequate physical RAM/CPU/thermal headroom is required before further live
+> benchmark execution; no safety threshold, canary, seed, criterion or retry
+> policy was weakened.
+>
+> **License:** project code is Apache-2.0 (see [LICENSE](LICENSE)); third-party
+> dependency and model/asset attribution is documented in
+> [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md). Model weights and external assets
+> are gitignored and never committed.
 
 ## Project overview
 
@@ -135,6 +122,46 @@ collection is part of the design.
 - **Minimal architecture:** direct MuJoCo physics, Mink inverse kinematics, OMPL
   motion planning, and one selected trajectory-timing dependency (TOPPRA).
 
+## Verified results summary
+
+All figures below are genuine measured component results or explicitly bounded
+qualifications on the CPU-only profile. They are **not** full-system held-out
+benchmark results; detailed protocols, sample sizes, preserved failures and
+caveats are in [docs/TESTING.md](docs/TESTING.md),
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md) and
+[docs/media/README.md](docs/media/README.md).
+
+| Area | Verified result | Scope / provenance |
+| --- | --- | --- |
+| Environment and build | 10 ROS 2 packages build with `colcon`; 22 package tests pass; pinned CPU-only environment audited | Ubuntu 24.04.4, Python 3.12.3, ROS 2 Jazzy; CPU-only profile |
+| RGB-D calibration | Max noise-free back-projection error **1.504 mm** (target ≤2 mm); rendered depth error ≤0.0002 mm; calibrated intrinsics `fx=fy=579.4113`, `cx=319.5`, `cy=239.5` | Configured 640×480 camera; deterministic calibration scene |
+| Motion planning and control | Mink IK **40/40**; OMPL RRT-Connect **50/50** obstacle-free + **50/50** obstacle plans timed; ROS trajectory execution **50/50 + 50/50** with zero unintended contacts/collisions/safety escalations; **100/100** timing validations with zero limit violations; controlled carried-object transport succeeded | Frozen development seeds; explicit obstacle/carry fixtures; component validation |
+| Open-vocabulary perception | Final ROS validation **40/40 scenes**; core recall: block family 98.6% (71/72), cube 100% (54/54), rectangular block 94.4% (17/18), cylinder 88.6% (39/44), container 97.5% (39/40); overall detection precision 54.3%, recall 84.1%; matched-mask IoU mean 0.970; color conditional accuracy 97.3%; targeted queries 6/6; safety/concurrency checks 12/12 | Real pinned Grounding DINO Tiny + SAM 2.1 Hiera Tiny on frozen development scenes; evaluator masks; modest overall precision disclosed |
+| RGB-D scene understanding | Offline **40/40** scenes; 219/238 visible ground-truth instances matched (92.0%); XY median error **4.04 mm** (p95 6.48 mm); height median 0.030 mm; support accuracy 100%; spatial-relation conditional accuracy 97.23% with zero contradictions; unknown obstacles covered 19/19 unmatched GT; live ROS perception→scene→motion **20/20** with zero unintended contacts | Frozen development scenes; single-view calibrated RGB-D; 20 live cases; independent evaluator metrics |
+| Manipulation skills | Controlled physical fixture **76/80 success (95.0%)** with all family thresholds met (disclosed non-autonomous fixture); fresh perception-driven live ROS pilot **5/5 cases / 9/9 skills SUCCESS**; bounded one-episode runtime qualification **1/1 SUCCESS** (516.31 s) | Real MuJoCo contact physics; live pilot `eval_mode=false`; evidence preserved including failed/host-stalled attempts |
+| Local symbolic planning | Frozen 46-case/20-family development evaluation: selected `qwen2.5:1.5b-instruct` **43/46 (93.5%)** outcomes correct, feasible plans 25/28, post-repair semantic valid 89.3%, wall mean 31.3 s, peak Ollama RSS 2537 MiB; comparison `qwen3:1.7b` **46/46 (100.0%)**, wall mean 37.5 s, peak RSS 6138 MiB; calibration 8/8 both; real-model ROS validation 10/10 checks | Separate 8-case calibration + frozen development manifest `cabcfefe…`; 28 model-planned + 18 deterministic guards; no execution by planner; held-out not used |
+| Behavior-tree executive | **13/13 current qualification cases PASS**: 2/2 nominal real-model flows (`SUCCESS`, fresh `inside`/`left_of` verified) + 11/11 evaluation-only fault scenarios; 43 preserved attempt snapshots; one nominal pre-completion host-pause stop recovered by disclosed bounded explicit operator reset | Development seeds 1011/1012/1049; fault proxies/physical injection recorded separately; not a randomized nominal/fault population |
+| Unified-system qualification | **PASS** on development seed 1012 (`basic_pick_place`, `eval_mode=false`): autonomous pick/place `SUCCESS`; independent fresh public scene-graph evaluation passed geometry/floor/`inside` checks without privileged ground truth; final safety `NOMINAL`, zero contact faults, zero operator resets; **461.5 s** episode / **404.9 s** CLI; clean runtime boundary | Single bounded unified qualification; prior host-stall attempts preserved; not a benchmark population |
+| Process-isolated headless renderer | Child startup 0.601 s, 320×240 RGB-D frame 377.0 ms vs 378.1 ms direct; bit-exact RGB/depth and exact camera pose/calibration/timestamps; parent heartbeat max gap **0.0 s** vs 14.5 ms control; child RSS 474.4 MiB; 6 child threads on CPUs 1–7 with forced thread caps; `sim_node`-only probe max `/clock`/`/joint_states`/`/tf` gaps 32.1/32.0/32.4 ms, 14 frames at 2.068 Hz, zero failures; ROS renderer-`SIGKILL` isolation and explicit-reset recovery verified | Offline/ROS tests; default `simulation.rendering.backend: process`; live benchmark retry remains host-blocked |
+
+### Benchmark status at a glance
+
+| Profile / cohort | Status |
+| --- | --- |
+| Full-system Smoke 12 (`full_system_instruction_smoke_v1`, executed manifest `b4395f69…`) | **EXECUTED — host-stall-dominated:** 12/12 episodes terminal, 18 preserved attempts, 1/12 independent success from a pre-existing relation, 0 skill executions; not a reliability estimate |
+| Corrected Smoke v2 (`full_system_instruction_smoke_v2`) | **BLOCKED / PARTIAL:** protocol validation passes; preserved executed manifest `0929837f…` recorded 3 `infrastructure_interruption` / 9 `not_run`; final refrozen manifest `e4c7ebd6…` has 0 attempts due host-resource gate |
+| Consolidated 80-episode physical manipulation cohort (`physical_manipulation_consolidated_v2`, current hash `92014743…`) | **NOT RUN** |
+| Deferred nominal population (20) and repeated fault population (33) | **NOT RUN** |
+| Standard (50 held-out) and Extended (100 held-out) instruction profiles | **NOT RUN** (seeds `9001–9100` untouched) |
+| Configured ablations (22 episodes) and held-out evaluation | **NOT RUN** |
+
+Live benchmark retry prerequisites are environmental: a quieter host with
+adequate free physical RAM (recommended ≥6–8 GiB free on a ≥32 GiB host, with
+no heavy paging/commit pressure), quiet loaded scheduler canary (<0.25 s), and
+verified thermal headroom. The validated CPU-only stack, process-isolated
+renderer and evaluation pipeline are ready for that execution; no benchmark
+result is claimed until episodes actually run.
+
 ## System architecture
 
 The target architecture separates simulation, perception, scene understanding,
@@ -154,14 +181,17 @@ flowchart TB
     PLAN --> EXEC[Trajectory executor + safety monitor]
     EXEC --> SIM[sim_node: MuJoCo Franka Panda / ROS 2 Jazzy]
     SIM --> BT
+    SIM -->|immutable snapshots| RENDER[Process-isolated headless renderer\nprivate model/mirror data/EGL context]
+    RENDER -->|RGB-D frames| SIM
     SIM -. eval_mode only .-> EVAL[Independent evaluator]
 ```
 
-Design decisions D1–D12 cover single live actuator ownership, simulation time,
+Design decisions D1–D13 cover single live actuator ownership, simulation time,
 event-driven perception, an isolated planning model, reusable skills,
 deterministic ambiguity handling, privileged-state isolation, reactive behavior
-trees, spatial/RGB-D conventions, inference isolation, and minimal dependencies.
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+trees, spatial/RGB-D conventions, inference isolation, minimal dependencies, and
+process-isolated headless rendering (D13). See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [docs/INTERFACES.md](docs/INTERFACES.md).
 
 ## Current capabilities
@@ -1574,23 +1604,23 @@ Detailed test categories, commands, CI coverage, and measured results are in
 | Check | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | PASS (`All checks passed!`; 295 files formatted) |
-| Unit tests (`pytest -m unit tests`) | **518 passed** (75 deselected, 11 warnings, 52.37 s final clean run; includes process-renderer config/validation tests and existing suites) |
-| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **50 passed** (12.76 s; includes process-isolated renderer boundary/default/immutable-input checks plus existing privileged/ownership/isolation checks) |
-| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (55.65 s) |
-| RGB-D calibration/rendering tests (`pytest -m render tests`) | **12 passed** (49.27 s; local headless EGL; includes process-isolation equivalence/GIL/affinity/reload/crash tests and ROS crash-isolation/recovery) |
-| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **45 passed** (220.60 s) |
+| Unit tests (`pytest -m unit tests`) | **521 passed** (75 deselected, 11 warnings, 45.75 s final clean run; includes documentation-link/media/history hygiene tests, process-renderer config/validation tests and existing suites) |
+| Architecture boundary tests (`pytest -m architecture tests/architecture`) | **50 passed** (12.32 s; includes process-isolated renderer boundary/default/immutable-input checks plus existing privileged/ownership/isolation checks) |
+| Headless simulation-core tests (`pytest -m "sim and not render" tests`) | **16 passed** (52.00 s) |
+| RGB-D calibration/rendering tests (`pytest -m render tests`) | **12 passed** (48.59 s; local headless EGL; includes process-isolation equivalence/GIL/affinity/reload/crash tests and ROS crash-isolation/recovery) |
+| ROS integration tests (`pytest -m "integration and not render and not models" tests`) | **45 passed** (222.23 s) |
 | Unified startup audit (`system_qualification.py startup-audit`) | **PASS** on `eval_mode=false`: all 9 nodes present, `/system/ready` reached (20.4 s from preflight start including 5 s scheduler canary; 27.2 s total audit wall), safety/monitor `NOMINAL`, zero privileged services/topics and zero autonomous privileged clients, clean shutdown and no remaining autonomy processes |
 | Bounded end-to-end live instruction qualification (`system_qualification.py run-qualification`) | **PASS — COMPLETE** on development seed 1012 (`basic_pick_place`, real local `qwen2.5:1.5b-instruct`, `eval_mode=false`, manifest hash `03a55da6…`, 461.5 s episode / 404.9 s CLI): autonomous `SUCCESS` with verified fresh `inside` goal; independent fresh public scene-graph evaluation passed (`privileged_ground_truth_used=false`, target footprint inside container interior, on-floor tolerance, `inside` relation `ASSERTED`); final safety `NOMINAL`, zero contact faults, trace + `/bt/snapshot`, clean runtime boundary and no remaining autonomy processes at teardown (perception_node required launcher SIGINT→SIGTERM escalation under load); zero operator resets. Previous attempts preserved (two startup host-pause readiness timeouts and one safe host-pause `ESTOPPED` stop); a noisy host window was blocked by preflight. Behavioral benchmark results are in the Smoke row below. |
 | Full-system Smoke 12 benchmark execution (`full_system_instruction_smoke_v1`, executed manifest hash `b4395f69…` preserved in archive; refrozen hash `88209efb…` also archived) | **EXECUTED — host-stall-dominated:** 12/12 scheduled episodes attempted in bounded 1-episode batches; 18 preserved attempts (12 first + 6 one-time pre-instruction retries exhausted), 12/12 terminal records, 0 not_run. Outcomes: `success=1` (seed 1002 independent `left_of` already true initially; autonomous `PERCEPTION_NEEDED`/0 steps — discrepancy documented), `failed=7`, `error=3`, `safety_stopped=1`; 0 skill executions, 0 contact faults, 0 operator resets, 0 auto-cleared e-stops; 10 primary `HOST_SCHEDULING_STALL` episodes; host stalls 18/18 attempts, max gap 4.7431 s; peak RSS 5119.62 MiB, min available 3216.3 MiB, peak load1 13.995; thermal unavailable WSL2. Reporting defects fixed (fault-injection count, host-pause count, error ratio, instruction-submitted metadata) with regression tests; per-family/per-episode tables and protocol findings in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). All larger suites/held-out remain **NOT RUN**. |
-| Corrected Smoke v2 protocol/runtime execution (`full_system_instruction_smoke_v2`, preserved executed hash `0929837f…` archived; current refrozen hash `e4c7ebd6…` not executed; pre-final attempt preserved under archived hash `5cd763e5…`) | **BLOCKED/PARTIAL — host-stall-dominated:** static protocol validator passes corrected v2 (preserved v1 fails 87 findings); final-manifest bounded run attempted seeds 1001–1003 (first attempts only, 0 retries) and stopped per bounded host-stall rule after three consecutive episodes with primary `HOST_SCHEDULING_STALL` or host-pause monitor latches. Seeds 1001/1002: readiness `joint_state_stale` latches from host scheduling gaps (scheduler max 2.0009 s / 0.8203 s; no instruction submitted). Seed 1003: readiness nominal, instruction submitted, initial observation attempt 1 failed `MISSING_OBSERVATION` after host stalls; monitor latched `ESTOP` on `clock_stall` + `joint_state_stale` 2.515 s; scheduler max 3.1063 s; supervisor sent graceful CLI cancellation, CLI `CANCELLED`/`CANCEL_GRACE_EXPIRED` at 617.087 s, clean launch shutdown rc 0, no invalid-context traceback; final safety `ESTOP`. Outcome categories: 3 `infrastructure_interruption`, 9 `not_run`, 0 task success/failure, 0 skills/contact faults/operator resets; first-attempt categories identical (retry attempts 0). Seed-1003 peak load1 9.837, peak RSS 4197.48 MiB, min available RAM 3283.47 MiB; pre-final archived attempt preserved (scheduler max 4.2737 s, peak load1 16.836). Exact pending first attempts: seeds 1004–1012 (9); seeds 1001/1002 error status eligible for at most one policy retry in a quiet window. Evidence under `artifacts/benchmarks/runs/0929837f…/`, `runs/5cd763e5…/`, `preflight_sessions/smoke_v2/`; details in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) Section 19. All larger suites/held-out remain **NOT RUN**. |
-| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | previous final **2 passed** in 152.24 s (local pinned weights; not rerun in Smoke execution; perception code unchanged) |
+| Corrected Smoke v2 protocol/runtime execution (`full_system_instruction_smoke_v2`, preserved executed hash `0929837f…` archived; current refrozen hash `e4c7ebd6…` not executed; pre-final attempt preserved under archived hash `5cd763e5…`) | **BLOCKED/PARTIAL — host-stall-dominated:** static protocol validator passes corrected v2 (preserved v1 fails 87 findings); bounded run under preserved executed manifest `0929837f…` attempted seeds 1001–1003 (first attempts only, 0 retries) and stopped per bounded host-stall rule after three consecutive episodes with primary `HOST_SCHEDULING_STALL` or host-pause monitor latches. Seeds 1001/1002: readiness `joint_state_stale` latches from host scheduling gaps (scheduler max 2.0009 s / 0.8203 s; no instruction submitted). Seed 1003: readiness nominal, instruction submitted, initial observation attempt 1 failed `MISSING_OBSERVATION` after host stalls; monitor latched `ESTOP` on `clock_stall` + `joint_state_stale` 2.515 s; scheduler max 3.1063 s; supervisor sent graceful CLI cancellation, CLI `CANCELLED`/`CANCEL_GRACE_EXPIRED` at 617.087 s, clean launch shutdown rc 0, no invalid-context traceback; final safety `ESTOP`. Outcome categories: 3 `infrastructure_interruption`, 9 `not_run`, 0 task success/failure, 0 skills/contact faults/operator resets; first-attempt categories identical (retry attempts 0). Seed-1003 peak load1 9.837, peak RSS 4197.48 MiB, min available RAM 3283.47 MiB; pre-final archived attempt preserved (scheduler max 4.2737 s, peak load1 16.836). Exact pending first attempts: seeds 1004–1012 (9); seeds 1001/1002 error status eligible for at most one policy retry in a quiet window. Evidence under `artifacts/benchmarks/runs/0929837f…/`, `runs/5cd763e5…/`, `preflight_sessions/smoke_v2/`; details in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) Section 19. All larger suites/held-out remain **NOT RUN**. |
+| Real pretrained-model tests (`pytest -m models tests/test_perception_real_models.py`) | **2 passed** in 153.28 s (local pinned Grounding DINO Tiny + SAM 2.1 Hiera Tiny snapshots; real perception pipeline and ROS action; 1 expected model-type warning) |
 | Bounded live runtime qualification (`skills_runtime_qualification.py`) | **PASS** — nominal seed-1009 privileged pick/place episode `SUCCESS` in 516.31 s (both skills `SUCCESS`, targeted post-observation `SUCCESS`, all independent physical checks true, final `NOMINAL`, zero contact faults, runtime boundary clean, 106 render frames/zero failures, one pre-manipulation startup host-pause explicit reset recovery 0.377 s); focused cancellation, deliberate e-stop/explicit-reset, and genuine stale-stream monitor-fault tests `all_passed=true` |
 | Scene/perception/executive-focused tests | Included in unit/architecture/integration totals above (scene geometry/tracking/eligibility/collision, executive core/fault-injection/mock-ROS integration plus perception scene integration) |
 | Full root pytest suite (`pytest tests`, collected once) | **NOT RUN as a single invocation**; selected suites above were run separately and overlap; no full-system benchmark results are implied |
 | Host-conditioned runtime diagnostics and stabilization gate | **FAILED / BLOCKED:** objective fixes verified (post-read sampler timestamps; `llama-server` placement matching; `TOKENIZERS_PARALLELISM=false` removing 8-thread rayon pool 1→9 vs 1→1; harness/CLI affinity off safety CPU) with new unit tests. Development diagnostic runs found host free physical RAM 0.8–1.2 GB at idle dropping to 18 MB at startup (99% host physical load, CPU 100%), real-model warm-up stalls to 2.9584 s across all CPUs, and startup stream gaps `/clock` 3.0531 s, `/joint_states` 3.1151 s, `/tf` 3.1637 s with a 2.911 s `sim_node` control-step slow phase while independent per-CPU canaries were ≤0.3444 s; monitor latched `joint_state_stale` 1.170 s → `ESTOP`, CLI exit 5 before instruction submission, no perception/skills, clean shutdown rc 0, no leftovers. Offline probe showed in-thread renderer construction can hold the Python GIL 0.56–1.26 s; process-isolated rendering was implemented and verified offline/ROS (next row). All manifests refrozen once with zero semantic episode diff; executed hash `0929837f…` and all evidence preserved untouched. All larger suites/held-out **NOT RUN**. |
 | Process-isolated headless rendering | **PASS (offline + sim/ROS tests); live host gate BLOCKED:** default spawned renderer child owns its model/mirror/EGL context, receives immutable value-copied snapshots, runs latest-only queue/generation/scenario filtering, reloads same process on reset, bounds startup/shutdown/crash with diagnostics and no auto-restart loop, and pins threads off reserved safety CPU with `LP_NUM_THREADS=2` + single-thread math/vision caps. Offline: child startup 0.601 s / parent wait 1.132 s, 320×240 frame 377.0 ms vs direct 378.1 ms, exact RGB/depth/pose/calibration/timestamp/depth-stat equality, parent heartbeat max gap 0.0 s vs control process 14.5 ms, child RSS 474.4 MiB, 6 child threads on CPUs 1–7. `sim_node`-only ROS probe: 809 `/clock`, 808 `/joint_states`, 808 `/tf`, max gaps 32.1/32.0/32.4 ms, 14 frames at 2.068 Hz, 0 failures, no slow phases/traceback. ROS crash test: simulator stayed alive, clock/joints advanced, safety services <0.5 s, no auto-restart, fresh renderer PID/frames after explicit reset. Post-isolation host preflight BLOCKED full-stack gate (host free physical RAM 1186.5–1309.8 MiB of 15676.8 MiB, physical load 91–92%, commit headroom 4273.4/52488.8 MiB, CPU mean 34.2%/max 49.3%, thermal unavailable; guest MemAvailable 7644.5 MiB, canary 43.7 ms); zero full-stack launches or benchmark attempts. Manifest set refrozen once after rendering changes with zero semantic diff: software `8f3a3042…`, config `5c0ea901…`, Smoke v2 `e4c7ebd6…`; previous `39998020…`/executed `0929837f…` preserved. |
-| `colcon build --symlink-install` | PASS — 10 packages (63 s, including installed configuration/scenarios/launch resources) |
-| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 38.1 s) |
+| `colcon build --symlink-install` | PASS — 10 packages (75 s, including installed configuration/scenarios/launch resources) |
+| `colcon test` / `colcon test-result --verbose` | PASS — 22 tests, 0 failures/errors/skipped (10 packages, 47.2 s) |
 | Controller-compatibility grasp regression (cube seed 1021, cylinder seed 1041 via ROS actions) | **2/2 SUCCESS** (lift 0.1503 m / 0.1475 m; evidence under `artifacts/simulation/grasp_validation/controller_compat/`) |
 | Perception final validation (40 frozen ROS scenes) | **40/40 SUCCESS**; core recalls 98.6% block family, 100% cube, 94.4% rectangular block, 88.6% cylinder, 97.5% container; precision 54.3%, recall 84.1%; matched mask IoU mean 0.970; color conditional accuracy 97.3% |
 | Perception targeted validation (6 predefined requests) | **6/6 requests SUCCESS**; 84-query long batch split into 3 model batches; honest misses/ambiguity preserved |
@@ -2294,14 +2324,16 @@ models are preserved under `docs/media/` and documented in
   **NOT RUN**. Contact-physics validation and component measurements are not
   benchmark results. The earlier frozen 80-episode manifest (`a306bdac…`) is
   preserved untouched; the current consolidated successor manifest
-  (`a5629e7e…`) updates code/config bindings while preserving composition and
-  requires later requalification. Held-out seeds 9001–9100 are rejected in
-  development execution mode and remain reserved for explicit held-out
-  evaluation; zero held-out seeds have been consumed. Frozen Smoke
-  manifest/scenario findings (pre-satisfied relative relation seed 1002,
-  missing green cylinder/selector mismatches seeds 1005/1009, missing
-  manipulation selectors seed 1006, unexercised fault proxy seed 1011) are
-  documented for future versioned protocol revision, not silently altered.
+  (`92014743…`, archived predecessors preserved) updates code/config bindings
+  while preserving composition and requires later requalification. Held-out
+  seeds 9001–9100 are rejected in development execution mode and remain reserved
+  for explicit held-out evaluation; zero held-out seeds have been consumed.
+  Versioned Smoke v2 corrects the v1 protocol/scenario defects (pre-satisfied
+  goal, unsupported or missing selectors, stack-order mismatch and fault-probe
+  invocation rule) and passes static protocol validation with zero findings;
+  archived v1 manifests, preserved attempts and exact field-level diffs remain
+  available. Corrected Smoke v2 live execution is blocked/partial as summarized
+  above; all larger benchmark populations remain NOT RUN.
 - **GPU execution not validated:** CUDA PyTorch wheels are specified but only the
   CPU-only profile has been validated. CPU thermal telemetry is unavailable on
   the audited host.
@@ -2312,22 +2344,28 @@ models are preserved under `docs/media/` and documented in
 ## Planned capabilities
 
 The feature-based technical roadmap is maintained in
-[docs/ROADMAP.md](docs/ROADMAP.md). Planned capabilities remaining:
+[docs/ROADMAP.md](docs/ROADMAP.md). Deferred capabilities after v0.1.0:
 
 - **Benchmark execution and held-out evaluation:** execute the frozen
-  consolidated manipulation cohort, deferred nominal/fault populations,
-  Standard/Extended full-system profiles and configured ablations, and run
-  explicit held-out evaluation on reserved seeds 9001–9100 (Smoke 12 has been
-  executed; all larger suites remain NOT RUN).
-- **Release hardening and documentation:** reproducibility audit, packaging,
-  final documentation, and stable release preparation.
+  consolidated 80-episode manipulation cohort, deferred nominal 20 / fault 33
+  populations, Standard 50 / Extended 100 full-system profiles and configured
+  ablations on a host with adequate quiet physical RAM/CPU/thermal headroom, and
+  run explicit held-out evaluation on reserved seeds 9001–9100. Smoke 12 has
+  been executed (host-stall-dominated); corrected Smoke v2 live execution is
+  blocked/partial; all larger suites remain **NOT RUN**.
+- **Optional validation and platform work:** validate optional local GPU
+  resource profiles on suitable hardware, and add dedicated ROS evaluation-node
+  packaging or `py_trees_ros` integration only if operational requirements and
+  environment verification justify them.
 
 ## Licensing and attribution
 
-Project source code is licensed under **Apache-2.0** (see [LICENSE](LICENSE)).
-Third-party dependencies and pretrained models retain their own licenses; see
-[docs/SETUP.md](docs/SETUP.md) for the dependency/license matrix and attribution
-details. Key attributions:
+Project source code and documentation are licensed under **Apache-2.0** (see
+[LICENSE](LICENSE)). Third-party dependencies and pretrained models retain
+their own licenses; the complete audit with official source links, model-card
+verification, dependency licenses and media provenance is in
+[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md) and
+[docs/SETUP.md](docs/SETUP.md). Key attributions:
 
 - **MuJoCo Menagerie Franka Emika Panda model** (`google-deepmind/mujoco_menagerie`,
   commit `c78175e250ba36b0c131b8886bdce64eb77bb22a`), Apache-2.0. Assets are
@@ -2341,7 +2379,11 @@ details. Key attributions:
   `de431c4043854a71d8101e17995dfe596bf101a5`), Apache-2.0.
 - **Qwen2.5 / Qwen3** models (Apache-2.0) served locally via **Ollama** (MIT).
   The selected planning model is `qwen2.5:1.5b-instruct`, compared with
-  `qwen3:1.7b`; model weights are never committed to this repository.
+  `qwen3:1.7b` and calibrated with `qwen3:4b`; model weights are never
+  committed to this repository.
 - Other major dependencies include MuJoCo (Apache-2.0), Mink (Apache-2.0), OMPL
-  (BSD-3-Clause), TOPPRA (MIT), Open3D CPU (MIT), PyTorch/TorchVision
-  (BSD-3-Clause), Transformers (Apache-2.0), and ROS 2 Jazzy (Apache-2.0).
+  (BSD-3-Clause), TOPPRA (MIT), Open3D CPU (MIT), PCL-free direct NumPy
+  geometry, PyTorch/TorchVision (BSD-3-Clause), Transformers (Apache-2.0),
+  Pydantic (MIT), py_trees (BSD-3-Clause), OpenCV (Apache-2.0), and ROS 2 Jazzy
+  (Apache-2.0). Optional unvalidated GPU PyTorch wheels and the evaluation-only
+  Ruckig dependency are documented in [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md).

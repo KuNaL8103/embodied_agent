@@ -1,7 +1,7 @@
 # Technical Roadmap — embodied_agent
 
-This roadmap describes the project's validated capabilities and planned
-technical features. Planned capabilities are not yet implemented; validated
+This roadmap describes the v0.1.0 validated capabilities and deferred technical
+features. Planned capabilities are not yet implemented; validated
 motion-planning studies use controlled explicit fixtures or explicitly labeled
 recorded-observation scene graphs, manipulation-skill validation uses a
 disclosed controlled physical fixture plus a fresh live perception-driven ROS
@@ -25,8 +25,8 @@ genuine live qualification evidence (exact outcomes documented in
 | Reusable geometric manipulation skills | **Partially validated** (controlled fixture + five-case live pilot + bounded live runtime qualification; full live-family cohort not executed) |
 | Local LLM symbolic planning and deterministic validation | **Validated** (frozen development-set component evaluation + real-model ROS action validation) |
 | Reactive behavior-tree executive and autonomous recovery | **Implemented and validated** (deterministic unit/mock-ROS suites + bounded genuine live qualification 13/13 current cases: 2 nominal real-model flows and all 11 evaluation-only fault scenarios; full randomized nominal/fault populations deferred to integrated benchmarking) |
-| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + static protocol validator + resumable bounded runner with committed runtime profile/process/stream audit + independent system evaluator/outcome categories; eval_mode=false startup audit and one bounded live qualification episode passed; original Smoke 12 executed/aggregated in bounded batches with host-stall-dominated outcomes; protocol-corrected Smoke v2 statically validated with one pre-final host-stall-interrupted attempt preserved and final-manifest preflight blocked by a 1.2067 s host scheduling canary; consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN) |
-| Release hardening and final documentation | Planned |
+| Unified full-system bringup, instruction CLI, benchmark infrastructure and independent system evaluation | **Implemented and verified/audited** (unified launch + readiness probe + CLI + versioned frozen manifests + static protocol validator + resumable bounded runner with committed runtime profile/process/stream audit + independent system evaluator/outcome categories; process-isolated headless rendering verified offline/ROS; eval_mode=false startup audit and one bounded live qualification episode passed; original Smoke 12 executed/aggregated in bounded batches with host-stall-dominated outcomes; corrected Smoke v2 versioned manifests validate with zero findings and preserved one pre-final archived attempt, while final live execution is BLOCKED/PARTIAL after external host stalls and a post-isolation host-resource preflight blocked retry; consolidated/deferred/Standard/Extended/ablations/held-out NOT RUN) |
+| Release hardening and final documentation | **Complete for v0.1.0** (hygiene, license/attribution audit, README/docs/CHANGELOG verification, release media curation, tests/build/manifest/CI verification, annotated tag and GitHub Release) |
 
 ## Validated capabilities
 
@@ -519,8 +519,8 @@ full-system benchmark suites remain **NOT RUN**.
   evaluation-mode metadata and fault-probe invocation accounting; executed and
   refrozen v1 manifests remain archived with an exact field-level diff artifact.
   Corrected Smoke v2 live execution is **BLOCKED/PARTIAL** by persistent
-  external WSL2 host scheduling stalls. Final-manifest bounded run
-  (`0929837f…`) attempted seeds 1001–1003 (3 first attempts, 0 retries) and
+  external WSL2 host scheduling stalls. The bounded run under the preserved
+  executed manifest (`0929837f…`) attempted seeds 1001–1003 (3 first attempts, 0 retries) and
   stopped per bounded host-stall rule after three consecutive
   `HOST_SCHEDULING_STALL`/host-pause latch episodes: 1001/1002 readiness
   `joint_state_stale` latches (scheduler max 2.0009/0.8203 s; no instruction);
@@ -594,15 +594,24 @@ full-system benchmark suites remain **NOT RUN**.
 
 ### Benchmark execution and held-out evaluation
 
-- Execute the frozen consolidated manipulation cohort, deferred nominal and
-  repeated fault populations, Standard/Extended instruction profiles and
-  configured ablations with preserved failure evidence (Smoke 12 was executed;
-  host-stall-dominated results documented in BENCHMARKS.md).
+- Execute the frozen consolidated 80-episode manipulation cohort, deferred
+  nominal 20 and repeated fault 33 populations, Standard 50/Extended 100
+  instruction profiles and configured ablations with preserved failure evidence
+  and genuine independent evaluation once a host with adequate quiet physical
+  RAM/CPU/thermal headroom is available (Smoke 12 was executed,
+  host-stall-dominated; corrected Smoke v2 live execution is blocked/partial;
+  details in [BENCHMARKS.md](BENCHMARKS.md)).
 - Complete held-out evaluation on reserved seeds 9001–9100 only in explicit
   held-out evaluation mode; Standard (seeds 9001–9050) is a nested first-50
-  subset of Extended (9001–9100).
+  subset of Extended (9001–9100). Held-out seeds remain untouched.
 
-### Release hardening and documentation
+### Optional validation and platform work
 
-- Reproducibility audit, packaging, final documentation, and stable release
-  preparation.
+- Validate GPU-accelerated PyTorch/inference resource profiles on hardware with
+  available GPU memory and thermal telemetry; the v0.1.0 release is CPU-only
+  validated.
+- Consider a dedicated ROS evaluation/runner node if operational requirements
+  justify it; the v0.1.0 release provides the independent evaluator library and
+  bounded CLI runner/qualification tooling.
+- Add first-class `py_trees_ros` integration only if the package is installed
+  and verified; the thin asynchronous `rclpy` adapter is validated for v0.1.0.

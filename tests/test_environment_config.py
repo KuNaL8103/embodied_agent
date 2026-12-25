@@ -27,7 +27,7 @@ def test_parse_python_version_invalid(value):
 
 
 def test_is_project_venv():
-    assert is_project_venv("/home/user/project/.venv", "/usr")
+    assert is_project_venv("/opt/example/project/.venv", "/usr")
     assert not is_project_venv("/usr", "/usr")
     assert not is_project_venv("", "/usr")
     assert not is_project_venv("/usr/local", "/usr")

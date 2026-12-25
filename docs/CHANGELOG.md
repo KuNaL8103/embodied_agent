@@ -2,9 +2,169 @@
 
 All notable changes to `embodied_agent` are documented in this file.
 
-## [Unreleased] — Process-isolated headless rendering
+## [0.1.0] - 2026-12-25 — First public release
 
-### Added / changed
+First stable public release of the training-free, language-guided robotic
+manipulation and planning framework. The validated profile is Ubuntu 24.04 LTS,
+ROS 2 Jazzy, Python 3.12 and CPU-only execution; optional GPU profiles remain
+unvalidated. No model training, fine-tuning, paid API, cloud dependency or
+physical robot hardware is required.
+
+### Implemented
+
+- **MuJoCo Franka Panda simulation and ROS 2 integration:** single live actuator
+  owner `sim_node`, seeded procedural tabletop scenes, deterministic reset
+  epochs, calibrated 640×480 RGB-D camera (`rgb8`/`32FC1`), TF/clock/joint-state
+  streams, feedback trajectory and gripper controllers, contact classification,
+  latched e-stop/explicit reset, and an eval-mode-only privileged boundary.
+  Headless EGL/llvmpipe rendering is process-isolated by default in a spawned
+  renderer child with a private MuJoCo model/mirror data/EGL context, immutable
+  value-copied snapshots, latest-frame-only scheduling, generation/scenario
+  filtering, in-process reset reload, bounded crash/shutdown diagnostics, no
+  automatic restart loop, affinity away from the reserved safety CPU and forced
+  thread caps.
+- **Event-driven open-vocabulary perception:** pinned Grounding DINO Tiny +
+  SAM 2.1 Hiera Tiny inference in a dedicated worker process, synchronized
+  observation buffer, deterministic query/color/region logic, RLE masks,
+  duplicate/nested handling, ambiguity metadata, targeted/inventory modes,
+  bounded cancellation/timeout/restart behavior and evaluation-only exact
+  ground truth.
+- **RGB-D scene understanding:** calibrated back-projection, table plane,
+  geometry/localization with uncertainty, hollow-interior and container
+  decomposition, depth-derived unknown obstacles with robot exclusion,
+  persistent tracking, deterministic spatial relations, validated Pydantic scene
+  graphs and collision-scene conversion.
+- **Collision-aware motion planning and safety:** Mink IK with multi-restart
+  validation, isolated MuJoCo planning scene with explicit typed collision
+  objects, carried-object planning geometry, MuJoCo collision checking, OMPL
+  2.0.3 RRT-Connect and direct baseline, TOPPRA 0.6.11 timing/revalidation,
+  reusable trajectory executor, independent `safety_monitor_node` and ROS
+  motion services.
+- **Reusable geometric manipulation skills:** grasp synthesis, placement,
+  holding/release/retreat/push/stack skill cores, deterministic catalog export,
+  `/skills/execute`, read-only `/skills/get_state`, holding-state reconciliation
+  and controlled fixture plus live ROS validation.
+- **Local symbolic task planning:** deterministic instruction grounding and
+  ambiguity/impossibility/unsafe guards before generation, strict Pydantic
+  schemas over the catalog, loopback-only local Ollama client with digest
+  verification and schema-constrained output, symbolic state validation,
+  bounded repairs, late-result/cancellation handling and `/planner/plan_task`.
+- **Reactive behavior-tree executive:** `py_trees` core with thin non-blocking
+  ROS adapters, runtime revalidation, bounded recovery chains, fresh-observation
+  goal/postcondition verification, cancellation, safe termination, traces and
+  `/bt/snapshot`, plus evaluation-only fault injection in `embodied_eval`.
+- **Unified system and evaluation:** `system.launch.py` bringup with readiness
+  probe, user-facing instruction CLI, versioned hash-bound frozen manifests,
+  resumable bounded benchmark runner, host preflight/resource/stream auditing,
+  independent perception/scene/planning/system metrics, public-scene
+  `eval_mode=false` independent evaluation, evaluation-only fault proxies and
+  bounded qualification tooling.
+- **Release hardening and documentation:** public/private boundary audit,
+  portable repository-relative manifest history, verified licensing/attribution
+  audit (`docs/ATTRIBUTION.md`), documentation-link/media tests, professional
+  architecture/setup/interfaces/testing/benchmarks/troubleshooting/roadmap
+  documentation, curated genuine demonstration media, released source under
+  Apache-2.0, and annotated `v0.1.0` tag.
+
+### Verified results
+
+These are genuine component validations and bounded qualifications, not a
+full-system held-out benchmark; protocols, preserved failures and sample sizes
+are in `README.md`, `docs/TESTING.md` and `docs/BENCHMARKS.md`.
+
+- RGB-D calibration max noise-free back-projection error **1.504 mm** (target
+  ≤2 mm); rendered depth error ≤0.0002 mm.
+- Mink IK **40/40**; OMPL RRT-Connect **50/50** obstacle-free and **50/50**
+  obstacle frozen cases planned, timed and executed via ROS with zero unintended
+  contacts/collisions/safety escalations; carried-object controlled transport
+  succeeded.
+- Perception final validation **40/40** frozen ROS scenes; core recalls block
+  family 98.6% (71/72), cube 100% (54/54), rectangular block 94.4% (17/18),
+  cylinder 88.6% (39/44), container 97.5% (39/40); overall precision 54.3%,
+  recall 84.1%; matched-mask IoU mean 0.970; targeted queries 6/6; safety and
+  concurrency checks 12/12.
+- Scene understanding **40/40** offline scenes, 219/238 visible reference
+  instances matched (92.0%), XY median 4.04 mm (p95 6.48 mm), height median
+  0.030 mm, support accuracy 100%, spatial-relation conditional accuracy 97.23%
+  with zero contradictions, 19/19 unmatched ground-truth instances covered by
+  conservative unknown obstacles; live perception→scene→motion **20/20** with
+  zero unintended contacts; tracking 10/10 synthetic plus live three-update
+  sequence.
+- Controlled physical manipulation fixture **76/80 (95.0%)** with all family
+  thresholds met (disclosed non-autonomous fixture); fresh perception-driven
+  live ROS pilot **5/5 cases / 9/9 skills SUCCESS**; bounded one-episode runtime
+  qualification **1/1 SUCCESS** (516.31 s).
+- Local symbolic planning on a frozen 46-case/20-family development set:
+  selected `qwen2.5:1.5b-instruct` **43/46 (93.5%)** outcomes correct, feasible
+  plans 25/28, post-repair semantic valid 89.3%, wall mean 31.3 s, peak Ollama
+  RSS 2537 MiB; comparison `qwen3:1.7b` 46/46 (100.0%) at higher resource cost
+  (wall mean 37.5 s, peak RSS 6138 MiB); calibration 8/8 both; real-model ROS
+  validation 10/10 checks.
+- Behavior-tree executive bounded qualification **13/13 current cases PASS**
+  (2/2 nominal real-model flows + 11/11 evaluation-only fault scenarios; 43
+  preserved attempt snapshots; one disclosed nominal operator reset for a
+  pre-completion host-pause stop).
+- Unified-system bounded qualification on development seed 1012
+  (`basic_pick_place`, `eval_mode=false`, real local models) **PASS** in
+  461.5 s episode / 404.9 s CLI: autonomous pick/place `SUCCESS`; independent
+  fresh public scene-graph geometry/floor/`inside` evaluation passed without
+  privileged ground truth; final safety `NOMINAL`, zero contact faults, zero
+  operator resets, clean runtime boundary.
+- Process-isolated headless renderer: offline equivalence and GIL isolation
+  verified (child startup ~0.60 s, 320×240 frame ~377 ms vs ~378 ms direct,
+  bit-exact RGB/depth, 0 s parent heartbeat gap vs ~14.5 ms control, child RSS
+  ~474 MiB); `sim_node`-only ROS continuity probe had max `/clock`/
+  `/joint_states`/`/tf` gaps 32.1/32.0/32.4 ms, 14 frames at 2.068 Hz and zero
+  failures; ROS crash-isolation test verified safety services <0.5 s, no
+  auto-restart and fresh renderer PID after explicit reset.
+- Final v0.1.0 verification (2026-12-25): Ruff check/format clean (295 files);
+  **521 unit**, **50 architecture**, **16 headless simulation**, **12 render**,
+  **45 non-render/non-model integration**, and **2 real-pretrained-model tests**
+  passed; `colcon build --symlink-install` built 10 packages; `colcon test` /
+  `colcon test-result --verbose` passed **22 tests / 0 errors / 0 failures / 0
+  skipped**; manifest `verify` passed (all 8 frozen manifests, protocol
+  validation and overlap audit); documentation links/media/history checks
+  passed; `git diff --check` clean; CI workflow verified on `main`.
+
+### Known limitations and deferred benchmarks
+
+- Full-system **Smoke 12** execution was host-stall-dominated (12/12 terminal
+  episodes, 18 preserved attempts, 1/12 independent task success from a
+  pre-existing spatial relation, zero skill executions) and is not a reliability
+  estimate. Corrected Smoke v2 passes static protocol validation but live
+  execution is **BLOCKED/PARTIAL** (3 `infrastructure_interruption`, 9 `not_run`
+  under the preserved executed manifest; final refrozen manifest has 0
+  attempts). The consolidated 80-episode physical cohort, deferred nominal 20,
+  deferred fault 33, Standard 50, Extended 100, configured ablations and
+  held-out evaluation remain **NOT RUN**; held-out seeds `9001–9100` are
+  untouched.
+- Live benchmark retry requires adequate external host resources: quiet
+  physical RAM headroom (recommended ≥6–8 GiB free on a ≥32 GiB host), no heavy
+  paging/commit pressure, quiet loaded scheduler canary (<0.25 s) and verified
+  thermal headroom. The post-isolation preflight measured 1186.5–1309.8 MiB
+  free Windows physical RAM, 91–92% physical load, 4273.4 MiB commit headroom
+  and no WSL2 CPU thermal telemetry, correctly blocking launch.
+- Perception precision is modest (54.3%), model inference is slow on CPU and
+  box-prompted masks are single-view; scene reconstruction suffers occlusion,
+  symmetry-yaw ambiguity and unobservable free space; skills are conservative in
+  clutter; host scheduling stalls can trigger conservative independent-monitor
+  e-stops; simulation safety is not hardware certification; GPU execution and
+  CPU thermal telemetry remain unvalidated/unavailable; optional `py_trees_ros`
+  is not installed; OMPL emits benign shutdown leak diagnostics; SAM 2.1 emits a
+  Transformers model-type warning; no safety threshold, stale timer, canary,
+  seed, success criterion or retry policy was weakened to mask limitations.
+- Full third-party dependency/model/asset attribution and license evidence is in
+  `docs/ATTRIBUTION.md`; model weights and fetched assets are not committed.
+
+## Pre-release milestone details
+
+The feature-based records below preserve the detailed incremental engineering
+history of the release (all incorporated into `v0.1.0`). Earlier entries may
+reference the hashes or test counts valid at their time.
+
+#### Pre-release — Process-isolated headless rendering
+
+#### Added / changed
 
 - **Process-isolated renderer boundary:** the validated `sim_node` headless CPU
   rendering path now uses a spawned renderer process
@@ -42,7 +202,7 @@ All notable changes to `embodied_agent` are documented in this file.
   intrinsics/TF, timestamp/observation semantics and calibration remain
   unchanged.
 
-### Verified behavior
+#### Verified behavior
 
 - **Equivalence and GIL isolation:** offline tests measured child startup
   0.601 s (parent wait 1.132 s), 320×240 RGB-D frame 377.0 ms (RGB 332.0 ms +
@@ -66,7 +226,7 @@ All notable changes to `embodied_agent` are documented in this file.
   --symlink-install` 10 packages (63 s); `colcon test` 22 tests 0 errors/
   failures/skipped (38.1 s); manifest `verify` PASS; `git diff --check` clean.
 
-### Live gate result and manifest refreeze
+#### Live gate result and manifest refreeze
 
 - **Live host-gated stabilization remains BLOCKED:** a bounded preflight at
   2026-12-24T12:54:50Z found Windows host free physical RAM 1186.5–1309.8 MiB
@@ -77,7 +237,7 @@ All notable changes to `embodied_agent` are documented in this file.
   required by the documented gate were not met. No full-stack stabilization
   launch or benchmark episode was attempted; Smoke attempts under the final
   manifest remain 0 consumed. Evidence is preserved under gitignored
-  `artifacts/benchmarks/diagnostics/task9ciso/` and
+  gitignored `artifacts/benchmarks/diagnostics/` and
   `artifacts/simulation/rendering_process/`.
 - **Manifest refreeze:** all frozen manifests were explicitly refrozen once
   via the official tool after final rendering changes with **zero semantic
@@ -94,9 +254,9 @@ All notable changes to `embodied_agent` are documented in this file.
   remain preserved. No episodes were executed under the final manifest; all
   larger suites and held-out seeds 9001–9100 remain **NOT RUN**.
 
-## [Unreleased] — Runtime diagnostics, thread/affinity/accounting fixes and host-conditioned gate
+#### Pre-release — Runtime diagnostics, thread/affinity/accounting fixes and host-conditioned gate
 
-### Fixed
+#### Fixed
 
 - **CPU resource sampler accounting:** `scripts/validation/system_benchmark_runner.py`
   now records a monotonic timestamp immediately after reading each
@@ -125,7 +285,7 @@ All notable changes to `embodied_agent` are documented in this file.
   its own script path and SHA-256 in interruption metadata. A regression test
   verifies wrapper identity.
 
-### Diagnostics and gate result
+#### Diagnostics and gate result
 
 - **Host-conditioned stabilization gate failed (BLOCKED):** independent native
   per-CPU canaries, real `/clock`/`/joint_states`/`/tf` stream monitoring,
@@ -167,9 +327,9 @@ All notable changes to `embodied_agent` are documented in this file.
   audit); `git diff --check` clean. Larger suites and held-out seeds
   9001–9100 remain **NOT RUN**.
 
-## [Unreleased] — Runtime reliability audit, protocol remediation and corrected Smoke v2
+#### Pre-release — Runtime reliability audit, protocol remediation and corrected Smoke v2
 
-### Added / changed
+#### Added / changed
 
 - **Runtime reliability audit and committed tuning:** runner and qualification
   launch parity confirmed; previous Smoke v1 host stalls identified as external
@@ -230,7 +390,8 @@ All notable changes to `embodied_agent` are documented in this file.
   cancellation, stuck-CLI escalation, startup launch stop, partial metadata and
   argument forwarding.
 - **Corrected Smoke v2 live execution status:** static protocol validation
-  passes zero errors. Final-manifest bounded run (`0929837f…`) attempted seeds
+  passes zero errors. The bounded run under the preserved executed manifest
+  (`0929837f…`) attempted seeds
   1001–1003 (3 first attempts, 0 retries) and stopped per bounded host-stall
   rule after three consecutive `HOST_SCHEDULING_STALL`/host-pause latch
   episodes: 1001/1002 readiness `joint_state_stale` latches (scheduler max
@@ -259,9 +420,9 @@ All notable changes to `embodied_agent` are documented in this file.
   diff --check` clean. Larger suites and held-out seeds 9001–9100 remain
   **NOT RUN** and untouched.
 
-## [Unreleased] — Full-system Smoke benchmark execution
+#### Pre-release — Full-system Smoke benchmark execution
 
-### Added / executed
+#### Added / executed
 
 - **Smoke 12 full-system benchmark execution:** executed the frozen
   `full_system_instruction_smoke_v1` profile (12 development seeds 1001–1012,
@@ -325,9 +486,9 @@ All notable changes to `embodied_agent` are documented in this file.
   deferred fault 33, Standard 50, Extended 100, ablations and held-out
   evaluation remain **NOT RUN**; held-out seeds 9001–9100 remain untouched.
 
-## [Unreleased] — Unified full-system bringup, instruction CLI and benchmark infrastructure
+#### Pre-release — Unified full-system bringup, instruction CLI and benchmark infrastructure
 
-### Added
+#### Added
 
 - **Unified full-system bringup:** `embodied_bringup/system.launch.py` composes
   `sim_node`, independent `safety_monitor_node`, `motion_service_node`,
@@ -362,7 +523,7 @@ All notable changes to `embodied_agent` are documented in this file.
   builder/freezer/verifier with archive-on-refreeze/history. Eight versioned
   manifests under `benchmarks/manifests/`: consolidated 80-episode physical
   manipulation successor (legacy manifest/hash `a306bdac…` preserved untouched;
-  composition/seeds unchanged; current hash `a5629e7e…`), full-system
+  composition/seeds unchanged; then-current hash `a5629e7e…`), full-system
   instruction Smoke 12 development, Standard 50 held-out (seeds 9001–9050,
   nested first-50 subset of Extended with identical per-seed assignment) and
   Extended 100 held-out (seeds 9001–9100, 11 families), deferred nominal 20,
@@ -421,7 +582,7 @@ All notable changes to `embodied_agent` are documented in this file.
   interfaces, setup, testing, benchmarks, roadmap, troubleshooting and
   changelog.
 
-### Validated
+#### Validated
 
 - Local verification: `ruff check .`/`ruff format --check .` PASS (288 files);
   **481 unit passed** (71 deselected, 53.76 s); **48 architecture passed**
@@ -456,7 +617,7 @@ All notable changes to `embodied_agent` are documented in this file.
   **NOT RUN** at that time (Smoke 12 was subsequently executed; see the section
   above), and held-out seeds 9001–9100 remain untouched.
 
-### Known limitations
+#### Known limitations
 
 - Held-out seeds 9001–9100 remain reserved for explicit held-out evaluation only;
   development mode rejects them, and no held-out seed has been executed.
@@ -472,9 +633,9 @@ All notable changes to `embodied_agent` are documented in this file.
   claimed. CPU thermal telemetry remains unavailable in WSL2, GPU profiles
   unvalidated, and simulation safety is not hardware-certified.
 
-## [Unreleased] — Reactive behavior-tree executive and bounded recovery
+#### Pre-release — Reactive behavior-tree executive and bounded recovery
 
-### Added
+#### Added
 
 - **Implemented `embodied_executive`:** ROS-independent `py_trees` behavior-tree
   core and thin non-blocking ROS 2 `executive_node` exposing
@@ -548,7 +709,7 @@ All notable changes to `embodied_agent` are documented in this file.
   interfaces, setup, testing, benchmarks, roadmap, troubleshooting and
   changelog.
 
-### Validated
+#### Validated
 
 - **Final local verification change set:** `ruff check .`/`ruff format --check .`
   PASS (271 files); **430 unit passed** (71 deselected, 46.09 s); **43
@@ -604,7 +765,7 @@ All notable changes to `embodied_agent` are documented in this file.
   full-system benchmark profiles/ablations remain **NOT RUN**; held-out seeds
   9001–9100 remain untouched.
 
-### Known limitations
+#### Known limitations
 
 - Recovery is deterministic and bounded; it does not guarantee recovery from
   arbitrary failures or unreachable/unsafe scenes, and safe termination stops
@@ -620,9 +781,9 @@ All notable changes to `embodied_agent` are documented in this file.
   physical faults, not hardware faults. Simulation safety is not hardware
   certification.
 
-## [Unreleased] — Local LLM symbolic planning and deterministic validation
+#### Pre-release — Local LLM symbolic planning and deterministic validation
 
-### Added
+#### Added
 
 - **Implemented `embodied_task_planning`:** ROS-independent planning core and
   thin `task_planner_node` exposing `/planner/plan_task` (`PlanTask`) in
@@ -672,7 +833,7 @@ All notable changes to `embodied_agent` are documented in this file.
   benchmarks/roadmap/troubleshooting/changelog and media documentation with
   feature-based descriptions and measured results.
 
-### Validated
+#### Validated
 
 - Calibration (8 cases, separate split) passed 8/8 outcomes for both `qwen2.5:1.5b-instruct` and `qwen3:1.7b` (6/6 feasible each). Frozen 46-case/20-family development manifest `cabcfefe…` (`qwen2.5:1.5b-instruct` selected default): **43/46 (93.5%)** outcomes correct, feasible plans 25/28, first-attempt semantic valid 28.6%, post-repair semantic valid 89.3%, wall mean 31.3 s, peak Ollama RSS 2537 MiB; comparison `qwen3:1.7b` achieved 46/46 (100.0%) outcomes, feasible plans 28/28, wall mean 37.5 s, peak RSS 6138 MiB. Failed cases/attempts and `qwen3:4b` calibration evidence are preserved under `artifacts/task_planning/`; no invalid plan was accepted.
 - `task_planner_node` real-model ROS validation (local Ollama): schema-
@@ -691,7 +852,7 @@ All notable changes to `embodied_agent` are documented in this file.
   used; selected/comparison models run locally on CPU with one model resident
   at a time.
 
-### Known limitations
+#### Known limitations
 
 - Deterministic instruction parsing covers supported symbolic patterns and
   rejects unsupported/unsafe requests; it is not an open-ended natural-language
@@ -712,9 +873,9 @@ All notable changes to `embodied_agent` are documented in this file.
   was not executed by this change set; existing manipulation-skill/live pilot
   and bounded runtime-qualification evidence are unchanged.
 
-## [Unreleased] — Autonomous geometric manipulation skills
+#### Pre-release — Autonomous geometric manipulation skills
 
-### Added
+#### Added
 
 - **CPU-only runtime reliability improvements:** dedicated lightweight
   single-threaded I/O nodes/executors handle high-rate state subscriptions in
@@ -846,7 +1007,7 @@ All notable changes to `embodied_agent` are documented in this file.
   deterministic skill core unit tests, simulated contact-physics tests, ROS
   integration tests, and static/runtime privileged-boundary checks.
 
-### Validated (controlled physical fixture, disclosed non-autonomous)
+#### Validated (controlled physical fixture, disclosed non-autonomous)
 
 - Frozen controlled validation manifest `dea242e51656fbde23a93a4ff9468b0e6225577d6407869d29c790b838449812`:
   **76/80 succeeded (95.0%)**, all family thresholds met — pick/place container
@@ -877,9 +1038,9 @@ All notable changes to `embodied_agent` are documented in this file.
   tests cover grasp/placement/holding/scene-session logic, physical contact,
   skill-server behavior, and privileged-boundary separation.
 
-## [Unreleased] — RGB-D 3D scene understanding and spatial reasoning
+#### Pre-release — RGB-D 3D scene understanding and spatial reasoning
 
-### Added
+#### Added
 
 - **`embodied_scene` calibrated RGB-D pipeline:** direct NumPy back-projection
   from synchronized RGB-D/CameraInfo (`32FC1` metric depth aligned with RGB,
@@ -939,7 +1100,7 @@ All notable changes to `embodied_agent` are documented in this file.
   fixtures; isolated offline perception-derived planning study; public
   demonstration generator; static/runtime scene privileged-boundary checks.
 
-### Validated
+#### Validated
 
 - **Calibration (3 compatible genuine observations):** 3/3 scenes, 8/8
   visible GT matched, XY median 4.00 mm (target ≤10 mm), mean 3.21 mm, p95
@@ -983,7 +1144,7 @@ All notable changes to `embodied_agent` are documented in this file.
   colcon build and 22 colcon tests passed; five genuine scene figures 63–315
   KB generated from saved evidence.
 
-### Known limitations
+#### Known limitations
 
 - Single-view RGB-D cannot observe fully occluded objects or prove free space
   behind visible surfaces; back faces and dimensions are approximate and carry
@@ -1003,9 +1164,9 @@ All notable changes to `embodied_agent` are documented in this file.
   live development observations; held-out benchmark seeds 9001–9100 remain
   untouched and full-system benchmark results remain **NOT RUN**.
 
-## [Unreleased] — Open-vocabulary visual perception
+#### Pre-release — Open-vocabulary visual perception
 
-### Added
+#### Added
 
 - **`embodied_perception` runtime:** event-driven `/perception/detect`
   (`DetectObjects`) action node with `INVENTORY`/`TARGETED` modes, optional exact
@@ -1060,7 +1221,7 @@ All notable changes to `embodied_agent` are documented in this file.
   measured position instead of drifting; perception debug image publisher uses
   reliable QoS.
 
-### Validated
+#### Validated
 
 - **Final 40-scene ROS perception evaluation (frozen development seeds,
   independent evaluator masks, all 40 SUCCESS):** core recall@IoU0.5 block
@@ -1096,7 +1257,7 @@ All notable changes to `embodied_agent` are documented in this file.
   passed separately (2/2 model tests including real pipeline), 10-package colcon
   build, 22 colcon tests with 0 failures/errors.
 
-### Known limitations
+#### Known limitations
 
 - CPU-only inference is slow (tens of seconds per scene; action wall mean
   55.7 s, max 119.7 s) and worker memory is ~2 GiB; GPU profiles unverified.
@@ -1114,9 +1275,9 @@ All notable changes to `embodied_agent` are documented in this file.
   yet implemented; RGB-D scene understanding is implemented in a subsequent
   release. All full-system benchmark results remain **NOT RUN**.
 
-## [Unreleased] — Kinematics, collision-aware motion planning, and safety supervision
+#### Pre-release — Kinematics, collision-aware motion planning, and safety supervision
 
-### Added
+#### Added
 
 - **`embodied_motion` kinematics and Mink IK:** isolated Menagerie Panda model
   with verified seven-joint mappings/limits/TCP `panda_hand_tcp`; forward
@@ -1201,7 +1362,7 @@ All notable changes to `embodied_agent` are documented in this file.
   and static/runtime privileged-boundary checks; CI fetches pinned assets before
   unit tests and runs non-rendering motion integration tests.
 
-### Validated
+#### Validated
 
 - **IK:** 40/40 reachable frozen targets within `0.001 m` / `0.01 rad`; max
   residuals `8.09e-5 m` / `3.68e-5 rad`; latency mean `0.0288 s`, median
@@ -1248,7 +1409,7 @@ All notable changes to `embodied_agent` are documented in this file.
   passed; representative cube/cylinder physical-lift fixtures rerun after
   controller compatibility change both succeeded (lifts `0.1503 m` / `0.1475 m`).
 
-### Known limitations
+#### Known limitations
 
 - Motion validation uses explicit controlled obstacle/carry fixtures and frozen
   development seeds, not perception-derived scenes or full-system benchmarks.
@@ -1273,9 +1434,9 @@ All notable changes to `embodied_agent` are documented in this file.
   and GPU/CUDA non-validation limitations from the simulation integration
   remain.
 
-## [Unreleased] — MuJoCo simulation and ROS 2 integration
+#### Pre-release — MuJoCo simulation and ROS 2 integration
 
-### Added
+#### Added
 
 - **`embodied_sim` ROS-independent simulation core:** `configuration.py`
   loading/validating robot, simulation, camera, object library, scenario, and
@@ -1336,7 +1497,7 @@ All notable changes to `embodied_agent` are documented in this file.
   architecture checks for single actuator ownership, privileged import gating,
   fixture isolation, and no-object TF publication.
 
-### Validated
+#### Validated
 
 - 10 ROS packages build; `colcon test` passes 22 tests; Ruff check/format pass.
 - Root suites: 130 unit tests; 15 architecture tests; 17 simulation tests
@@ -1360,7 +1521,7 @@ All notable changes to `embodied_agent` are documented in this file.
   simulation tests in addition to lint, unit/architecture, build, colcon,
   integration, and Mink/OMPL/py_trees/TOPPRA checks.
 
-### Known limitations
+#### Known limitations
 
 - At this milestone, autonomous perception, scene graph, planning, skills, LLM
   planner, executive, and benchmark runner nodes were planned (perception,
@@ -1381,12 +1542,12 @@ All notable changes to `embodied_agent` are documented in this file.
   static and runtime checks, not a security sandbox.
 - GPU execution and CPU thermal telemetry remain unvalidated/unavailable.
 
-## [0.1.0] - 2026-12-16 — Validated foundation release
+#### Pre-release foundation validation (2026-12-16)
 
 Initial public foundation for the training-free language-guided robotic
 manipulation framework.
 
-### Added
+#### Added
 
 - Repository hygiene and project documentation: Apache-2.0 `LICENSE`, `.gitignore`,
   `README.md`, `pyproject.toml`, architecture/setup/interfaces/testing/benchmark/
@@ -1426,7 +1587,7 @@ manipulation framework.
   `colcon build`, `colcon test`, test-result reporting, ROS integration tests,
   and lightweight CPU headless validation.
 
-### Validated
+#### Validated
 
 - All 10 ROS 2 packages build; custom interfaces generate and are queryable via
   `ros2 interface show`; `colcon test` passes package tests.
@@ -1440,7 +1601,7 @@ manipulation framework.
   + SAM 2.1 inference, Open3D reconstruction, schema-guided local LLM symbolic output, py_trees
   behavior trees, and TOPPRA trajectory timing.
 
-### Known limitations
+#### Known limitations
 
 - Functional robotics nodes (`sim_node`, safety, perception, scene, motion,
   skills, planner, executive, evaluation) are planned but not implemented; this

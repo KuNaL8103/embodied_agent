@@ -558,13 +558,18 @@ and bounded repair with no execution or motion clients.
 existing arguments and adds `config_dir` for explicit configuration roots.
 `eval_mode=false` ensures `/sim_eval/get_ground_truth` is absent.
 
-### Planned nodes and interfaces
+### Evaluation tooling and planned ROS nodes
 
-Planned node: `eval_node`/benchmark runner (`embodied_eval`). Scene graphs and
-perception-derived object geometry are implemented in `scene_node` and must
-never be populated from privileged simulator ground truth in autonomous paths.
-The evaluation-only simulator fault service is documented above and exists
-only when `eval_mode=true`; it is never used by autonomous decision-making.
+The independent evaluator, versioned benchmark manifest validator, resumable
+bounded runner, qualification wrapper and outcome/metric aggregation are
+implemented as ROS-independent libraries and bounded CLI tooling under
+`embodied_eval` and `scripts/validation/`; a dedicated ROS `eval_node` is not
+implemented. Scene graphs and perception-derived object geometry are implemented
+in `scene_node` and must never be populated from privileged simulator ground
+truth in autonomous paths. The evaluation-only simulator fault service is
+documented above and exists only when `eval_mode=true`; it is never used by
+autonomous decision-making. Evaluation-only ground truth/fault clients are used
+only by explicit evaluator tooling, never by autonomous packages.
 
 ## 4. Coordinate and sensor conventions
 

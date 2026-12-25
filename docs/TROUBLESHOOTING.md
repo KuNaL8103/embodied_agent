@@ -525,7 +525,7 @@ dependency validation** from **potential issues** for future work.
   abstentions, and conservative padding. Do not claim hidden-object recovery or
   exact exchange re-identification from a single view.
 
-## E. Potential issues for future tasks
+## E. Potential future issues and operational notes
 
 - **NumPy ABI conflicts:** Do not `pip install --upgrade numpy` in `.venv` on
   Ubuntu 24.04/ROS Jazzy; keep NumPy 1.26.4 matching apt. If a dependency forces

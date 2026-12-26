@@ -154,6 +154,17 @@ python3 scripts/validation/benchmark_manifests.py verify
 | --- | --- | --- | --- |
 | ![Detection](docs/media/open_vocabulary_detection.png) | ![Scene](docs/media/scene_rgb_instance_pointclouds.png) | ![Motion](docs/media/collision_aware_motion.gif) | ![Planning](docs/media/planning_evaluation.png) |
 
+Manipulation skill demonstrations (controlled physical fixture: real MuJoCo
+contact physics and skill execution, not autonomous perception):
+
+| Pick & place | Relative placement | Two-block stack |
+| --- | --- | --- |
+| ![Pick and place](docs/media/pick_place_container.gif) | ![Relative placement](docs/media/relative_place.gif) | ![Two-block stack](docs/media/two_block_stack.gif) |
+
+| Three-block stack | Push to region |
+| --- | --- |
+| ![Three-block stack](docs/media/three_block_stack.gif) | ![Push to region](docs/media/push_region.gif) |
+
 Genuine outputs; captions, provenance, and licensing in [docs/media/README.md](docs/media/README.md).
 
 ## Documentation map
